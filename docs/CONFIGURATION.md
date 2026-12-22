@@ -22,11 +22,11 @@ This page covers installing, updating and removing STC, every setting and comman
 | `./install.sh --keep N` | Keep the N newest builds (default 3, minimum 2) besides `current` and `previous`. A build that a running STC uses is never removed. |
 | `~/.local/lib/stc/current/install.sh --status` | Show the installed builds and which is current. |
 | `~/.local/lib/stc/current/install.sh --rollback` | Swap `current` and `previous`. Running it again swaps them back. |
-| `~/.local/lib/stc/current/install.sh --uninstall` | Remove the builds, links, menu entry and icon. Settings, the session and unsaved buffers stay in `~/.config/stc` and `~/.local/state/stc`. Delete those folders yourself to remove everything. |
+| `~/.local/lib/stc/current/install.sh --uninstall` | Remove the builds, links, menu entry, icon and the file type of projects. Settings, the session and unsaved buffers stay in `~/.config/stc` and `~/.local/state/stc`. Delete those folders yourself to remove everything. |
 
 The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
-**Updating while STC runs.** Installing a build does not touch the running process. When you next run `stc file.tex` and a different build is installed, the running window opens the file as usual and says that another build was started. Run "STC: Restart" to switch: STC saves the session, keeps unsaved buffers through hot exit and starts the new build in the same process. Restart is refused when the window was started with `--new-instance`, or when `hot_exit=false` and a buffer is unsaved. After a restart the window says which versions it switched between, for example "STC restarted: 0.6 → 0.7." "STC: About" shows the running version, its executable and the configuration and state folders.
+**Updating while STC runs.** Installing a build does not touch the running process. When you next run `stc file.tex` and a different build is installed, the running window opens the file as usual and says that another build was started. Run "STC: Restart" to switch: STC saves the session, keeps unsaved buffers through hot exit and starts the new build in the same process. Each open project is a process of its own and restarts on its own. Restart is refused when the window was started with `--new-instance`, or when `hot_exit=false` and a buffer is unsaved. After a restart the window says which versions it switched between, for example "STC restarted: 0.6 → 0.7." "STC: About" shows the running version, its executable and the configuration and state folders.
 
 **Unsaved text across versions.** The recovery journal carries a format number. A build that finds journal files from a newer format, or files it cannot read, leaves them in `~/.local/state/stc/recovery/` and says how many buffers it kept. Rolling forward again recovers them. Builds older than 0.6 do not have this check, so roll back only after saving or after closing STC with no unsaved buffers you care about. Format 1 is written by 0.6 and read by 0.5, as the update test in `tests/beta.py` checks.
 
@@ -40,6 +40,8 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.config/stc/keymap.ini.bak` | The first start of 0.6.6 | The key bindings file of earlier versions, kept after its lines moved to `[keys]` in `settings.ini` |
 | `~/.config/stc/dictionary.txt` | "Add to the dictionary" | Personal word list, one word per line |
 | `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files, the minimap and the menu bar are shown |
+| `NAME.project.stc`, where you save it | Changes in a project's window, and closing it | The same for one [project](GUIDE.md#projects), except the recent folders. It can be edited by hand while the project is closed; `format=1` and `folder=.` under `[project]` are enough for a new one. |
+| `~/.local/state/stc/projects/ID/` | Projects | What a project has on this computer only: its unsaved text in `recovery/`, where its file was last, and `open` while it is. ID is the `id` in the file. |
 | `~/.local/state/stc/recovery/` | Typing | Journals of unsaved text, removed after a save or a discard |
 | `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices |
 | `~/.local/state/stc/latex.ini` | LaTeX commands | Per-file main document, engine and trust choices |
@@ -55,6 +57,8 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 **Crash reports.** After a crash, the next start says where the report is. Reports name only the executable, the signal and code addresses, never file contents or names. The log records warnings, not your text, but it can contain file paths.
 
 **From keymap.ini.** Until 0.6.5 key bindings had a file of their own. When STC starts and finds `keymap.ini`, it copies your lines and comments to `[keys]` in `settings.ini`, renames the old file to `keymap.ini.bak` and says so. A command that `[keys]` already lists keeps that line. If you roll back to 0.6.5 or older, rename `keymap.ini.bak` to `keymap.ini` to have your keys there.
+
+**Damaged project files.** One that STC cannot read, or that a newer version wrote, is shown as text with the reason and is not changed. After an interrupted start a project opens without its tabs, and the file as it was is kept as `skipped.project.stc` in its state folder.
 
 **Damaged files.** A damaged `session.ini`, `python.ini` or `latex.ini` is ignored. For errors in `settings.ini` see below.
 
@@ -89,7 +93,7 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | `ensure_newline_at_eof_on_save` | `false` | Per language. |
 | `fallback_encoding` | `Windows-1252` | How to read files that are neither UTF-8 nor UTF-16 with a byte order mark: any name that `iconv -l` lists, such as `ISO-8859-2` or `Windows-1251`. They are saved the same way. |
 | `hot_exit` | `true` | Keep unsaved buffers when the window closes, without asking. With `false`, closing asks what to do with unsaved buffers. |
-| `remember_session` | `true` | Reopen the previous tabs and layout at startup. |
+| `remember_session` | `true` | Reopen the previous tabs and layout at startup. [Projects](GUIDE.md#projects) always do. |
 | `mini_diff` | `true` | Mark changed lines left of the line numbers: green for added, orange for modified, a red wedge where lines were removed. In a git repository they are compared with git's index, so `git add` or a commit clears them; any other file is compared with its saved version. |
 | **[files]** | | |
 | `exclude_patterns` | empty | More paths to hide from the side bar, Go to File and Find in Files. `.gitignore` syntax, separated by semicolons. |
@@ -202,6 +206,10 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `add_folder` | Project: Add Folder to Project… |  |
 | `open_recent_folder` | File: Open Recent Folder… |  |
 | `close_folder` | File: Close Folder |  |
+| `open_project` | Project: Open Project… |  |
+| `open_recent_project` | Project: Open Recent Project… |  |
+| `save_project` | Project: Save Project |  |
+| `save_project_as` | Project: Save Project As… |  |
 | `quit` | File: Quit | `ctrl+q` |
 | `restart` | STC: Restart |  |
 | `about` | STC: About |  |

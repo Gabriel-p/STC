@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.7.2-alpha](https://img.shields.io/badge/version-0.7.2--alpha-3f9c8f)
+![Version 0.7.3-alpha](https://img.shields.io/badge/version-0.7.3--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -46,6 +46,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 
 - **Multiple cursors, Go to File and a command palette**, on the keys Sublime Text users know.
 - **Brackets and quotes close as you type**, and the pair around the cursor is underlined.
+- **Projects in a file of their own**, saved where you like, that bring back folders, tabs and panes. Several can be open at once, each in its window.
 - **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
 - **A minimap** that marks the selection, search matches and problems.
 - **Marks beside changed lines**, compared with git.
@@ -117,6 +118,7 @@ Other distributions with GTK 3, CMake 3.20 and a C++20 compiler should work, but
 
 ```sh
 stc ~/project                 # Open a folder
+stc thesis.project.stc        # Open a project in its own window
 stc notes.tex:40:3            # Open a file at line 40, column 3
 stc examples/orbit.py         # Try the examples, then press F5
 ```
@@ -151,7 +153,7 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is in alpha: the current release is 0.7.2-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
+STC is in alpha: the current release is 0.7.3-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
 Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 

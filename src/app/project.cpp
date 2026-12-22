@@ -119,6 +119,7 @@ void Window::open_folder(const fs::path &dir) {
     show_tree(root);
     show_sidebar(!sidebar_hidden);
     title();
+    mark_project();
     schedule_session();
 }
 
@@ -149,6 +150,7 @@ void Window::add_folder(const fs::path &dir) {
     add_folder_row(root);
     merge_files();
     title();
+    mark_project();
     schedule_session();
     if (trace) std::fprintf(stderr, "folder added %s\n", root.c_str());
 }
@@ -178,6 +180,7 @@ void Window::remove_folder(const fs::path &dir) {
     merge_files();
     files_changed();
     title();
+    mark_project();
     schedule_session();
     if (trace) std::fprintf(stderr, "folder removed %s\n", key.c_str());
 }
@@ -345,6 +348,7 @@ void Window::close_folder() {
     tree_root.clear();
     show_sidebar(!sidebar_hidden);
     title();
+    mark_project();
     schedule_session();
 }
 
@@ -405,12 +409,8 @@ void Window::fill_sidebar_empty() {
     gtk_widget_set_tooltip_text(open, ("Project: Add Folder to Project…" + (keys.empty() ? "" : "  " + keys)).c_str());
     g_signal_connect(open, "clicked", callback([](GtkButton *, Window *w) { w->run_command("add_folder"); }), this);
     gtk_box_pack_start(GTK_BOX(sidebar_empty), open, false, false, 4);
-    if (recent_folders.empty()) return;
-    add_label("RECENT", "stc-heading");
-    size_t shown = 0;
-    for (const auto &folder : recent_folders) {
-        if (shown++ == 8) break;
-        auto *button = gtk_button_new_with_label(folder.filename().c_str());
+    auto add_recent = [&](const fs::path &path, const std::string &text) {
+        auto *button = gtk_button_new_with_label(text.c_str());
         gtk_button_set_relief(GTK_BUTTON(button), GTK_RELIEF_NONE);
         gtk_widget_set_focus_on_click(button, false);
         gtk_style_context_add_class(gtk_widget_get_style_context(button), "recent");
@@ -418,13 +418,26 @@ void Window::fill_sidebar_empty() {
             gtk_label_set_xalign(GTK_LABEL(l), 0);
             gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
         }
-        gtk_widget_set_tooltip_text(button, display_path(folder).c_str());
-        g_object_set_data_full(G_OBJECT(button), "folder", g_strdup(folder.c_str()), g_free);
+        gtk_widget_set_tooltip_text(button, display_path(path).c_str());
+        g_object_set_data_full(G_OBJECT(button), "path", g_strdup(path.c_str()), g_free);
         g_signal_connect(button, "clicked", callback([](GtkButton *b, Window *w) {
-            const fs::path f = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "folder"));
-            w->open_folder(f);
+            const fs::path p = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "path"));
+            if (std::error_code ec; project_file::named(p) && !fs::is_directory(p, ec)) w->open_path(p);
+            else w->open_folder(p);
         }), this);
         gtk_box_pack_start(GTK_BOX(sidebar_empty), button, false, false, 0);
+    };
+    auto projects = project_file::recent(state_dir);
+    std::erase(projects, project_file);
+    if (projects.size() > 5) projects.resize(5);
+    if (!projects.empty()) add_label("PROJECTS", "stc-heading");
+    for (const auto &file : projects) add_recent(file, project_file::title(file));
+    if (recent_folders.empty()) return;
+    add_label("RECENT", "stc-heading");
+    size_t shown = 0;
+    for (const auto &folder : recent_folders) {
+        if (shown++ == 8) break;
+        add_recent(folder, folder.filename().string());
     }
 }
 
@@ -1234,7 +1247,12 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
     auto *menu = gtk_menu_new();
     gtk_menu_attach_to_widget(GTK_MENU(menu), tree, nullptr);
     if (!dir) {
-        action(menu, "Open", [this, where] { open_path(where); });
+        if (project_file::named(where)) {
+            action(menu, "Open Project", [this, where] { open_path(where); });
+            action(menu, "Open as Text", [this, where] { open_path(where, 1, 1); });
+        } else {
+            action(menu, "Open", [this, where] { open_path(where); });
+        }
         action(menu, "Open in New Pane Right", [this, where] {
             if (Group *g = create_pane(current(), Direction::Right, false)) {
                 focus_group(g->index);
@@ -1324,7 +1342,7 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
     if (dir) {
         rule(menu);
         if (!top) action(menu, "Browse This Folder", [this, where] { browse_folder(where); });
-        if (where != project_root) action(menu, "Open as Project Folder", [this, where] { open_folder(where); });
+        if (where != project_root) action(menu, "Open as Project Folder", [this, where] { use_folder(where); });
         if (top && tree_root == project_root) {
             action(menu, "Add Folder to Project…", [this] { run_command("add_folder"); });
             action(menu, "Remove Folder from Project", [this, where] { remove_folder(where); });

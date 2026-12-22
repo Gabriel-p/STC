@@ -325,6 +325,11 @@ void Window::build_menu() {
 
     });
     top("Project", [](MenuBuilder &m, GtkWidget *project) {
+        m.item(project, "Open Project…", "open_project");
+        m.item(project, "Open Recent Project…", "open_recent_project");
+        m.item(project, "Save Project", "save_project");
+        m.item(project, "Save Project As…", "save_project_as");
+        m.separator(project);
         m.item(project, "Add Folder to Project…", "add_folder");
         m.item(project, "Open Folder…", "open_folder");
         m.item(project, "Open Recent Folder…", "open_recent_folder");

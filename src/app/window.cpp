@@ -191,7 +191,7 @@ std::string Buffer::name() const {
     return untitled > 1 ? "untitled " + std::to_string(untitled) : "untitled";
 }
 
-Window::Window(GtkApplication *application, bool with_files, bool new_instance) : app(application) {
+Window::Window(GtkApplication *application, bool with_files, bool new_instance, const fs::path &project) : app(application) {
     trace = g_getenv("STC_TRACE");
     force_plain = g_getenv("STC_PLAIN");
     force_wrap = g_getenv("STC_WRAP");
@@ -201,6 +201,8 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance) 
     if (const std::string note = Keymap::move_into_settings(config_dir); !note.empty()) startup_notes.push_back(note);
     if (const std::string note = split_settings(); !note.empty()) startup_notes.push_back(note);
     session_enabled = !new_instance;
+    own_state = state_dir;
+    if (!project.empty()) load_project(project);
     register_commands();
     load_settings();
 
@@ -342,19 +344,30 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance) 
         return false;
     }), this);
 
-    journal = std::make_unique<Journal>(state_dir / "recovery");
+    journal = std::make_unique<Journal>(own_state / "recovery");
     if (const auto &from = process::info().restarted_from; !from.empty())
         startup_notes.push_back(from == process::info().version ? "STC restarted."
                                                                 : "STC restarted: " + from + " → " + process::info().version + ".");
     if (session_enabled) start_guard(startup_notes);
     std::vector<Journal::Orphan> orphans;
-    if (session_enabled && start_attempts < 2) orphans = journal->adopt();
+    if (session_enabled && start_attempts < 2) {
+        // The plain window also takes in unsaved text of projects whose file is gone.
+        std::vector<fs::path> more;
+        if (project_file.empty())
+            for (const auto &[recovery, file] : project_file::abandoned(state_dir)) {
+                more.push_back(recovery);
+                abandoned_projects += (abandoned_projects.empty() ? "" : ", ") + project_file::title(file);
+            }
+        orphans = journal->adopt(more);
+        if (orphans.empty()) abandoned_projects.clear();
+    }
     if (journal->kept_buffers)
         startup_notes.push_back(std::to_string(journal->kept_buffers) +
                                 " unsaved buffer(s) from a different STC version are kept in " +
                                 display_path(journal->kept_folders.front().parent_path()) + ".");
     crash_reports(startup_notes);
     restore_session(std::move(orphans), with_files);
+    mark_project();
     if (!with_files && current().tabs.empty() && columns == 1 && !left_empty) new_file();
     build_monitor();
     apply_sidebar_font();
@@ -1168,8 +1181,8 @@ void Window::title() {
     const Buffer *b = active_buffer();
     std::string text = b ? b->name() : "";
     if (b && b->dirty) text = "* " + text;
-    if (!project_root.empty()) {
-        const std::string folder = project_root.filename().string();
+    if (!project_root.empty() || !project_file.empty()) {
+        const std::string folder = project_file.empty() ? project_root.filename().string() : project_file::title(project_file);
         text = text.empty() ? folder : text + " (" + folder + ")";
     }
     gtk_window_set_title(GTK_WINDOW(window), ((text.empty() ? "" : text + " - ") + "STC").c_str());

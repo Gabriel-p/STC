@@ -100,7 +100,7 @@ void Window::register_commands() {
         message("No recently closed files.");
     });
     add_command("open_folder", "File: Open Folder…", [this] {
-        for (const auto &folder : choose_folders("Open Folder", "_Open", false)) open_folder(folder);
+        for (const auto &folder : choose_folders("Open Folder", "_Open", false)) use_folder(folder);
     });
     add_command("add_folder", "Project: Add Folder to Project…", [this] {
         for (const auto &folder : choose_folders("Add Folder to Project", "_Add", true)) add_folder(folder);
@@ -109,13 +109,17 @@ void Window::register_commands() {
         palette_items.clear();
         for (const auto &folder : recent_folders) {
             const fs::path f = folder;
-            palette_items.push_back({f.filename().string(), display_path(f.parent_path()), [this, f] { open_folder(f); }});
+            palette_items.push_back({f.filename().string(), display_path(f.parent_path()), [this, f] { use_folder(f); }});
         }
         if (palette_items.empty()) return message("No recent folders.");
         show_palette(PaletteMode::Items);
         gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Open a recent folder");
     });
     add_command("close_folder", "File: Close Folder", [this] { close_folder(); });
+    add_command("open_project", "Project: Open Project…", [this] { choose_project(); });
+    add_command("open_recent_project", "Project: Open Recent Project…", [this] { recent_projects(); });
+    add_command("save_project", "Project: Save Project", [this] { save_project(true); });
+    add_command("save_project_as", "Project: Save Project As…", [this] { save_project_as(); });
     add_command("quit", "File: Quit", [this] { request_quit(false); });
     add_command("restart", "STC: Restart", [this] { restart(); });
     add_command("about", "STC: About", [this] { show_about(); });

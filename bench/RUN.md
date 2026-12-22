@@ -152,6 +152,7 @@ python3 tests/brackets.py                   # Or name tests: python3 tests/brack
 python3 tests/encodings.py
 python3 tests/tables.py
 python3 tests/settings.py
+python3 tests/projects.py
 TY=/path/to/ty python3 tests/assist.py
 ```
 
@@ -160,6 +161,8 @@ TY=/path/to/ty python3 tests/assist.py
 `tests/tables.py` opens CSV and other tables, checks the colours of the columns on the screen and the names of the fields, lines columns up and back, runs SQL queries, and finds errors from the right-click menu. It needs `python3` with `sqlite3`.
 
 `tests/settings.py`, from 0.7.2, checks that the long file of 0.7.1 is reduced to its changes and works the same, that `keymap.ini` moves into it, that the defaults open read-only beside the user's file and close with it, that a file with errors is not saved, and that errors written by another program are told at the start and while STC runs. `tests/assist.py` checks the arguments of a call, the card of a completion and completion without a server against `tests/fake_lsp.py`, and with ty when `TY` names it. In `tests/window.py`, `jump_back` goes back and forward across edits, files and closed tabs, `syntax_click` chooses a syntax from the status bar and `zoom_keys` types Ctrl++ with Shift.
+
+`tests/projects.py`, from 0.7.3, runs several windows at once. `save_and_reopen` makes a project of a window with panes, folders and unsaved text and compares what comes back. `side_by_side` has two projects and the plain window open, sends files to them from the command line, ends one with SIGKILL and checks that only its own window recovers its text. `other_ways_in` opens two projects with one command and sends jumps from a PDF viewer to them. `moved`, `outside_changes`, `damaged` and `save_as_again` move, copy, delete, change, damage, protect and replace project files. `project_type` in `tests/beta.py` installs STC and opens a project through the desktop's file type.
 
 ## STC 0.6.1 to 0.6.8
 

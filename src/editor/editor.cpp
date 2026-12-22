@@ -58,7 +58,7 @@ Language language_for(const std::filesystem::path &path) {
     if (ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd" || ext == ".mdx" || ext == ".rmd" || ext == ".qmd")
         return Language::Markdown;
     if (ext == ".ini" || ext == ".cfg" || ext == ".conf" || ext == ".toml" || ext == ".desktop" ||
-        ext == ".properties")
+        ext == ".properties" || ext == ".stc")
         return Language::Ini;
     if (ext == ".csv" || ext == ".tsv" || ext == ".tab" || ext == ".psv" || ext == ".ecsv") return Language::Csv;
     if (path.filename() == ".editorconfig" || path.filename() == ".gitconfig") return Language::Ini;

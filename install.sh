@@ -45,6 +45,7 @@ versions="$lib/versions"
 bin="$prefix/bin"
 apps="$prefix/share/applications"
 icons="$prefix/share/icons/hicolor/scalable/apps"
+mime="$prefix/share/mime"
 
 # Switches a symbolic link in one rename, so it always points somewhere valid.
 relink() {  # target link
@@ -115,6 +116,10 @@ refresh_icons() {
     fi
 }
 
+refresh_types() {
+    if command -v update-mime-database >/dev/null; then update-mime-database "$mime" || true; fi
+}
+
 desktop_entry() {
     local data=$1
     mkdir -p "$apps" "$icons"
@@ -123,6 +128,13 @@ desktop_entry() {
     cp -f "$data/$app_id.svg" "$icons/$app_id.svg.new.$$"
     mv -f "$icons/$app_id.svg.new.$$" "$icons/$app_id.svg"
     refresh_icons
+    # The type of *.project.stc, so the file manager opens projects with STC.
+    if [[ -f $data/$app_id.xml ]]; then
+        mkdir -p "$mime/packages"
+        cp -f "$data/$app_id.xml" "$mime/packages/$app_id.xml.new.$$"
+        mv -f "$mime/packages/$app_id.xml.new.$$" "$mime/packages/$app_id.xml"
+        refresh_types
+    fi
     if command -v desktop-file-validate >/dev/null; then
         desktop-file-validate "$apps/$app_id.desktop" | grep -v ': hint: ' || true
     fi
@@ -162,7 +174,7 @@ install() {
         cp "$binary" "$tmp/stc"
         chmod 755 "$tmp/stc"
         cp "${BASH_SOURCE[0]}" "$tmp/install.sh"
-        cp "$data/$app_id.desktop.in" "$data/$app_id.svg" "$tmp/data/"
+        cp "$data/$app_id.desktop.in" "$data/$app_id.svg" "$data/$app_id.xml" "$tmp/data/"
         # JetBrains Mono, the default editor font, under its SIL Open Font License.
         if [[ -d $data/fonts ]]; then cp -r "$data/fonts" "$tmp/data/"; fi
         # File icons for the side bar, from the FileIcons package (MIT).
@@ -215,6 +227,10 @@ uninstall() {
     [[ -L $bin/stc && $(readlink "$bin/stc") == "$lib/current/stc" ]] && rm -f "$bin/stc"
     rm -f "$apps/$app_id.desktop" "$icons/$app_id.svg"
     refresh_icons
+    if [[ -f $mime/packages/$app_id.xml ]]; then
+        rm -f "$mime/packages/$app_id.xml"
+        refresh_types
+    fi
     if command -v update-desktop-database >/dev/null; then update-desktop-database -q "$apps" 2>/dev/null || true; fi
     if [[ -n $(in_use) ]]; then
         echo "A running STC continues until it quits."

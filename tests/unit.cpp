@@ -13,6 +13,7 @@
 #include "project/icons.hpp"
 #include "project/index.hpp"
 #include "project/linediff.hpp"
+#include "project/projectfile.hpp"
 #include "project/scan.hpp"
 #include "project/search.hpp"
 #include "tools/csv.hpp"
@@ -1571,6 +1572,94 @@ void test_words() {
     CHECK(all == "alpha14 beta3 x.2 gamma.8 é_127 ");
 }
 
+void test_project_file(const fs::path &root) {
+    namespace pf = project_file;
+    CHECK(pf::named("/a/thesis.project.stc") && !pf::named("/a/.project.stc") && !pf::named("/a/thesis.stc"));
+    CHECK(pf::title("/a/my thesis.project.stc") == "my thesis");
+    CHECK(pf::with_extension("/a/thesis") == "/a/thesis.project.stc");
+    CHECK(pf::with_extension("/a/v1.2") == "/a/v1.2.project.stc");
+    CHECK(pf::with_extension("/a/thesis.stc") == "/a/thesis.project.stc");
+    CHECK(pf::with_extension("/a/thesis.project") == "/a/thesis.project.stc");
+    CHECK(pf::with_extension("/a/thesis.project.stc") == "/a/thesis.project.stc");
+
+    CHECK(pf::to_saved("/a/b/src/x.py", "/a/b") == "src/x.py");
+    CHECK(pf::to_saved("/a/b", "/a/b") == ".");
+    CHECK(pf::to_saved("/a/bc/x.py", "/a/b") == "/a/bc/x.py");
+    CHECK(pf::to_saved("/a/x.py", "") == "/a/x.py");
+    CHECK(pf::from_saved(".", "/a/b") == "/a/b");
+    CHECK(pf::from_saved("src/x.py", "/a/b") == "/a/b/src/x.py");
+    CHECK(pf::from_saved("../x.py", "/a/b") == "/a/x.py");
+    CHECK(pf::from_saved("/c/x.py", "/a/b") == "/c/x.py");
+    CHECK(pf::from_saved("", "/a/b").empty());
+
+    const std::string id = "0123456789abcdef0123456789abcdef";
+    const std::string text = "# note\n[project]\nformat=1\nid=" + id + "\nfolder=.\n";
+    CHECK(pf::problem(text).empty() && pf::id_in(text) == id);
+    CHECK(pf::problem("[project]\nformat=1\nfolder=.\n").empty());  // Written by hand.
+    CHECK(!pf::problem("").empty() && !pf::problem("words\n").empty() && !pf::problem("[project]\nfolder=.\n").empty());
+    CHECK(pf::problem("[project]\nformat=2\n").find("newer") != std::string::npos);
+    CHECK(pf::id_in("[project]\nformat=1\nid=../../../../tmp/somewhere-else-x\n").empty());
+
+    const fs::path base = pf::canonical(root) / "projects", state = base / "state", here = base / "here", there = base / "there";
+    fs::create_directories(here / "src");
+    fs::create_directories(there);
+    const fs::path file = here / "p.project.stc", other = there / "p.project.stc";
+    write(file, text);
+    write(here / "src/x.py", "x\n");
+    auto place = pf::find_place(state, file, id);
+    CHECK(place.id == id && place.before.empty() && place.state == state / "projects" / id);
+    pf::remember_place(place, file);
+    CHECK(pf::recent(state) == std::vector<fs::path>{file});
+    // A symbolic link is the same project.
+    fs::create_symlink(file, base / "link.project.stc");
+    CHECK(pf::app_id(base / "link.project.stc") == pf::app_id(file) && pf::app_id(file) != pf::app_id(other));
+    // A copy gets an id of its own, a moved file keeps it.
+    write(other, text);
+    CHECK(pf::find_place(state, other, id).id != id);
+    fs::remove(file);
+    place = pf::find_place(state, other, id);
+    CHECK(place.id == id && place.before == here);
+    // The file alone moved: what it names is still in the old folder.
+    CHECK(pf::base_folder(other, here, {".", "src/x.py"}) == here);
+    CHECK(pf::base_folder(other, here, {"."}) == here);
+    fs::create_directories(there / "src");
+    write(there / "src/x.py", "x\n");
+    CHECK(pf::base_folder(other, here, {".", "src/x.py"}) == there);
+    CHECK(pf::base_folder(other, base / "none", {"."}) == there);
+    // Unsaved text of a project without its file.
+    CHECK(pf::abandoned(state).empty());
+    fs::create_directories(state / "projects" / id / "recovery/1-1");
+    auto left = pf::abandoned(state);
+    CHECK(left.size() == 1 && left[0].second == file);
+    pf::remember_place(place, other);
+    CHECK(pf::abandoned(state).empty());
+
+    // Another process sees which project is open, and stops seeing it at its end.
+    int ready[2], finish[2];
+    CHECK(!::pipe(ready) && !::pipe(finish));
+    const pid_t child = ::fork();
+    if (!child) {
+        char c = 0;
+        {
+            pf::OpenMark mark;
+            mark.set(place.state, other, {there});
+            mark.set(place.state, other, {there, here / "src"});
+            (void)!::write(ready[1], "x", 1);
+            (void)!::read(finish[0], &c, 1);
+        }
+        ::_exit(0);
+    }
+    char c = 0;
+    CHECK(::read(ready[0], &c, 1) == 1);
+    CHECK(pf::owner_of(state, there / "src/x.py") == other);
+    CHECK(pf::owner_of(state, here / "src/new.py") == other);
+    CHECK(!pf::owner_of(state, here / "x.py") && !pf::owner_of(state, base / "there2/x.py"));
+    CHECK(::write(finish[1], "x", 1) == 1);
+    ::waitpid(child, nullptr, 0);
+    CHECK(!pf::owner_of(state, there / "src/x.py"));
+    for (int fd : {ready[0], ready[1], finish[0], finish[1]}) ::close(fd);
+}
+
 int main() {
     char *made = g_dir_make_tmp("stc-unit-XXXXXX", nullptr);
     if (!made) return 2;
@@ -1579,6 +1668,7 @@ int main() {
     test_csv();
     test_settings();
     test_words();
+    test_project_file(dir);
     test_replay();
     test_indentation();
     test_stamp(dir);

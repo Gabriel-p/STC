@@ -2,6 +2,15 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.3-alpha · 22 December 2026
+
+- Projects: "Project: Save Project As…" keeps the folders, tabs, panes, carets and side bar of a window in one file, `NAME.project.stc`, wherever you choose. STC keeps the file up to date.
+- Each project opens in a window of its own, and several can be open at once, beside the plain window. Opening a project that is already open shows its window.
+- Projects open from the command line, the Project menu, the side bar, Go to File, a file dropped on STC and, once installed, a double click in the file manager. "Project: Open Recent Project…" lists earlier ones.
+- `stc file` and a jump back from the PDF go to the open project that has the file's folder.
+- Unsaved text is kept for each project apart, and a crash ends one window only.
+- Fixed: a hidden side bar came back at the next start when a second folder had been added.
+
 ## 0.7.2-alpha · 22 December 2026
 
 - Typing a call shows its arguments, with the current one highlighted (`show_signatures`). The completion list shows the kind of each name and, beside it, the type and documentation of the selected one.

@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 from editor import CTRL, desktop, sleep, wait_for
+from projects import focus
 from workflow import APP, SHIFT, configure, journals, start, type_text
 from display import wait_window  # noqa: E402
 
@@ -153,6 +154,36 @@ print(theme.has_icon("io.github.stc.Editor"))
         assert '"io.github.stc.Editor"' in shown.split("=")[1].split(",")[1], shown
     install(v, "--uninstall")
     assert found() == "False"
+
+
+def project_type(v, home):
+    """A project file has a type of its own, and the desktop opens it with STC."""
+    if not shutil.which("update-mime-database") or not shutil.which("gio"):
+        print("project_type skipped: no update-mime-database or gio", flush=True)
+        return
+    uninstall(v, home)
+    configure(home)
+    install(v, "--binary", APP)
+    (home / "proj").mkdir(exist_ok=True)
+    (home / "proj/a.py").write_text("a = 1\n")
+    file = home / "proj/my work.project.stc"
+    file.write_text("[project]\nformat=1\nfolder=.\n[window]\ncolumns=1\n[group 0]\ntabs=buffer 1;\n"
+                    "states=0,0,0,0,1;\nactive=0\n[buffer 1]\npath=a.py\n")
+
+    def gio(*args):
+        return sp.run(["gio", *args], env=v.env, check=True, capture_output=True, text=True).stdout
+
+    assert "application/x-stc-project" in gio("info", "-a", "standard::content-type", str(file))
+    assert "io.github.stc.Editor.desktop" in gio("mime", "application/x-stc-project")
+    # The window it starts would hold a captured output open.
+    sp.run(["gio", "open", file], env=v.env, check=True, timeout=10, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    focus(v, "a.py (my work) - STC")
+    # The next launch goes to the window that is open.
+    sp.run([home / ".local/bin/stc", file], env=v.env, check=True, timeout=10, stderr=sp.DEVNULL)
+    focus(v, "a.py (my work) - STC")
+    v.key(CTRL, "q")
+    install(v, "--uninstall")
+    assert "application/x-stc-project" not in gio("info", "-a", "standard::content-type", str(file))
 
 
 def restart_into_update(v, home):
@@ -360,7 +391,7 @@ ALT = "Alt_L"
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = [update_keeps_text, icon_shows, restart_into_update, crash_guard, newer_journal, corrupt_state, full_disk]
+        tests = [update_keeps_text, icon_shows, project_type, restart_into_update, crash_guard, newer_journal, corrupt_state, full_disk]
         only = sys.argv[1:]
         for test in tests:
             if not only or test.__name__ in only:

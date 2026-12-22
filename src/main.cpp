@@ -1,10 +1,13 @@
 #include "app/process.hpp"
 #include "app/window.hpp"
+#include "project/projectfile.hpp"
 
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fontconfig/fontconfig.h>
+#include <gdk/gdkwayland.h>
+#include <gdk/gdkx.h>
 #include <glib-unix.h>
 #include <regex>
 #include <thread>
@@ -39,10 +42,11 @@ void fonts_ready() {
     if (font_thread.joinable()) font_thread.join();
 }
 
-Window *instance(GtkApplication *app, bool with_files) {
+Window *instance(GApplication *app, bool with_files) {
     auto *w = static_cast<Window *>(g_object_get_data(G_OBJECT(app), "editor"));
     if (!w) {
-        w = new Window(app, with_files, g_object_get_data(G_OBJECT(app), "new-instance") != nullptr);
+        const auto *project = static_cast<const char *>(g_object_get_data(G_OBJECT(app), "project"));
+        w = new Window(GTK_APPLICATION(app), with_files, g_object_get_data(G_OBJECT(app), "new-instance") != nullptr, project ? project : "");
         g_object_set_data_full(G_OBJECT(app), "editor", w, [](gpointer p) { delete static_cast<Window *>(p); });
     }
     return w;
@@ -64,18 +68,100 @@ void parse_location(std::string path, std::string &file, long &line, long &colum
 }
 
 void usage() {
-    std::puts("Usage: stc [--new-instance] [folder] [file[:line[:column]] ...]\n\n"
-              "  A folder opens as the project: side bar, Go to File and Find in Files.\n"
-              "  A running STC receives the request unless --new-instance is given.\n\n"
+    std::puts("Usage: stc [--new-instance] [NAME.project.stc] [folder] [file[:line[:column]] ...]\n\n"
+              "  A folder opens in the side bar, for Go to File and Find in Files.\n"
+              "  A project opens in a window of its own, with its folders, tabs and layout.\n"
+              "  A file goes to the open project that has its folder, or to the running STC,\n"
+              "  unless --new-instance is given.\n\n"
               "  --new-instance  Start a separate process without restoring the session.\n"
               "  --version       Print the version.");
 }
 }  // namespace
 
+namespace {
+// A second name for a window that is already open. GTK takes only one
+// GtkApplication in a process, so this passes on what that would: the right to
+// come to the front that a launch hands over.
+struct Named {
+    GApplication parent;
+};
+struct NamedClass {
+    GApplicationClass parent;
+};
+G_DEFINE_TYPE(Named, named, G_TYPE_APPLICATION)
+
+void named_before_emit(GApplication *app, GVariant *data) {
+    const char *token = nullptr;
+    if (!g_variant_lookup(data, "activation-token", "&s", &token)) g_variant_lookup(data, "desktop-startup-id", "&s", &token);
+    GdkDisplay *display = gdk_display_get_default();
+    if (GDK_IS_WAYLAND_DISPLAY(display)) gdk_wayland_display_set_startup_notification_id(display, token);
+    else if (GDK_IS_X11_DISPLAY(display) && token) gdk_x11_display_set_startup_notification_id(display, token);
+    G_APPLICATION_CLASS(named_parent_class)->before_emit(app, data);
+}
+
+void named_init(Named *) {}
+void named_class_init(NamedClass *type) { G_APPLICATION_CLASS(type)->before_emit = named_before_emit; }
+}  // namespace
+
+namespace stc {
+GApplication *second_name(const std::string &id) {
+    return G_APPLICATION(g_object_new(named_get_type(), "application-id", id.c_str(), "flags", G_APPLICATION_HANDLES_OPEN, nullptr));
+}
+
+void serve(GApplication *app) {
+    // GTK's start sets a class of its own.
+    g_signal_connect(app, "startup", callback([](GApplication *, gpointer) {
+        gdk_set_program_class("io.github.stc.Editor");
+    }), nullptr);
+    g_signal_connect(app, "activate", callback([](GApplication *a, gpointer) {
+        gtk_window_present(GTK_WINDOW(instance(a, false)->window));
+    }), nullptr);
+    g_signal_connect(app, "open", callback([](GApplication *a, GFile **files, gint count, const gchar *, gpointer) {
+        auto *w = instance(a, true);
+        gtk_window_present(GTK_WINDOW(w->window));
+        int opened = 0;
+        for (gint i = 0; i < count; ++i) {
+            char *path = g_file_get_path(files[i]);
+            if (!path) {
+                w->message("Only local files can be opened.");
+                continue;
+            }
+            if (g_file_test(path, G_FILE_TEST_IS_DIR)) {
+                if (w->project_file.empty()) w->open_folder(path);
+                else w->add_folder(path);
+                g_free(path);
+                continue;
+            }
+            std::string file;
+            long line = 0, column = 0;
+            parse_location(path, file, line, column);
+            g_free(path);
+            w->open_path(file, line, column);
+            ++opened;
+        }
+        if (!opened) w->show_pending();
+    }), nullptr);
+    // The running instance publishes its build. A launch of a different build,
+    // such as one just installed, tells it, so it can offer to restart.
+    const std::string build = process::build_id();
+    auto *build_action = g_simple_action_new_stateful("build", nullptr, g_variant_new_string(build.c_str()));
+    g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(build_action));
+    g_object_unref(build_action);
+    auto *notice = g_simple_action_new("build-notice", G_VARIANT_TYPE_STRING);
+    g_signal_connect(notice, "activate", callback([](GSimpleAction *, GVariant *value, GApplication *a) {
+        if (auto *w = static_cast<Window *>(g_object_get_data(G_OBJECT(a), "editor")); w && !w->closed)
+            w->build_notice(g_variant_get_string(value, nullptr));
+    }), app);
+    g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(notice));
+    g_object_unref(notice);
+}
+}  // namespace stc
+
 int main(int argc, char **argv) {
     stc::process::init(argc, argv);
     bool new_instance = false;
     std::vector<char *> args{argv[0]};
+    std::vector<std::filesystem::path> projects;
     bool options = true;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
@@ -93,9 +179,33 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "stc: unknown option %s\n", argv[i]);
             usage();
             return 2;
+        } else if (const std::filesystem::path path = argv[i]; stc::project_file::named(path)) {
+            std::error_code ec;
+            if (!std::filesystem::exists(path, ec)) {
+                std::fprintf(stderr, "stc: there is no project %s. Project: Save Project As makes one.\n", argv[i]);
+                return 1;
+            }
+            // The plain window shows a damaged one as text and says why.
+            if (stc::project_file::problem(stc::project_file::read(path)).empty())
+                projects.push_back(stc::project_file::canonical(path));
+            else
+                args.push_back(argv[i]);
         } else {
             args.push_back(argv[i]);
         }
+    }
+    // A project has a process of its own, named after its file.
+    for (size_t i = 1; i < projects.size(); ++i) stc::process::start(projects[i].string());
+    if (!projects.empty()) new_instance = false;
+    std::string project = projects.empty() ? "" : projects[0].string();
+    if (project.empty() && !new_instance && args.size() > 1) {
+        std::string file;
+        long line = 0, column = 0;
+        parse_location(args[1], file, line, column);
+        std::error_code ec;
+        const auto path = std::filesystem::absolute(file, ec).lexically_normal();
+        if (!std::filesystem::is_directory(path, ec))
+            project = stc::project_file::owner_of(stc::process::info().state_dir, path).value_or("").string();
     }
     stc::start_fonts();
     stc::init_umask();
@@ -104,52 +214,12 @@ int main(int argc, char **argv) {
     g_set_prgname("io.github.stc.Editor");
     auto flags = static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN
                                                 | (new_instance ? G_APPLICATION_NON_UNIQUE : 0));
-    auto *app = gtk_application_new("io.github.stc.Editor", flags);
+    const std::string app_id = project.empty() ? "io.github.stc.Editor" : stc::project_file::app_id(project);
+    auto *app = gtk_application_new(app_id.c_str(), flags);
+    if (!project.empty()) g_object_set_data_full(G_OBJECT(app), "project", g_strdup(project.c_str()), g_free);
     if (new_instance) g_object_set_data(G_OBJECT(app), "new-instance", GINT_TO_POINTER(1));
-    // GTK's start sets a class of its own.
-    g_signal_connect(app, "startup", stc::callback([](GtkApplication *, gpointer) {
-        gdk_set_program_class("io.github.stc.Editor");
-    }), nullptr);
-    g_signal_connect(app, "activate", stc::callback([](GtkApplication *a, gpointer) {
-        gtk_window_present(GTK_WINDOW(stc::instance(a, false)->window));
-    }), nullptr);
-    g_signal_connect(app, "open", stc::callback([](GtkApplication *a, GFile **files, gint count, const gchar *, gpointer) {
-        auto *w = stc::instance(a, true);
-        gtk_window_present(GTK_WINDOW(w->window));
-        int opened = 0;
-        for (gint i = 0; i < count; ++i) {
-            char *path = g_file_get_path(files[i]);
-            if (!path) {
-                w->message("Only local files can be opened.");
-                continue;
-            }
-            if (g_file_test(path, G_FILE_TEST_IS_DIR)) {
-                w->open_folder(path);
-                g_free(path);
-                continue;
-            }
-            std::string file;
-            long line = 0, column = 0;
-            parse_location(path, file, line, column);
-            g_free(path);
-            w->open_path(file, line, column);
-            ++opened;
-        }
-        if (!opened) w->show_pending();
-    }), nullptr);
-    // The running instance publishes its build. A launch of a different build,
-    // such as one just installed, tells it, so it can offer to restart.
+    stc::serve(G_APPLICATION(app));
     const std::string build = stc::process::build_id();
-    auto *build_action = g_simple_action_new_stateful("build", nullptr, g_variant_new_string(build.c_str()));
-    g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(build_action));
-    g_object_unref(build_action);
-    auto *notice = g_simple_action_new("build-notice", G_VARIANT_TYPE_STRING);
-    g_signal_connect(notice, "activate", stc::callback([](GSimpleAction *, GVariant *value, GtkApplication *a) {
-        if (auto *w = static_cast<stc::Window *>(g_object_get_data(G_OBJECT(a), "editor")); w && !w->closed)
-            w->build_notice(g_variant_get_string(value, nullptr));
-    }), app);
-    g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(notice));
-    g_object_unref(notice);
     if (!new_instance && g_application_register(G_APPLICATION(app), nullptr, nullptr) &&
         g_application_get_is_remote(G_APPLICATION(app))) {
         auto *group = G_ACTION_GROUP(app);

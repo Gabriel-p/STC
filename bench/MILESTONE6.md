@@ -466,3 +466,24 @@ The differences are within the spread between runs. For launch the median of the
 Trying it out found several faults before the tests did: the cards drifted because GTK counts the margins that place a widget in its preferred size, lines with errors in settings were painted red because files other than Python had no margin for the dots, and the menu of the syntax opened in the wrong place. It also showed two older ones: notes at the start were replaced at once when a file was opening, and `1.` opened the completion list.
 
 All suites and the Wayland tests, which now also check the place of the completion's card and of the syntax menu, passed on the final binary. An AddressSanitizer build of the source of the measured binary ran the settings, assist, tables, bracket, window, project, editor, workflow and Python suites without memory errors; there `slow_server` missed its time limit for typing, which that build is too slow for.
+
+## 0.7.3 Projects in files, each in a window of its own
+
+One request: a project saved in a single file with a name and place of the user's choice, which STC opens again, and several projects open at once. "Project: Save Project As…" writes the folders, tabs, panes, carets and side bar to `NAME.project.stc`, and the window keeps the file up to date. Each project runs in a process of its own beside the plain window. The [guide](../docs/GUIDE.md#projects) describes the behaviour and [DESIGN.md](../docs/DESIGN.md) the reasons.
+
+Measured on 22 December 2026 in alternation with the 0.7.2-alpha release `9c57e282fda4`. The binary is the final one, `5a2dfe97ebe3`; the launches were measured with `68a846e34f67`, which differs only in how it checks whether files exist. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.3 p50 | 0.7.3 p95 | 0.7.2 p50 | 0.7.2 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.52–16.55 | 17.43–17.54 | 16.54 | 17.31–17.48 |
+| LaTeX edit | 1000 per run, 2 runs | 16.51 | 17.52–17.59 | 16.51–16.53 | 17.51–17.65 |
+| Tab switch | 100 per run, 2 runs | 13.6–14.0 | 15.9–16.6 | 13.9–14.0 | 16.2–16.6 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 137.2–139.3 | 152.4–153.7 | 136.5–138.9 | 151.9–152.6 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 139.1–139.2 | 155.0–155.2 | 138.1–139.7 | 154.1–155.6 |
+| Launch to first edit, no folder | 80 pairs | 132.4 | | 131.9 | |
+
+The differences are within the spread between runs. For launch the median of the paired differences was −0.3 ms.
+
+The new tests found two faults while they were written. Unsaved text in a project folder that had moved went back to the old path. "Save Project As" failed to take the project's name on the session bus, because GTK allows one `GtkApplication` in a process, so opening the file again made a second window. Reading the changes again found two more: a save that failed once, as on a full disk, stopped all later ones, and a file or folder that may not be read could end STC at the start, which could happen with sessions as well.
+
+All suites and the Wayland tests passed on the final binary. The LaTeX suite missed its typing limit once while three other suites ran beside it, and passed alone with a p95 of 17.1 ms. An AddressSanitizer build ran the project file, workflow, window, project and editor suites without memory errors. Saving a window as a project and opening it again were also tried under Wayland.

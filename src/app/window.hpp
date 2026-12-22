@@ -8,6 +8,7 @@
 #include "editor/editor.hpp"
 #include "io/disk.hpp"
 #include "io/journal.hpp"
+#include "project/projectfile.hpp"
 #include "project/fuzzy.hpp"
 #include "project/index.hpp"
 #include "project/search.hpp"
@@ -225,7 +226,7 @@ struct ResultRef {
 };
 
 struct Window {
-    explicit Window(GtkApplication *app, bool with_files, bool new_instance);
+    Window(GtkApplication *app, bool with_files, bool new_instance, const fs::path &project = {});
     ~Window();
 
     GtkApplication *app;
@@ -245,6 +246,7 @@ struct Window {
     std::vector<Command> commands;
     std::map<std::string, size_t> command_index;
     fs::path config_dir, state_dir;
+    fs::path own_state;  // Session and unsaved text of this window: state_dir, or the project's folder in it.
     std::unique_ptr<Journal> journal;
     std::vector<std::unique_ptr<Group>> groups;
     std::vector<BufferPtr> buffers;
@@ -421,12 +423,46 @@ struct Window {
 
     // Session (session.cpp).
     void schedule_session();
-    std::string session_data(bool final);
+    void write_session();
+    std::string session_data(bool with_tabs = true);
     void restore_session(std::vector<Journal::Orphan> orphans, bool with_files);
     bool left_empty = false;  // The last session ended without any tab in its first pane.
     std::vector<std::string> startup_notes;  // Shown together once the window opens,
     std::string startup_text;                // and not replaced by the first file.
     void journal_failures();  // Reports failed journal writes and retries them.
+
+    // Project files (projects.cpp). A window either shows the plain session or
+    // one project file, which it keeps up to date. Each has a process of its own.
+    fs::path project_file;
+    fs::path project_before;   // The folder it was in before, if it moved.
+    std::string project_id;
+    std::string project_text;  // As last read or sent to be written.
+    std::string project_held;  // Why the file is not saved on its own any more, if so.
+    bool project_failed = false;  // Said that the last save failed.
+    struct ProjectDisk;
+    std::shared_ptr<ProjectDisk> project_disk;
+    project_file::OpenMark project_mark;
+    GApplication *project_app = nullptr;  // Holds the project's name after Save Project As.
+    // What a project names but is not there, such as on a drive that is not
+    // connected, stays in its file.
+    std::vector<fs::path> absent_folders;
+    struct AbsentTab {
+        int group;
+        fs::path path;
+        std::string state;
+        bool wrap;
+    };
+    std::vector<AbsentTab> absent_tabs;
+    std::string abandoned_projects;  // Names of those whose unsaved text came here.
+    void load_project(const fs::path &file);
+    void mark_project();  // Tells other windows which folders this one has.
+    void save_project(bool asked);
+    void save_project_as();
+    bool open_project(const fs::path &file);  // In its own window. False if it is not a project file.
+    void choose_project();
+    void recent_projects();
+    void use_folder(const fs::path &dir);  // Open Folder: never replaces what a project has.
+    bool launch(const std::vector<std::string> &args);  // Another STC process.
 
     // Restarts, other builds, crash reports and the start guard (lifecycle.cpp).
     void build_notice(const std::string &build);
@@ -1038,7 +1074,9 @@ struct Window {
     void repl_menu(GdkEventButton *event);  // Right click in the text (menu.cpp).
 };
 
-Window *instance(GtkApplication *app, bool with_files);
+Window *instance(GApplication *app, bool with_files);
+GApplication *second_name(const std::string &id);  // For a window that already has one (main.cpp).
+void serve(GApplication *app);  // Answers what other launches ask of the application (main.cpp).
 std::string escape_markup(std::string_view text);
 GtkWidget *card_label(const std::string &markup, const char *name, int columns = 84);  // Wraps.
 void fonts_ready();  // Waits until the bundled fonts are registered (main.cpp).

@@ -11,7 +11,7 @@ StartupNotify=true
 StartupWMClass=io.github.stc.Editor
 Categories=Development;TextEditor;
 Keywords=Python;LaTeX;TeX;Editor;Code;
-MimeType=text/plain;text/x-python;text/x-python3;text/x-tex;text/x-bibtex;
+MimeType=text/plain;text/x-python;text/x-python3;text/x-tex;text/x-bibtex;application/x-stc-project;
 Actions=new-instance;
 
 [Desktop Action new-instance]

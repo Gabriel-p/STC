@@ -104,7 +104,7 @@ void Window::restart() {
                 return;
             }
     }
-    process::request_restart(restart_target);
+    process::request_restart(restart_target, project_file.string());
     request_quit(false);
     if (!quit_requested) process::cancel_restart();
 }
@@ -112,18 +112,25 @@ void Window::restart() {
 void Window::start_guard(std::vector<std::string> &notes) {
     // A marker lives from the start of the session restore until the restored
     // tabs are painted. Finding it means the last start stopped before that.
-    const fs::path marker = state_dir / "starting";
+    const fs::path marker = own_state / "starting";
     const std::string old = read_text(marker);
     int attempts = 0;
     std::sscanf(old.c_str(), "attempts=%d", &attempts);
     start_attempts = std::max(0, attempts);
     if (start_attempts >= 1) {
-        const fs::path session = state_dir / "session.ini";
+        const bool project = !project_file.empty();
+        const fs::path kept = own_state / (project ? "skipped.project.stc" : "session-skipped.ini");
         std::error_code ec;
-        if (fs::exists(session, ec)) fs::rename(session, state_dir / "session-skipped.ini", ec);
-        std::string note = "The last start of STC stopped before it finished, so this start skipped the previous "
-                           "session (kept as " + display_path(state_dir / "session-skipped.ini") + ")";
-        note += start_attempts >= 2 ? " and left unsaved text in " + display_path(state_dir / "recovery") +
+        if (project) {
+            // Later starts may already have written the file without its tabs.
+            if (start_attempts == 1) std::ofstream(kept, std::ios::binary) << project_text;
+        } else if (fs::exists(own_state / "session.ini", ec)) {
+            fs::rename(own_state / "session.ini", kept, ec);
+        }
+        std::string note = std::string("The last start of ") + (project ? "this project" : "STC") +
+                           " stopped before it finished, so this start skipped the previous " +
+                           (project ? "tabs" : "session") + " (kept as " + display_path(kept) + ")";
+        note += start_attempts >= 2 ? " and left unsaved text in " + display_path(own_state / "recovery") +
                                           " for the next start."
                                     : ".";
         notes.push_back(note);
@@ -150,7 +157,7 @@ void Window::start_guard(std::vector<std::string> &notes) {
 
 void Window::start_guard_done() {
     if (start_guard_timer) g_source_remove(std::exchange(start_guard_timer, 0));
-    if (journal && session_enabled) journal->remove_file(state_dir / "starting");
+    if (journal && session_enabled) journal->remove_file(own_state / "starting");
     if (trace) std::fprintf(stderr, "start guard cleared\n");
 }
 

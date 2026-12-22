@@ -1483,6 +1483,23 @@ void Window::inverse_requests() {
     if (file.is_relative()) return;
     file = file.lexically_normal();
     if (trace) std::fprintf(stderr, "latex inverse %s:%ld\n", file.c_str(), line);
+    // Every window watches for requests, and this one may be another's.
+    if (is_file(file) && project_folder(file).empty() && !find_buffer(file)) {
+        bool other = project_file::owner_of(state_dir, file).has_value();
+        if (GDBusConnection *bus = g_application_get_dbus_connection(G_APPLICATION(app)); !other && bus && !project_file.empty()) {
+            GVariant *reply = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                          "org.freedesktop.DBus", "NameHasOwner",
+                                                          g_variant_new("(s)", "io.github.stc.Editor"), nullptr,
+                                                          G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr);
+            if (reply) {
+                gboolean owned = false;
+                g_variant_get(reply, "(b)", &owned);
+                other = owned;
+                g_variant_unref(reply);
+            }
+        }
+        if (other && launch({file.string() + ":" + std::to_string(std::max(1L, line))})) return;
+    }
     if (!is_file(file)) {
         message("Inverse search: " + file.filename().string() + " was not found.");
         return;

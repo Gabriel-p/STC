@@ -269,13 +269,27 @@ Journal::~Journal() {
     if (lock_fd >= 0) ::close(lock_fd);
 }
 
-std::vector<Journal::Orphan> Journal::adopt() {
+bool Journal::relocate(fs::path to) {
+    if (!ok() || g_mkdir_with_parents(to.c_str(), 0700)) return false;
+    worker.drain();  // Only the worker uses the paths; the open files move along.
+    const fs::path target = to / own.filename();
+    if (::rename(own.c_str(), target.c_str())) return false;
+    root = std::move(to);
+    own = target;
+    return true;
+}
+
+std::vector<Journal::Orphan> Journal::adopt(const std::vector<fs::path> &more) {
     std::vector<Orphan> found;
     if (!ok()) return found;
     std::error_code ec;
     std::vector<fs::path> folders;
-    for (const auto &entry : fs::directory_iterator(root, ec))
-        if (entry.is_directory(ec) && entry.path() != own) folders.push_back(entry.path());
+    auto add = [&](const fs::path &from) {
+        for (const auto &entry : fs::directory_iterator(from, ec))
+            if (entry.is_directory(ec) && entry.path() != own) folders.push_back(entry.path());
+    };
+    add(root);
+    for (const auto &from : more) add(from);
     for (const auto &folder : folders) {
         const int fd = ::open((folder / "lock").c_str(), O_RDWR | O_CLOEXEC);
         if (fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB)) {

@@ -55,6 +55,9 @@ void Window::remember_recent(const fs::path &path) {
 
 void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
     path = normalize(path);
+    // A place in it asks for its text, as a search result does.
+    std::error_code ec;
+    if (line <= 0 && project_file::named(path) && fs::is_regular_file(path, ec) && open_project(path)) return;
     if (group >= columns) group = -1;
     Group &g = group >= 0 ? ensure_group(group) : current();
     if (BufferPtr b = find_buffer(path)) {
@@ -734,10 +737,11 @@ void Window::finish_quit() {
     }
     flush_journal();
     if (start_guard_timer) start_guard_done();  // Quitting early is not a failed start.
-    if (session_enabled) journal->write_file(state_dir / "session.ini", session_data(true));
+    write_session();
     if (!(quit_signal && !settings.hot_exit)) journal->mark_closed();
     journal->drain();
     for (auto &b : buffers) b->repl.reset();  // Stops what runs in REPL tabs.
+    if (project_app) g_object_unref(std::exchange(project_app, nullptr));
     if (trace) std::fprintf(stderr, "quit\n");
     if (dialog_open) std::_Exit(0);  // Everything is on disk; avoid tearing down a nested loop.
     closed = true;

@@ -76,7 +76,7 @@ constexpr Kind extensions[] = {
     {"audio", "mp3 wav ogg flac m4a"},
     {"video", "mp4 mkv avi mov webm"},
     {"font", "ttf otf woff woff2 pfb"},
-    {"settings", "ini cfg conf desktop service properties"},
+    {"settings", "ini cfg conf desktop service properties stc"},
     {"lock", "lock"},
     {"diff", "diff patch"},
     {"graphviz", "dot gv"},

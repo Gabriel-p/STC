@@ -49,7 +49,10 @@ public:
     };
     // Moves unsaved buffers left by exited instances into this folder.
     // Buffers it cannot read stay in their folders, listed in kept_folders.
-    std::vector<Orphan> adopt();
+    // Looks in the recovery folders in `more` too.
+    std::vector<Orphan> adopt(const std::vector<fs::path> &more = {});
+    // Moves this process's folder, with its unsaved text, below another root.
+    bool relocate(fs::path to);
     std::vector<fs::path> kept_folders;
     size_t kept_buffers = 0;
 
@@ -69,6 +72,8 @@ public:
         std::string id, error;
     };
     std::vector<Failure> take_failures();
+    // Runs other work in the same order.
+    void run(Task work, Task done = {}) { worker.post(std::move(work), std::move(done)); }
     // Runs done on the main thread once earlier journal writes are durable.
     void then(Task done) { worker.post([] {}, std::move(done)); }
     void drain() { worker.drain(); }

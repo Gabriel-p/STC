@@ -20,6 +20,7 @@ namespace stc::process {
 namespace {
 Info facts;
 std::string restart_target;
+std::string restart_project;
 bool restart_wanted = false;
 
 // Filled before any crash, so the handler only calls async-signal-safe functions.
@@ -169,8 +170,9 @@ std::filesystem::path data_file(const std::string &name) {
 
 std::string build_id() { return facts.version + "\n" + facts.exe + "\n" + facts.relaunch; }
 
-void request_restart(const std::string &target) {
+void request_restart(const std::string &target, const std::string &project) {
     restart_wanted = true;
+    restart_project = project;
     restart_target = target;
 }
 
@@ -181,11 +183,21 @@ void cancel_restart() {
 
 bool restart_pending() { return restart_wanted; }
 
+void start(const std::string &file) {
+    std::string program = facts.relaunch, name = file, end = "--";
+    char *args[] = {program.data(), end.data(), name.data(), nullptr};
+    GError *error = nullptr;
+    if (!g_spawn_async(nullptr, args, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error)) {
+        std::fprintf(stderr, "stc: could not start another STC: %s\n", error->message);
+        g_error_free(error);
+    }
+}
+
 void exec_restart() {
     std::string target = restart_target;
     if (target.empty() || ::access(target.c_str(), X_OK) != 0) target = facts.relaunch;
     g_setenv("STC_RESTARTED_FROM", facts.version.c_str(), TRUE);
-    char *args[] = {target.data(), nullptr};
+    char *args[] = {target.data(), restart_project.empty() ? nullptr : restart_project.data(), nullptr};
     ::execv(target.c_str(), args);
     std::fprintf(stderr, "stc: could not restart %s: %s\n", target.c_str(), std::strerror(errno));
     std::_Exit(1);

@@ -30,9 +30,13 @@ std::string build_id();
 
 // "STC: Restart" asks for this. main() runs the target, or the path this
 // process was started as, once the window has closed and everything is saved.
-void request_restart(const std::string &target);
+// A project's window comes back with the project.
+void request_restart(const std::string &target, const std::string &project);
 void cancel_restart();
 bool restart_pending();
 [[noreturn]] void exec_restart();
+
+// Starts another STC for a file, before this one has a display.
+void start(const std::string &file);
 
 }  // namespace stc::process

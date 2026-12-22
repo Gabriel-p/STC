@@ -182,6 +182,8 @@ def find_and_cancel(v, home):
             # F6 opens the first result with the match selected.
             v.key("F6")
             wait_window(v, "module_000_40.py")
+            app.wait("load module_000_40.py")
+            sleep(0.3)
             # Unsaved text is searched instead of the file on disk.
             type_text(v, "UNSAVEDTOKEN ")
             v.key(CTRL, SHIFT, "f")
