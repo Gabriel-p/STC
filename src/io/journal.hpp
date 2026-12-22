@@ -18,6 +18,7 @@ struct JournalMeta {
     fs::path path;
     int untitled = 0;
     bool bom = false;
+    std::string charset;
     int eol = 0;
     Stamp disk;  // Disk version the unsaved text started from.
     uint64_t gen = 0;

@@ -1,5 +1,6 @@
 #include "app/process.hpp"
 #include "app/window.hpp"
+#include "io/encoding.hpp"
 #include "theme.hpp"
 
 #include <algorithm>
@@ -534,21 +535,22 @@ void Window::focus_group(int index) {
 void Window::apply_look(Group &g, bool force) {
     const Language lang = g.shown && !g.shown->reduced && !force_plain ? g.shown->lang : Language::Plain;
     View &v = *g.view;
+    // The scroll bar and the frame of the minimap belong to the group, whose
+    // tabs may have different pages, and go with the one shown.
+    auto shade = [&](GtkWidget *w) {
+        auto *context = gtk_widget_get_style_context(w);
+        if (page_for(lang).light) gtk_style_context_add_class(context, "light");
+        else gtk_style_context_remove_class(context, "light");
+    };
+    shade(g.vbar);
+    if (g.map) shade(g.map->frame);
     if (!force && v.styled && v.style_lang == lang && v.look_version == look_version) return;
     v.edit.configure(settings.get(lang).look, lang);
     v.edit.colors(lang, slanted);
     v.styled = true;
     v.style_lang = lang;
     v.look_version = look_version;
-    // The scroll bars and the frame of the minimap go with the page.
-    auto shade = [&](GtkWidget *w) {
-        auto *context = gtk_widget_get_style_context(w);
-        if (page_for(lang).light) gtk_style_context_add_class(context, "light");
-        else gtk_style_context_remove_class(context, "light");
-    };
     shade(v.edit.widget);
-    shade(g.vbar);
-    if (g.map) shade(g.map->frame);
 }
 
 // Find Results carry their own line numbers, and a REPL has none.
@@ -1179,7 +1181,7 @@ void Window::refresh() {
     set_text(position, count > 1 ? std::to_string(count) + " selections"
         : "Ln " + std::to_string(1 + g.view->edit.send(SCI_LINEFROMPOSITION, pos))
             + ", Col " + std::to_string(1 + g.view->edit.send(SCI_GETCOLUMN, pos)));
-    set_text(encoding, b->bom ? "UTF-8 with BOM" : "UTF-8");
+    set_text(encoding, charset_label(b->charset, b->bom));
     set_text(eol_label, b->eol == SC_EOL_CRLF ? "CRLF" : b->eol == SC_EOL_CR ? "CR" : "LF");
 }
 
@@ -1214,8 +1216,8 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         if (g.shown) set_dirty(g.shown, false);
         break;
     case SCN_UPDATEUI:
-        if (hover_card && (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT | SC_UPDATE_V_SCROLL | SC_UPDATE_H_SCROLL)))
-            hide_hover();
+        // Content also stands for diagnostics and marks, which leave the text as it was.
+        if (hover_card && (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_V_SCROLL | SC_UPDATE_H_SCROLL))) hide_hover();
         if (g.index == focus && (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT))) refresh();
         if (n->updated & (SC_UPDATE_V_SCROLL | SC_UPDATE_CONTENT)) {
             minimap_sync(g);
@@ -1225,12 +1227,14 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             minimap_selection(g);
             if (g.index == focus) mark_words(g);
         }
+        if (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) match_brackets(view);
         if ((n->updated & SC_UPDATE_SELECTION) && g.shown && g.shown->repl) repl_guard(g.shown);
         if ((n->updated & SC_UPDATE_V_SCROLL) && g.shown && g.shown->lang == Language::LaTeX) schedule_spell(120);
         break;
     case SCN_MODIFIED:
         minimap_changed(g, *n);
         if (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT)) {
+            if (hover_card) hide_hover();
             Buffer *b = g.shown;
             if (!b || group_showing(b) != &g) break;  // Record each change once.
             ++b->revision;
@@ -1413,6 +1417,8 @@ bool Window::key(GdkEventKey *event) {
         hide_hover();
         if (event->keyval == GDK_KEY_Escape) return true;
     }
+    const bool after_dead_key = dead_key;
+    if (!event->is_modifier) dead_key = event->keyval >= GDK_KEY_dead_grave && event->keyval <= GDK_KEY_dead_longsolidusoverlay;
     GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
     const bool in_entry = focused && GTK_IS_ENTRY(focused);
     const unsigned mods = event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK);
@@ -1467,6 +1473,11 @@ bool Window::key(GdkEventKey *event) {
         return true;
     }
     default:
+        if (focused && focused == current().view->edit.widget && !(mods & ~GDK_SHIFT_MASK)) {
+            if (event->keyval == GDK_KEY_BackSpace) return !mods && erase_pair();
+            // After a dead key this one may still become part of a letter.
+            if (!after_dead_key) return type_bracket(gdk_keyval_to_unicode(event->keyval));
+        }
         return false;
     }
 }

@@ -48,6 +48,7 @@ struct Buffer {
     int widest_px = 1;  // As last measured in a view.
     bool crashed = false, close_when_saved = false;
     bool bom = false, reduced = false, preview = false, wrap = false;
+    std::string charset;  // What its file is written as; empty for UTF-8.
     int eol = SC_EOL_LF;
     Indentation indent;
     Language lang = Language::Plain;
@@ -123,6 +124,7 @@ struct View {
     guint tick = 0;
     gint64 last_edit = 0;
     uint64_t used = 0;  // Last time shown, for reuse.
+    std::pair<sptr_t, sptr_t> brackets{-1, -1};  // Underlined.
 };
 
 // A small overview of the shown buffer beside the text: a second Scintilla
@@ -378,6 +380,7 @@ struct Window {
     BufferPtr find_buffer(const fs::path &path);
     void open_path(fs::path path, sptr_t line = 0, sptr_t column = 0, int group = -1);
     void new_file(Group *into = nullptr);  // An untitled tab in that group, or the current one.
+    Scintilla::ILoader *make_loader(uint64_t size);
     void load(const BufferPtr &b);
     void loaded(const BufferPtr &b);
     void setup(Editor &e, Buffer *b);
@@ -459,6 +462,10 @@ struct Window {
     bool find_showing() const;
     void mark_words(Group &g);
     void clear_words();
+    // Brackets and quotes (brackets.cpp).
+    bool type_bracket(guint32 typed);
+    bool erase_pair();
+    void match_brackets(View &v);
 
     // Palette (palette.cpp).
     enum class PaletteMode { Commands, Goto, Line, Items };
@@ -821,6 +828,7 @@ struct Window {
     std::vector<std::string> spell_choices;
     gint64 last_typed_us = 0;
     gint64 last_key_us = 0;  // Any key press in the window.
+    bool dead_key = false;   // The last one was an accent waiting for its letter.
     // Deferred work such as the first overview and menu filling waits for a pause.
     bool typing_recently() const { return g_get_monotonic_time() - last_key_us < 200000; }
     bool latex_fresh_shown = false;  // The status shows a build whose PDF matches the text.

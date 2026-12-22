@@ -1,4 +1,5 @@
 #include "disk.hpp"
+#include "encoding.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
+#include <fstream>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <random>
@@ -20,6 +22,8 @@ namespace stc {
 namespace {
 constexpr size_t MiB = 1024 * 1024;
 constexpr std::string_view signature = "\xef\xbb\xbf";
+// Scintilla counts lines in 32 bits unless told otherwise, and so do searches.
+constexpr off_t kMostBytes = off_t(2047) * MiB;
 mode_t creation_mask = 022;
 
 Stamp from_stat(const struct stat &st) {
@@ -63,6 +67,16 @@ std::string suffix() {
     char text[24];
     std::snprintf(text, sizeof text, "%012" PRIx64, static_cast<uint64_t>(rng() & 0xffffffffffffull));
     return text;
+}
+
+// Bytes the system can still give without swapping, or 0 when unknown.
+uint64_t available_memory() {
+    std::ifstream in("/proc/meminfo");
+    std::string line;
+    unsigned long long kib = 0;
+    while (std::getline(in, line))
+        if (std::sscanf(line.c_str(), "MemAvailable: %llu", &kib) == 1) return kib * 1024;
+    return 0;
 }
 
 bool oversized_line(std::string_view text) {
@@ -218,10 +232,20 @@ void LoadJob::run() {
         error = "Select a readable, regular file.";
         return;
     }
-    if (before.st_size > static_cast<off_t>(128 * MiB)) {
+    if (before.st_size > kMostBytes) {
         ::close(fd);
-        error = "STC opens files up to 128 MiB.";
+        error = "STC opens files up to 2 GiB.";
         return;
+    }
+    // The file's bytes and the document exist side by side while it loads.
+    if (before.st_size > static_cast<off_t>(128 * MiB)) {
+        const uint64_t need = static_cast<uint64_t>(before.st_size) * 5 / 2, have = available_memory();
+        if (have && have < need) {
+            ::close(fd);
+            error = "Opening it needs about " + std::to_string(need / MiB) + " MiB of memory, and " +
+                std::to_string(have / MiB) + " MiB are free.";
+            return;
+        }
     }
     std::string data(static_cast<size_t>(before.st_size) + 1, '\0');
     size_t done = 0;
@@ -247,10 +271,12 @@ void LoadJob::run() {
     }
     data.resize(done);
     stamp = from_stat(after);
-    if (!g_utf8_validate(data.data(), data.size(), nullptr)) {
-        error = "Only UTF-8 text without embedded NUL bytes is supported.";
+    auto found = to_utf8(data);
+    if (!found) {
+        error = "This is a binary file, not text.";
         return;
     }
+    charset = std::move(*found);
     std::string_view text(data);
     bom = text.starts_with(signature);
     if (bom) text.remove_prefix(signature.size());
@@ -259,7 +285,7 @@ void LoadJob::run() {
     if (first != text.npos && text[first] == '\r')
         eol = text.substr(first, 2) == "\r\n" ? SC_EOL_CRLF : SC_EOL_CR;
     preview = oversized_line(text);
-    reduced = preview || data.size() > 10 * MiB;
+    reduced = preview || std::max<uint64_t>(stamp.size, data.size()) > reduced_bytes;
     if (preview) {
         data = preview_text(text);
         text = data;
@@ -271,6 +297,7 @@ void LoadJob::run() {
 }
 
 void SaveJob::run() {
+    if (!from_utf8(bytes, charset)) charset.clear();
     fs::path real = target;
     struct stat st;
     if (::lstat(target.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {

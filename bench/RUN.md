@@ -145,6 +145,15 @@ python3 bench/baseline.py editing --load cpu
 
 With a project open, builds before 0.6.1 hide the side bar, so the compared pixels stay in place. From 0.6.1 the side bar and the menu bar are shown in every run, so `bench/stc.py` reads the build's version and compares a box 241 pixels further right and 25 lower, 180 pixels wide so it stays inside the left of two columns. Go to File rows move down by the menu bar's 25 pixels. With `--trace`, the log counts the completed scans and searches. Under load, the editing log also records the peak PSS of STC's whole process tree, sampled every 250 ms, and `report.py` prints it. Logs get a `-load-<kind>` suffix. With `--trace`, STC's own trace for each session is kept beside the log as `.trace`. A failed run also keeps the screen at the moment of the failure as `.png`, the trace as `.failed-trace` and any crash reports in a `.crashes` folder. `tools` needs `TY`, as for `loaded`.
 
+## STC 0.7
+
+```sh
+python3 tests/brackets.py                   # Or name tests: python3 tests/brackets.py python latex
+python3 tests/encodings.py
+```
+
+`tests/brackets.py` types brackets and quotes in Python, LaTeX, Markdown and plain text, with selections, two carets, undo, paste, Backspace and Enter, and compares what is saved. `highlight` checks which pair is underlined. `tests/encodings.py` edits files in Windows-1252, ISO-8859-2 and UTF-16 and compares their bytes, saves a character that the encoding lacks, recovers unsaved text after SIGKILL, searches a project of mixed encodings and edits a 165 MiB file. In `tests/python.py`, `hover_paint` keeps the definition card open while diagnostics arrive, which crashed 0.6.9.
+
 ## STC 0.6.1 to 0.6.8
 
 ```sh

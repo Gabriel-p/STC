@@ -2,6 +2,7 @@
 // removed, as Sublime's mini diff shows them: compared with the version in
 // git's index, or with the file on disk when git does not know it.
 #include "app/window.hpp"
+#include "io/encoding.hpp"
 #include "project/linediff.hpp"
 
 #include <algorithm>
@@ -49,6 +50,7 @@ Base read_base(const fs::path &path) {
         base.found = true;
     }
     if (text.size() > kMostBytes) return {};
+    if (!to_utf8(text)) return {};
     std::string_view shown = text;
     if (shown.starts_with("\xef\xbb\xbf")) shown.remove_prefix(3);
     base.lines = line_hashes(shown);

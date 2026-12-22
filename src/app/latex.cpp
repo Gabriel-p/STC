@@ -2,6 +2,7 @@
 // as diagnostics, SyncTeX with an external viewer, completion of citations,
 // labels and environments, snippets and spellchecking.
 #include "app/window.hpp"
+#include "io/encoding.hpp"
 #include "editor/highlight.hpp"
 
 #include <SciLexer.h>
@@ -32,6 +33,7 @@ std::optional<std::string> read_disk(const fs::path &p) {
     std::string text(static_cast<size_t>(st.st_size), '\0');
     in.read(text.data(), st.st_size);
     text.resize(static_cast<size_t>(in.gcount()));
+    to_utf8(text);
     return text;
 }
 

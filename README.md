@@ -6,8 +6,8 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.6.9](https://img.shields.io/badge/version-0.6.9-3f9c8f)
-![Status: beta](https://img.shields.io/badge/status-beta-f9ae58)
+![Version 0.7.0-alpha](https://img.shields.io/badge/version-0.7.0--alpha-3f9c8f)
+![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-99c794)](LICENSE)
@@ -18,7 +18,9 @@
 
 ![STC editing a Python file, with a definition card open and the program's output in a pane below](docs/images/python.png)
 
-STC starts in about 0.15 seconds, opens a 10 MiB source file just as quickly, and uses about 24 MiB of memory with a small file open. It is written in C++ on [Scintilla](https://www.scintilla.org/) and GTK, with no browser engine inside. Type checking, linting and LaTeX builds run in separate processes, so typing never waits for them.
+STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python file about thirty times as fast, and uses a third of the memory. It is written in C++ on [Scintilla](https://www.scintilla.org/) and GTK, with no browser engine inside. Type checking, linting and LaTeX builds run in separate processes, so typing never waits for them.
+
+> **STC is alpha software.** It is still changing and has had little use beyond its author's, so keep important files in version control or backed up. See [Status](#status).
 
 ## Features
 
@@ -42,9 +44,11 @@ STC starts in about 0.15 seconds, opens a 10 MiB source file just as quickly, an
 ### Editing
 
 - **Multiple cursors, Go to File and a command palette**, on the keys Sublime Text users know.
+- **Brackets and quotes close as you type**, and the pair around the cursor is underlined.
 - **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
 - **A minimap** that marks the selection, search matches and problems.
 - **Marks beside changed lines**, compared with git.
+- **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
 - **Markdown** on a light page of its own, with highlighted code blocks.
 
 ### Your work is safe
@@ -65,19 +69,19 @@ STC starts in about 0.15 seconds, opens a 10 MiB source file just as quickly, an
 
 ## Speed
 
-Speed is the reason STC exists, so every release is timed against the one before it. This is version 0.6 beside Sublime Text 4 (build 4215) on the same 2012 laptop, a Core i7-3635QM. Times are 95th percentiles in milliseconds, so lower is better:
+Speed is the reason STC exists, so every release is timed against the one before it. This is version 0.6 beside Sublime Text 4 (build 4215) on the same computer:
 
-| | STC | Sublime Text |
-| --- | ---: | ---: |
-| Launch to the first typed character | **168** | 457 |
-| Open a 10 MiB Python file and type | **147** | 4682 |
-| Open a 10 MiB LaTeX file and type | **138** | 2464 |
-| Narrow a search over 50,000 file names | **12.5** | 24.8 |
-| Switch tabs | **16.5** | 25.8 |
-| Type a character in Python | **17.9** | 19.0 |
-| Memory when idle, editor process | **24 MiB** | 73 MiB |
+| | STC, relative to Sublime Text 4 |
+| --- | --- |
+| Launch to the first typed character | **2.7× as fast** |
+| Open a 10 MiB Python file and type | **32× as fast** |
+| Open a 10 MiB LaTeX file and type | **18× as fast** |
+| Narrow a search over 50,000 file names | **2× as fast** |
+| Switch tabs | **1.6× as fast** |
+| Type a character in Python | about the same |
+| Memory when idle, editor process | **a third** |
 
-Both ran with clean profiles on a virtual X display, without third-party plugins or language servers. Sublime's launch, open, file search and memory figures were taken a day before STC's; the others in the same session. STC draws the visible part of a large file first and styles the rest later. It does not win everywhere: with every processor busy, Sublime's file search is faster. The [full report](bench/MILESTONE6.md) has the method, the loaded runs and the exceptions, and the [harness](bench/RUN.md) is here to repeat them.
+The figures compare 95th percentiles. Both ran with clean profiles on a virtual X display, without third-party plugins or language servers. Sublime's launch, open, file search and memory figures were taken a day before STC's; the others in the same session. STC draws the visible part of a large file first and styles the rest later. It does not win everywhere: with every processor busy, Sublime's file search is faster. The [full report](bench/MILESTONE6.md) has the method, the loaded runs and the exceptions, and the [harness](bench/RUN.md) is here to repeat them.
 
 ## Install
 
@@ -93,7 +97,6 @@ cd STC
 This downloads Scintilla and Lexilla, checks their checksums, builds STC and installs it into `~/.local` with a menu entry. No root access is needed after the first line. To try it without installing, run `./build.sh` and then `./stc`.
 
 ```sh
-~/.local/lib/stc/current/install.sh --rollback   # Return to the version before
 ~/.local/lib/stc/current/install.sh --uninstall  # Remove it, keeping your settings
 ```
 
@@ -145,9 +148,9 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is a young project in beta. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 128 MiB and text that is not UTF-8 do not open.
+STC is in alpha: the current release is 0.7.0-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
-Bug reports are welcome. "STC: About" shows the version, and crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
+Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 
 ## Credits
 

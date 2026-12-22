@@ -1327,6 +1327,19 @@ def markdown_page(v, home):
         app.process.wait(timeout=10)
     with start(v, home, title="n.md") as app:
         wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+    # Back on Python, a view shown before, no light edge stays beside the minimap.
+    with start(v, home, [home / "n.md", home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        sleep(0.3)
+        v.key(ALT, "1")
+        wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+        v.key(ALT, "2")
+        wait_for(lambda: luminance(page()) < 70, page)
+        sleep(0.2)
+        x, y = map(int, re.findall(r"minimap group=0 a.py at x=(\d+) y=(\d+)", app.text())[-1])
+        strip = v.pixels((x - 12, y + 200, 24, 100))
+        light = sum(luminance(tuple(strip[i:i + 3][::-1])) > 150 for i in range(0, len(strip), 4))
+        assert not light, f"{light} light pixels beside the minimap"
     print("markdown_page: a light page for Markdown only, also after a restart")
 
 

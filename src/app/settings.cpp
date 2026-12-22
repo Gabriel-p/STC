@@ -1,4 +1,5 @@
 #include "settings.hpp"
+#include "io/encoding.hpp"
 #include "keymap.hpp"
 
 #include <glib.h>
@@ -38,6 +39,8 @@ void read(GKeyFile *key, const char *group, Values &v) {
     flag("scroll_past_end", v.look.past_end);
     flag("trim_trailing_white_space_on_save", v.trim);
     flag("ensure_newline_at_eof_on_save", v.final_newline);
+    flag("auto_match_enabled", v.auto_match);
+    flag("match_brackets", v.match_brackets);
 }
 }  // namespace
 
@@ -61,8 +64,15 @@ highlight_line=true
 indent_guides=true
 line_numbers=true
 scroll_past_end=true
+# Close brackets and quotes as they are typed.
+auto_match_enabled=true
+# Underline the brackets around the caret.
+match_brackets=true
 trim_trailing_white_space_on_save=false
 ensure_newline_at_eof_on_save=false
+# How to read files that are not UTF-8 or UTF-16, such as ISO-8859-2 or
+# Windows-1251. They are saved the same way.
+fallback_encoding=Windows-1252
 # Keep unsaved buffers when the window closes, without asking.
 hot_exit=true
 # Reopen the previous tabs and layout at startup.
@@ -278,6 +288,7 @@ void Settings::load(const std::filesystem::path &file) {
             if (!e) out = value;
             g_clear_error(&e);
         };
+        text_in("editor", "fallback_encoding", fallback_encoding);
         flag_in("sidebar", "follow_file", follow_file);
         const int side = g_key_file_get_integer(key, "sidebar", "font_size", &e);
         if (!e && (side == 0 || (side >= 6 && side <= 32))) sidebar_font = side;
@@ -343,6 +354,7 @@ void Settings::load(const std::filesystem::path &file) {
         if (g_key_file_has_group(key, language_name(language))) read(key, language_name(language), v);
         languages[language] = v;
     }
+    if (!set_fallback_charset(fallback_encoding)) error = "Unknown fallback_encoding " + fallback_encoding + "; using Windows-1252.";
     g_key_file_free(key);
 }
 

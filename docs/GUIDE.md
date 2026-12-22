@@ -58,7 +58,15 @@ Typing `\cite{` lists the bibliography's keys with author, year and title, `\ref
 
 Run "Preferences: Settings" or "Preferences: Key Bindings" from the palette. Both open the one file STC has for you to edit, `~/.config/stc/settings.ini`, the second at its `[keys]` section. It is created with every default listed and applied when saved. The `keymap.ini` of earlier versions is moved into it at the first start. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]` and `[Plain text]` sections override the `[editor]` defaults. `[Python]` also sets the type checker, Ruff, format on save and the tool paths. `[LaTeX]` also sets the engine, the latexmk path, the PDF viewer, when the build panel opens, spelling and completion. In `[files]`, `exclude_patterns` hides more paths, `binary_patterns` keeps more paths out of Go to File and Find in Files, and `gitignore=false` stops STC from reading ignore files. Pattern lists are separated by semicolons and use `.gitignore` syntax. A line in `[keys]` such as `save = ctrl+s, ctrl+k ctrl+s` replaces that command's keys. Indentation is detected from the file unless `detect_indentation=false`.
 
-The editor preserves a UTF-8 BOM and the existing line endings. NUL bytes and invalid UTF-8 are rejected. Files over 10 MiB open without highlighting or wrap. A line over 256 KiB opens a read-only preview with lines clipped to 4 KiB. The file-size limit is 128 MiB.
+## Brackets and quotes
+
+Typing `(`, `[`, `{` or a quote adds its closing half when a space, the end of the line or another closing bracket follows. Typing the closing half steps over the one already there, Backspace between the two deletes both, and Enter between brackets puts the closing one on a line of its own. With text selected, the pair goes around it. Python has `"`, `'` and `"""`, also after a prefix such as `f`; LaTeX has `$`, and leaves `\{` alone; Markdown has `"` and `` ` ``. The bracket beside the caret and its partner are underlined, or else the closest pair around the caret. In Python and LaTeX, brackets in comments and strings only match each other. `auto_match_enabled=false` and `match_brackets=false` turn these off, for every file or in one language's section.
+
+## Encodings and large files
+
+Text is UTF-8 unless the file says otherwise. UTF-16 is known by its byte order mark. Anything else that is not valid UTF-8 is read as `fallback_encoding`, Windows-1252 by default, which covers most older files from Western Europe; set it to `ISO-8859-2` or `Windows-1251`, for instance, for others, and use "File: Revert to Disk Version" to read an open file again. The status bar shows the encoding. Saving writes the same one, with the same line endings and byte order mark, so what you did not edit keeps its bytes. If you type a character that it lacks, the file is saved as UTF-8 and the status bar says so; a LaTeX file then also needs its `inputenc` option changed. File > Save with Encoding converts a file. Files with NUL bytes that are not UTF-16 are binary and do not open.
+
+Files up to 2 GiB open, if there is memory for them: loading takes about two and a half times the file's size for a moment, and a little over its size after that. Files over 10 MiB open without highlighting or wrap. A line over 256 KiB opens a read-only preview with lines clipped to 4 KiB.
 
 ## Main shortcuts
 

@@ -803,6 +803,17 @@ private:
 };
 }  // namespace
 
+TextKind kind_of(Language language, int style) {
+    if (language == Language::Python) {
+        if (style == SCE_P_COMMENTLINE || style == SCE_P_COMMENTBLOCK || style == ink_comment) return TextKind::comment;
+        if (style == ink_mark || style == ink_escape || string_style(plain_style(language, style))) return TextKind::string;
+    } else if (language == Language::LaTeX) {
+        if (style == SCE_L_COMMENT || style == SCE_L_COMMENT2) return TextKind::comment;
+        if (style == SCE_L_VERBATIM) return TextKind::string;
+    }
+    return TextKind::code;
+}
+
 ILexer5 *highlighter(ILexer5 *base, Language language) { return new Highlighter(base, language); }
 
 }  // namespace stc

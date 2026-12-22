@@ -1,5 +1,6 @@
 #include "project/search.hpp"
 
+#include "io/encoding.hpp"
 #include "io/priority.hpp"
 
 #include "project/ignore.hpp"
@@ -139,11 +140,18 @@ void TextSearch::search_one(size_t index) {
             ++binary;
             return;
         }
+        const bool wide = data.starts_with("\xff\xfe") || data.starts_with("\xfe\xff");
+        if (wide) to_utf8(data);
         // A NUL early in the file marks it as binary.
         if (std::memchr(data.data(), 0, std::min<size_t>(data.size(), 8192))) {
             ++binary;
             return;
         }
+        // Most files do not hold the text at all, which their bytes show soonest.
+        if (!wide && !regex && is_ascii(options.pattern) &&
+            !memmem(data.data(), data.size(), options.pattern.data(), options.pattern.size()))
+            return;
+        if (!wide) to_utf8(data);
         ok = match_text(data, *file);
         if (ok && file->matches && options.context) add_context(strip_bom(data), *file);
     }

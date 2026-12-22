@@ -19,6 +19,7 @@ constexpr int dim_indicator = 11;      // Line numbers and summaries in Find Res
 constexpr int info_indicator = 12, warning_indicator = 13, error_indicator = 14;  // Diagnostics.
 constexpr int spell_indicator = 15;  // Misspelled words.
 constexpr int word_indicator = 16;   // Where the selected word appears.
+constexpr int bracket_indicator = 17;  // The brackets around the caret.
 // Lines that differ from the saved or committed text.
 constexpr int added_marker = 16, modified_marker = 17, removed_marker = 18, removed_end_marker = 19;
 constexpr int change_margin = 0, number_margin = 1, symbol_margin = 2;
@@ -76,7 +77,7 @@ struct Editor {
     void indent(bool more);
     void split_into_lines();
     void add_caret(int direction);
-    void newline(Language language, bool auto_indent);
+    void newline(Language language, bool auto_indent, bool expand = false);  // expand: Enter between brackets.
     void open_line(bool above, Language language, bool auto_indent);
     void insert(const std::string &text);
     void trim_trailing_whitespace();

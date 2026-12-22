@@ -148,6 +148,14 @@ void Window::build_menu() {
         m.separator(file);
         m.item(file, "Save", "save");
         m.item(file, "Save As…", "save_as");
+        GtkWidget *encoding = m.submenu(file, "Save with Encoding");
+        m.item(encoding, "UTF-8", "encoding_utf_8");
+        m.item(encoding, "UTF-8 with BOM", "encoding_utf_8_bom");
+        m.item(encoding, "UTF-16 LE", "encoding_utf_16_le");
+        m.item(encoding, "UTF-16 BE", "encoding_utf_16_be");
+        m.item(encoding, "Western (Windows-1252)", "encoding_windows_1252");
+        m.item(encoding, "Western (ISO-8859-1)", "encoding_iso_8859_1");
+        m.item(encoding, "Western (ISO-8859-15)", "encoding_iso_8859_15");
         m.item(file, "Save All", "save_all");
         m.item(file, "Revert to Disk Version", "revert");
         m.item(file, "Compare With Disk Version", "compare_with_disk");

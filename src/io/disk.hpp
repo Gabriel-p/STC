@@ -33,12 +33,16 @@ struct Indentation {
 };
 Indentation detect_indentation(std::string_view text);
 
-// Reads a UTF-8 file into a detached Scintilla loader on a worker thread.
+// Above this size a file opens without highlighting or wrapping.
+constexpr uint64_t reduced_bytes = 10u << 20;
+
+// Reads a file into a detached Scintilla loader on a worker thread, as UTF-8.
 // Ownership of the loader passes to the caller via take().
 struct LoadJob {
     fs::path file;
     Scintilla::ILoader *loader = nullptr;
     bool bom = false, reduced = false, preview = false;
+    std::string charset;  // Empty for UTF-8 (encoding.hpp).
     int eol = 0;
     Indentation indent;
     Stamp stamp;
@@ -56,7 +60,8 @@ struct LoadJob {
 struct SaveJob {
     enum Status { Ok, Conflict, Exists, HardLinked, Failed };
     fs::path target;
-    std::string bytes;
+    std::string bytes;    // UTF-8, with any byte order mark.
+    std::string charset;  // What to write them as; cleared when it lacks a character.
     Stamp expected;
     bool overwrite = false, break_links = false;
     Status status = Failed;

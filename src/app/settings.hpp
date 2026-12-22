@@ -14,6 +14,7 @@ struct Values {
     int tab_size = 4;
     bool spaces = true, detect = true, auto_indent = true, wrap = false;
     bool trim = false, final_newline = false;
+    bool auto_match = true, match_brackets = true;
 };
 
 // [Python] tool choices. These keys apply to Python only.
@@ -54,6 +55,8 @@ struct Settings {
     std::map<Language, Values> languages;
     bool hot_exit = true, remember_session = true;
     bool mini_diff = true;  // Marks on changed lines beside the line numbers.
+    // Checked as the settings load: how files that are not UTF-8 are read.
+    std::string fallback_encoding = "Windows-1252";
     // [files]: project folder filtering, in .gitignore syntax.
     std::vector<std::string> exclude_patterns, binary_patterns;
     bool gitignore = true;

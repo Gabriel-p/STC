@@ -75,8 +75,11 @@ Save `settings.ini` to apply it. `[editor]` holds defaults. `[Python]`, `[LaTeX]
 | `indent_guides` | `true` | Per language. |
 | `line_numbers` | `true` | Per language. |
 | `scroll_past_end` | `true` | Per language. |
+| `auto_match_enabled` | `true` | Per language. Close brackets and quotes as they are typed, step over the closing one and put the pair around a selection. |
+| `match_brackets` | `true` | Per language. Underline the bracket beside the caret and its partner, or else the closest pair around the caret. |
 | `trim_trailing_white_space_on_save` | `false` | Per language. |
 | `ensure_newline_at_eof_on_save` | `false` | Per language. |
+| `fallback_encoding` | `Windows-1252` | How to read files that are neither UTF-8 nor UTF-16 with a byte order mark: any name that `iconv -l` lists, such as `ISO-8859-2` or `Windows-1251`. They are saved the same way. |
 | `hot_exit` | `true` | Keep unsaved buffers when the window closes, without asking. With `false`, closing asks what to do with unsaved buffers. |
 | `remember_session` | `true` | Reopen the previous tabs and layout at startup. |
 | `mini_diff` | `true` | Mark changed lines left of the line numbers: green for added, orange for modified, a red wedge where lines were removed. In a git repository they are compared with git's index, so `git add` or a commit clears them; any other file is compared with its saved version. |
@@ -298,6 +301,13 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `tab_width_2` | Indentation: Tab Width 2 |  |
 | `tab_width_4` | Indentation: Tab Width 4 |  |
 | `tab_width_8` | Indentation: Tab Width 8 |  |
+| `encoding_utf_8` | Save with Encoding: UTF-8 |  |
+| `encoding_utf_8_bom` | Save with Encoding: UTF-8 with BOM |  |
+| `encoding_utf_16_le` | Save with Encoding: UTF-16 LE |  |
+| `encoding_utf_16_be` | Save with Encoding: UTF-16 BE |  |
+| `encoding_windows_1252` | Save with Encoding: Windows-1252 |  |
+| `encoding_iso_8859_1` | Save with Encoding: ISO-8859-1 |  |
+| `encoding_iso_8859_15` | Save with Encoding: ISO-8859-15 |  |
 | `line_endings_lf` | Line Endings: Unix (LF) |  |
 | `line_endings_crlf` | Line Endings: Windows (CRLF) |  |
 | `python_run` | Python: Run File | `f5`, `ctrl+f5` |

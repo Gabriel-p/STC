@@ -32,7 +32,7 @@ SHIFT, ALT = "Shift_L", "Alt_L"
 FLOOD = "import sys\nwhile True:\n    sys.stderr.write('stderr noise ' * 12 + '\\n')\n"
 
 APP = Path(os.environ.get("STC_APP", HERE.parent / "build/stc")).resolve()  # STC_APP compares another build.
-_VERSION = tuple(int(n) for n in sp.check_output([APP, "--version"], text=True).split()[1].split("."))
+_VERSION = tuple(int(n) for n in sp.check_output([APP, "--version"], text=True).split()[1].split("-")[0].split("."))
 # From 0.6.1 a menu bar (25 pixels) and the side bar (240 pixels and a divider)
 # are shown by default, so the first line of text sits lower and further right.
 # The narrower box stays inside the left group of two columns.

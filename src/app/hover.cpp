@@ -1,6 +1,7 @@
 // The window that appears over a name in Python code: its definition and
 // arguments, its documentation, and links to where it is defined and used.
 #include "app/window.hpp"
+#include "io/encoding.hpp"
 #include "editor/highlight.hpp"
 #include "tools/pydef.hpp"
 #include "theme.hpp"
@@ -69,7 +70,14 @@ std::string Window::python_markup(const std::string &code) {
 void Window::hide_hover() {
     if (hover_watch) g_source_remove(std::exchange(hover_watch, 0));
     if (!hover_card) return;
-    gtk_widget_destroy(std::exchange(hover_card, nullptr));
+    // Scintilla reports changes while it paints, and GTK is then going through
+    // the overlay's children: the card is hidden now and destroyed later.
+    GtkWidget *card = std::exchange(hover_card, nullptr);
+    gtk_widget_hide(card);
+    g_idle_add_full(G_PRIORITY_HIGH, [](gpointer data) -> gboolean {
+        gtk_widget_destroy(GTK_WIDGET(data));
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(card), g_object_unref);
     shadow_moved(hover_shadow, {});
     if (trace) std::fprintf(stderr, "hover closed\n");
 }
@@ -297,7 +305,8 @@ void Window::find_by_name(const std::string &name, Buffer *from, bool project, s
             if (s->found.size() >= 8) break;
             const fs::path path = w->project_root / hit.path;
             std::ifstream in(path, std::ios::binary);
-            const std::string text((std::istreambuf_iterator<char>(in)), {});
+            std::string text((std::istreambuf_iterator<char>(in)), {});
+            to_utf8(text);
             for (auto &d : pydef::find(text, s->name)) s->found.push_back({path, 0, std::move(d)});
         }
         if (!done && s->found.size() < 8 && g_get_monotonic_time() - s->started < 4000000) return G_SOURCE_CONTINUE;

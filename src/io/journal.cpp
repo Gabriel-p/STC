@@ -140,6 +140,7 @@ std::string encode(const JournalMeta &m) {
     g_key_file_set_string(key, "journal", "path", m.path.c_str());
     g_key_file_set_integer(key, "journal", "untitled", m.untitled);
     g_key_file_set_boolean(key, "journal", "bom", m.bom);
+    g_key_file_set_string(key, "journal", "charset", m.charset.c_str());
     g_key_file_set_integer(key, "journal", "eol", m.eol);
     g_key_file_set_string(key, "journal", "disk", m.disk.encode().c_str());
     g_key_file_set_uint64(key, "journal", "gen", m.gen);
@@ -181,6 +182,7 @@ bool read_meta(const fs::path &file, JournalMeta &m) {
         m.path = text("path");
         m.untitled = g_key_file_get_integer(key, "journal", "untitled", nullptr);
         m.bom = g_key_file_get_boolean(key, "journal", "bom", nullptr);
+        m.charset = text("charset");
         m.eol = g_key_file_get_integer(key, "journal", "eol", nullptr);
         m.disk = Stamp::decode(text("disk"));
         m.gen = g_key_file_get_uint64(key, "journal", "gen", nullptr);

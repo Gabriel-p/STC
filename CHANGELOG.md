@@ -2,6 +2,14 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.0-alpha · 22 December 2026
+
+- Brackets and quotes close as they are typed (`auto_match_enabled`), and the pair around the caret is underlined (`match_brackets`).
+- Files that are not UTF-8 open and are saved in the encoding they came in: UTF-16, Windows-1252 or the `fallback_encoding`. "Save with Encoding" converts them.
+- Files up to 2 GiB open; the limit was 128 MiB. Finding text in files over 4 MiB is many times faster.
+- Fixed: a crash when problems were updated while the card with a name's definition was open.
+- Fixed: a light line beside the minimap, and a light scrollbar, after switching from a Markdown file.
+
 ## 0.6.9 · 22 December 2026
 
 - Saving a Python file also sorts its imports (`sort_imports_on_save`).

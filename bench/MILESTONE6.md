@@ -407,3 +407,22 @@ Measured on 22 December 2026 in alternation with the 0.6.8 final `cd9468d2ed7a`.
 The differences are within the spread between runs. For launch, the median of the paired differences was −2.8 ms without a folder and +0.5 ms with one. In a 10 MiB Markdown file, 60 edits at the top took 16.4 ms at p95, and going to the end, which styles all of it, took about 0.3 s once.
 
 The new tests found that the processor and memory rows overlapped with a large side bar font, that code indented after a fence was still taken for part of the list above it, and that sorting imports accepted whatever action a server sent first. All were fixed before release. All suites and the Wayland tests passed on the final binary, and an AddressSanitizer build of the same source ran the window, project, editor, workflow and Python suites without memory errors. The binary is kept as `.local/ref/stc-0.6.9-ea021821ce73`.
+
+## 0.7.0 Brackets, encodings, larger files and a crash
+
+Eight requests from daily use. The crash was the definition card being destroyed inside a paint; a core dump showed it, and a test that lets diagnostics arrive while the card is open crashed 0.6.9 in its first round. Brackets and quotes close as they are typed and the pair at the caret is underlined. Files open in encodings other than UTF-8 and up to 2 GiB. The scrollbar and the minimap's edge no longer keep the Markdown page's light colours on another tab. The README compares speed with Sublime Text only, and its pictures are taken at twice the resolution. [DESIGN.md](../docs/DESIGN.md#window-panes-and-minimap) describes the parts.
+
+Measured on 22 December 2026 in alternation with the 0.6.9 final `ea021821ce73`. The measured binary is `fc09dfae91ae`; the release, 0.7.0-alpha, is the same program with a longer version name. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.0 p50 | 0.7.0 p95 | 0.6.9 p50 | 0.6.9 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.33 | 17.59–17.60 | 16.32–16.35 | 17.54–17.65 |
+| LaTeX edit | 1000 per run, 2 runs | 16.35–16.46 | 17.52–17.64 | 16.37–16.51 | 17.45–17.49 |
+| Tab switch | 100 per run, 2 runs | 14.5–14.8 | 17.3 | 14.6–14.9 | 17.2–17.3 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 136.2–138.1 | 153.5–153.6 | 138.2–140.3 | 150.5–151.0 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 139.3–140.1 | 155.2–155.3 | 138.6–141.7 | 155.8–156.2 |
+| Launch to first edit, no folder | 40 pairs | 143.2 | | 141.8 | |
+
+A 1001 MiB text file opened in 5.9 s, with a peak of 2.2 GiB of memory and 1.2 GiB afterwards. Keys took 1.4–3 ms, the first one far from the last edit 0.2 s, and saving 4 s. Searching it for text that is not there took 28.8 s for four typed letters and Enter before `scan.cpp`, and under 1 s with it.
+
+The differences are within the spread between runs. For launch the median of the paired differences was +2.0 ms, and −1.5 ms for an earlier 0.7.0 build. Two timers that could run after the window was destroyed, one of the find bar and one of Go to File's preview, were found under load by the new tests and stopped. All suites and the Wayland tests passed on the final binary, and an AddressSanitizer build ran the bracket, encoding, window, project, editor, workflow, Python and LaTeX suites without memory errors. The binary is kept as `.local/ref/stc-0.7.0-fc09dfae91ae`.

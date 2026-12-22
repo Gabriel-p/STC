@@ -652,6 +652,40 @@ def project_trust(v, home):
         v.env["PATH"] = saved_path
 
 
+def hover_paint(v, home):
+    """Diagnostics that arrive while the card is open neither close it nor crash the window."""
+    print("hover paint", flush=True)
+    delay = v.env.get("FAKE_LSP_DELAY_MS")
+    v.env["FAKE_LSP_DELAY_MS"] = "1800"
+    python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="false")
+    path = home / "h.py"
+    path.write_text("def area(r):\n    return r  # TODO\n\n\n" + "x = area(2)  # TODO\n" * 40)
+    with start(v, home, [path], "h.py", fresh=True) as app:
+        app.wait("lsp Ruff ready", timeout=15)
+        app.wait("minimap group=0 h.py at")
+        sleep(2)
+        top = int(re.findall(r"minimap group=0 h\.py at x=\d+ y=(\d+)", app.text())[-1])
+        for i in range(3):
+            v.key(CTRL, "End")
+            type_text(v, "a = 1  # x")
+            v.key(CTRL, "Home")
+            sleep(0.2)
+            v.move(500, top + 13 * 24)
+            v.move(326 + 5 * 9 + i, top + (6 + i) * 24 + 12)
+            wait_for(lambda: app.text().count("hover shown") > i, "no card", 5)
+            seen = app.text().count("hover closed")
+            sleep(2.2)  # The answer to the edit comes in this time.
+            assert app.process.poll() is None, f"crashed: {app.process.returncode}"
+            assert app.text().count("hover closed") == seen, "the diagnostics closed the card"
+            v.move(600, top + 300)
+            app.wait("hover closed", count=seen + 1)
+    if delay is None:
+        del v.env["FAKE_LSP_DELAY_MS"]
+    else:
+        v.env["FAKE_LSP_DELAY_MS"] = delay
+    print("hover_paint: the card survives diagnostics")
+
+
 def hover_card(v, home):
     """The card over a name shows its definition, stays under the pointer and goes there with a click."""
     print("hover card", flush=True)
@@ -724,7 +758,7 @@ def hover_card(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = [sync_and_offsets, slow_server, server_crash, tools_absent, format_on_save, project_trust, hover_card, python_scenario]
+        tests = [sync_and_offsets, slow_server, server_crash, tools_absent, format_on_save, project_trust, hover_paint, hover_card, python_scenario]
         only = sys.argv[1:]
         for test in tests:
             if not only or test.__name__ in only:

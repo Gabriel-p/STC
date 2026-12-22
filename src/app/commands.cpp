@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "app/process.hpp"
 #include "app/window.hpp"
+#include "io/encoding.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -322,7 +323,8 @@ void Window::register_commands() {
         }
         if (Buffer *b = current().shown; b && b->repl) return repl_enter();
         if (!editable()) return;
-        editor().newline(lang(), settings.get(lang()).auto_indent);
+        const Values &v = settings.get(lang());
+        editor().newline(lang(), v.auto_indent, v.auto_match);
     }, true);
     add_command("insert_line_after", "Edit: Insert Line After", [this, editor, lang, editable] {
         if (editable()) editor().open_line(false, lang(), settings.get(lang()).auto_indent);
@@ -496,6 +498,23 @@ void Window::register_commands() {
         b->eol = eol;
         refresh();
     };
+    // Like Sublime's Save with Encoding: writes the file at once.
+    auto save_with = [this, active](const char *charset, bool bom) {
+        auto b = active();
+        if (!b || !b->ready || b->preview || b->repl || b->results) return;
+        b->charset = charset;
+        b->bom = bom;
+        if (b->dirty) b->need_base = true;  // Its journal names the encoding.
+        save(b);
+        refresh();
+    };
+    add_command("encoding_utf_8", "Save with Encoding: UTF-8", [save_with] { save_with("", false); });
+    add_command("encoding_utf_8_bom", "Save with Encoding: UTF-8 with BOM", [save_with] { save_with("", true); });
+    add_command("encoding_utf_16_le", "Save with Encoding: UTF-16 LE", [save_with] { save_with("UTF-16LE", true); });
+    add_command("encoding_utf_16_be", "Save with Encoding: UTF-16 BE", [save_with] { save_with("UTF-16BE", true); });
+    add_command("encoding_windows_1252", "Save with Encoding: Windows-1252", [save_with] { save_with("Windows-1252", false); });
+    add_command("encoding_iso_8859_1", "Save with Encoding: ISO-8859-1", [save_with] { save_with("ISO-8859-1", false); });
+    add_command("encoding_iso_8859_15", "Save with Encoding: ISO-8859-15", [save_with] { save_with("ISO-8859-15", false); });
     add_command("line_endings_lf", "Line Endings: Unix (LF)", [set_eol] { set_eol(SC_EOL_LF); });
     add_command("line_endings_crlf", "Line Endings: Windows (CRLF)", [set_eol] { set_eol(SC_EOL_CRLF); });
 

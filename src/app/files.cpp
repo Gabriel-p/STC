@@ -1,4 +1,5 @@
 #include "app/window.hpp"
+#include "io/encoding.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -120,12 +121,21 @@ void Window::setup(Editor &e, Buffer *b) {
     b->setup_done = true;
 }
 
+// Text without highlighting needs no room for styles, which would double it.
+Scintilla::ILoader *Window::make_loader(uint64_t size) {
+    int options = SC_DOCUMENTOPTION_DEFAULT;
+    if (size > reduced_bytes) options |= SC_DOCUMENTOPTION_STYLES_NONE;
+    if (size > 1u << 30) options |= SC_DOCUMENTOPTION_TEXT_LARGE;
+    return reinterpret_cast<Scintilla::ILoader *>(util.send(SCI_CREATELOADER, 0, options));
+}
+
 void Window::load(const BufferPtr &b) {
     if (trace) std::fprintf(stderr, "load %s\n", b->name().c_str());
     b->loading = true;
     if (b != nullptr && active_buffer() == b.get()) message("Opening " + b->name() + "…");
     std::weak_ptr<Buffer> weak = b;
-    auto *loader = reinterpret_cast<Scintilla::ILoader *>(util.send(SCI_CREATELOADER, 0, 0));
+    auto *loader = make_loader(b->from_journal ? b->meta.base_size
+                                               : Stamp::of(b->path.empty() ? b->origin : b->path).size);
     if (!loader) {
         b->loading = false;
         b->failed = true;
@@ -151,6 +161,8 @@ void Window::load(const BufferPtr &b) {
             }
             b->doc = reinterpret_cast<sptr_t>(loader->ConvertToDocument());
             b->bom = b->meta.bom;
+            b->charset = b->meta.charset;
+            b->reduced = b->meta.base_size > reduced_bytes;
             b->eol = b->meta.eol;
             b->disk = b->meta.disk;
             Stamp now;
@@ -172,7 +184,7 @@ void Window::load(const BufferPtr &b) {
             };
             size_t length = b->bom ? 3 : 0;
             with_doc(b.get(), [&](Editor &e) { length += e.send(SCI_GETLENGTH); });
-            if (!b->conflict || !now.exists || now.size != length) {
+            if (!b->conflict || !now.exists || (b->charset.empty() && now.size != length)) {
                 report(b);
                 return;
             }
@@ -181,7 +193,8 @@ void Window::load(const BufferPtr &b) {
             auto text = std::make_shared<std::string>(b->bom ? "\xef\xbb\xbf" : "");
             with_doc(b.get(), [&](Editor &e) { *text += e.text(); });
             auto same = std::make_shared<bool>(false);
-            background([text, same, file = b->path] {
+            background([text, same, file = b->path, charset = b->charset] {
+                if (!from_utf8(*text, charset)) return;
                 std::ifstream in(file, std::ios::binary);
                 std::string data(text->size(), '\0');
                 *same = in.read(data.data(), data.size()) && in.peek() == EOF && data == *text;
@@ -231,6 +244,7 @@ void Window::load(const BufferPtr &b) {
         }
         b->doc = reinterpret_cast<sptr_t>(job->take());
         b->bom = job->bom;
+        b->charset = job->charset;
         b->eol = job->eol;
         b->reduced = job->reduced;
         b->preview = job->preview || !b->label.empty();
@@ -393,13 +407,14 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
         });
     }
     job->target = target;
+    job->charset = b->charset;
     job->expected = target == b->path ? b->disk : Stamp{};
     job->overwrite = overwrite;
     job->break_links = break_links;
     const size_t revision_at = text ? text_revision : b->revision;
     b->saving = true;
     message("Saving " + b->name() + "…");
-    auto finished = [this, job, b, revision_at, target, break_links] {
+    auto finished = [this, job, b, revision_at, target, break_links, charset = b->charset] {
         b->saving = false;
         if (closed) return;
         if (trace) std::fprintf(stderr, "save %s bytes=%zu\n", trace_status(job->status), job->bytes.size());
@@ -411,6 +426,11 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
             b->label.clear();
             b->disk = job->result;
             b->conflict = false;
+            if (job->charset != charset) {
+                if (b->charset == charset) b->charset.clear();
+                job->warning += (job->warning.empty() ? "" : " · ") + charset_label(charset, false) +
+                                " lacks some of its characters, so it was saved as UTF-8";
+            }
             if (moved) {
                 python_untrack(b.get());
                 const Language lang = language_for(target);
@@ -542,7 +562,7 @@ void Window::revert(const BufferPtr &b) {
         return;
     auto job = std::make_shared<LoadJob>();
     job->file = b->path;
-    job->loader = reinterpret_cast<Scintilla::ILoader *>(util.send(SCI_CREATELOADER, 0, 0));
+    job->loader = make_loader(Stamp::of(b->path).size);
     std::weak_ptr<Buffer> weak = b;
     background([job] { job->run(); }, [this, job, weak] {
         auto b = weak.lock();
@@ -556,6 +576,7 @@ void Window::revert(const BufferPtr &b) {
         const sptr_t old = b->doc;
         b->doc = reinterpret_cast<sptr_t>(job->take());
         b->bom = job->bom;
+        b->charset = job->charset;
         b->eol = job->eol;
         b->reduced = job->reduced;
         b->preview = job->preview;
@@ -703,7 +724,7 @@ void Window::finish_quit() {
     // Language servers and their callbacks go before the widgets they update.
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &search_timer, &search_idle,
-                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer})
+                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     if (file_search) {
         // Results must not reach the widgets destroyed below.
@@ -726,6 +747,7 @@ JournalMeta Window::meta_for(Buffer *b) {
     m.path = b->path;
     m.untitled = b->untitled;
     m.bom = b->bom;
+    m.charset = b->charset;
     m.eol = b->eol;
     m.disk = b->disk;
     m.gen = b->gen;

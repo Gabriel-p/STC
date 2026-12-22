@@ -127,6 +127,10 @@ void Editor::configure(const Look &look, Language language) {
     send(SCI_INDICSETALPHA, word_indicator, 28);
     send(SCI_INDICSETOUTLINEALPHA, word_indicator, 150);
     send(SCI_INDICSETUNDER, word_indicator, 1);
+    send(SCI_INDICSETSTYLE, bracket_indicator, INDIC_COMPOSITIONTHICK);
+    send(SCI_INDICSETFORE, bracket_indicator, rgb(page.light ? 0xd08020 : theme::orange));
+    send(SCI_INDICSETOUTLINEALPHA, bracket_indicator, 255);
+    send(SCI_BRACEHIGHLIGHTINDICATOR, 1, bracket_indicator);
     send(SCI_INDICSETSTYLE, result_indicator, INDIC_ROUNDBOX);
     send(SCI_INDICSETFORE, result_indicator, rgb(theme::gold));
     send(SCI_INDICSETALPHA, result_indicator, 70);
@@ -565,12 +569,34 @@ void Editor::indent_new_line(size_t selection, Language language) {
     send(SCI_SETSELECTIONNCARET, selection, pos);
 }
 
-void Editor::newline(Language language, bool auto_indent) {
+void Editor::newline(Language language, bool auto_indent, bool expand) {
+    std::vector<bool> between;
+    if (auto_indent && expand)
+        for (sptr_t i = 0, n = send(SCI_GETSELECTIONS); i < n; ++i) {
+            const sptr_t at = send(SCI_GETSELECTIONNCARET, i);
+            const auto open = static_cast<char>(at > 0 ? send(SCI_GETCHARAT, at - 1) : 0);
+            const auto close = static_cast<char>(send(SCI_GETCHARAT, at));
+            between.push_back(at == send(SCI_GETSELECTIONNANCHOR, i) &&
+                              ((open == '(' && close == ')') || (open == '[' && close == ']') || (open == '{' && close == '}')));
+        }
     send(SCI_BEGINUNDOACTION);
     send(SCI_NEWLINE);
     if (auto_indent) {
         const sptr_t count = send(SCI_GETSELECTIONS);
-        for (sptr_t i = 0; i < count; ++i) indent_new_line(i, language);
+        for (sptr_t i = 0; i < count; ++i) {
+            indent_new_line(i, language);
+            if (static_cast<sptr_t>(between.size()) != count || !between[static_cast<size_t>(i)]) continue;
+            // The closing bracket goes to a line of its own, level with the opening one's.
+            const sptr_t caret = send(SCI_GETSELECTIONNCARET, i), line = line_of(caret);
+            const sptr_t outer = send(SCI_GETLINEINDENTATION, line - 1);
+            const sptr_t eol = send(SCI_GETEOLMODE);
+            send(SCI_INSERTTEXT, caret, std::string(eol == SC_EOL_CRLF ? "\r\n" : eol == SC_EOL_CR ? "\r" : "\n"));
+            send(SCI_SETLINEINDENTATION, line + 1, outer);
+            send(SCI_SETLINEINDENTATION, line, outer + indent_width());
+            const sptr_t pos = send(SCI_GETLINEINDENTPOSITION, line);
+            send(SCI_SETSELECTIONNANCHOR, i, pos);
+            send(SCI_SETSELECTIONNCARET, i, pos);
+        }
     }
     send(SCI_ENDUNDOACTION);
     send(SCI_SCROLLCARET);

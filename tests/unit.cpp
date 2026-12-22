@@ -4,12 +4,14 @@
 
 #include "editor/highlight.hpp"
 #include "io/disk.hpp"
+#include "io/encoding.hpp"
 #include "io/journal.hpp"
 #include "project/fuzzy.hpp"
 #include "project/ignore.hpp"
 #include "project/icons.hpp"
 #include "project/index.hpp"
 #include "project/linediff.hpp"
+#include "project/scan.hpp"
 #include "project/search.hpp"
 #include "tools/json.hpp"
 #include "tools/lsp.hpp"
@@ -1303,6 +1305,87 @@ void test_highlight() {
     lexer->Release();
 }
 
+void test_find_ascii() {
+    constexpr auto none = std::string_view::npos;
+    CHECK(find_ascii("", "a", true, false) == none);
+    CHECK(find_ascii("abc", "abcd", true, false) == none);
+    CHECK(find_ascii("xAbC", "aBc", true, false) == 1);
+    CHECK(find_ascii("xAbC", "aBc", false, false) == none);
+    CHECK(find_ascii("[{", "{[", true, false) == none);
+    CHECK(find_ascii("a{b", "[", true, false) == none);  // One bit apart, as letters of another case are.
+    // Against the plain way, at every length, place and alignment around a block.
+    uint32_t seed = 1;
+    auto next = [&] { return (seed = seed * 1103515245 + 12345) >> 16; };
+    size_t wrong = 0;
+    for (int round = 0; round < 20000; ++round) {
+        std::string text(next() % 260, ' ');
+        for (char &c : text) c = "abAB\xc3@"[next() % 6];
+        std::string needle(1 + next() % 5, ' ');
+        for (char &c : needle) c = "abAB@"[next() % 5];
+        const bool fold = next() % 2;
+        std::string a = text, b = needle;
+        if (fold) {
+            for (char &c : a) c = static_cast<char>(g_ascii_tolower(c));
+            for (char &c : b) c = static_cast<char>(g_ascii_tolower(c));
+        }
+        wrong += find_ascii(text, needle, fold, false) != a.find(b);
+        wrong += find_ascii(text, needle, fold, true) != a.rfind(b);
+    }
+    CHECK(wrong == 0);
+    std::string large(256 << 20, 'e');
+    const gint64 began = g_get_monotonic_time();
+    CHECK(find_ascii(large, "zed", true, false) == none);
+    std::printf("search of 256 MiB: %ld ms\n", long(g_get_monotonic_time() - began) / 1000);
+}
+
+void test_encodings() {
+    auto decode = [](std::string data) {
+        const auto charset = to_utf8(data);
+        return std::pair{charset ? *charset : "binary", data};
+    };
+    using Result = std::pair<std::string, std::string>;
+    CHECK(decode("plain") == Result("", "plain"));
+    CHECK(decode("h\xc3\xa9llo") == Result("", "h\xc3\xa9llo"));
+    CHECK(decode("caf\xe9 \x93x\x94") == Result("Windows-1252", "caf\xc3\xa9 \xe2\x80\x9cx\xe2\x80\x9d"));
+    CHECK(decode(std::string("\xff\xfe" "a\0\xe9\0", 6)) == Result("UTF-16LE", "\xef\xbb\xbf" "a\xc3\xa9"));
+    CHECK(decode(std::string("\xfe\xff\0a\0\xe9", 6)) == Result("UTF-16BE", "\xef\xbb\xbf" "a\xc3\xa9"));
+    const std::string binary("\x89PNG\0\x01", 6), odd("\xff\xfe" "a\0b", 5);
+    CHECK(decode(binary) == Result("binary", binary));
+    CHECK(decode(odd) == Result("binary", odd));
+    CHECK(decode("") == Result("", ""));
+    // Every byte survives being read and written, whatever the fallback.
+    std::string all;
+    for (int c = 1; c < 256; ++c) all += static_cast<char>(c);
+    for (const char *fallback : {"Windows-1252", "ISO-8859-2", "windows-1251", "ISO-8859-15", "Shift_JIS", "UTF-7"}) {
+        CHECK(set_fallback_charset(fallback));
+        std::string text = all;
+        const auto charset = to_utf8(text);
+        CHECK(charset && !charset->empty() && g_utf8_validate(text.data(), static_cast<gssize>(text.size()), nullptr));
+        CHECK(from_utf8(text, *charset) && text == all);
+    }
+    set_fallback_charset("ISO-8859-2");
+    CHECK(decode("\xb3\xf3") == Result("ISO-8859-2", "\xc5\x82\xc3\xb3"));
+    CHECK(!set_fallback_charset("no-such-thing"));
+    CHECK(set_fallback_charset(""));
+    CHECK(decode("\xb3") == Result("Windows-1252", "\xc2\xb3"));
+    // A character the charset lacks leaves the text alone.
+    for (const char *charset : {"Windows-1252", "ISO-8859-1", "ISO-8859-15"}) {
+        std::string text = "a \xce\xbb";
+        CHECK(!from_utf8(text, charset) && text == "a \xce\xbb");
+    }
+    std::string wide = "\xef\xbb\xbf\xf0\x9f\x98\x80";
+    CHECK(from_utf8(wide, "UTF-16LE") && wide == std::string("\xff\xfe\x3d\xd8\x00\xde", 6));
+    for (size_t n : {0, 1, 63, 64, 65, 200}) {
+        std::string text(n, 'x');
+        CHECK(is_ascii(text));
+        for (size_t i = 0; i < n; ++i) {
+            text[i] = '\x80';
+            CHECK(!is_ascii(text));
+            text[i] = 'x';
+        }
+    }
+}
+
 void test_pydef() {
     const std::string text =
         "import os\nLIMIT = 10\n\n\nclass Star(Base):  # a star\n    \"\"\"One star.\"\"\"\n\n    size = 1\n\n"
@@ -1356,6 +1439,8 @@ int main() {
     test_repl_text();
     test_highlight();
     test_pydef();
+    test_encodings();
+    test_find_ascii();
     std::error_code ec;
     fs::remove_all(dir, ec);
     if (failures) {

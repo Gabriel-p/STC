@@ -1,4 +1,6 @@
 #include "app/window.hpp"
+#include "io/encoding.hpp"
+#include "project/scan.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -130,11 +132,58 @@ int Window::search_flags() {
 }
 
 namespace {
+// The same for plain ASCII text in large files, which Scintilla goes through a
+// character at a time: seconds in the largest ones, at every key typed in the
+// find bar. The few other letters that fold to ASCII, such as the Kelvin sign,
+// are not found this way.
+constexpr sptr_t kFastFrom = 4 << 20;
+
+sptr_t fast_search(Editor &e, const std::string &pattern, int flags, sptr_t from, sptr_t to) {
+    const bool forward = from <= to, fold = !(flags & SCFIND_MATCHCASE);
+    const sptr_t size = static_cast<sptr_t>(pattern.size()), gap = e.send(SCI_GETGAPPOSITION);
+    // The text lies in two parts; a match may also cross from one to the other.
+    auto part = [&](sptr_t a, sptr_t z) -> sptr_t {
+        if (z - a < size) return -1;
+        const auto *text = reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, a, z - a));
+        const size_t at = find_ascii({text, static_cast<size_t>(z - a)}, pattern, fold, !forward);
+        return at == std::string_view::npos ? -1 : a + static_cast<sptr_t>(at);
+    };
+    auto across = [&](sptr_t a, sptr_t z) -> sptr_t {
+        a = std::max(a, gap - size + 1);
+        z = std::min(z, gap + size - 1);
+        if (z - a < size) return -1;
+        std::string text;
+        for (sptr_t p = a; p < z; ++p) text += static_cast<char>(e.send(SCI_GETCHARAT, p));
+        const size_t at = find_ascii(text, pattern, fold, !forward);
+        return at == std::string_view::npos ? -1 : a + static_cast<sptr_t>(at);
+    };
+    sptr_t low = std::min(from, to), high = std::max(from, to);
+    for (;;) {
+        sptr_t found;
+        if (gap <= low || gap >= high) {
+            found = part(low, high);
+        } else {
+            found = forward ? part(low, gap) : part(gap, high);
+            if (found < 0) found = across(low, high);
+            if (found < 0) found = forward ? part(gap, high) : part(low, gap);
+        }
+        if (found < 0) return -1;
+        if (!(flags & SCFIND_WHOLEWORD) || e.send(SCI_ISRANGEWORD, found, found + size)) {
+            e.send(SCI_SETTARGETRANGE, found, found + size);
+            return found;
+        }
+        if (forward) low = found + 1;
+        else high = found + size - 1;
+    }
+}
+
 // Searches [from, to) forward or [to, from) backward. Returns -1 on no match,
 // -2 for an invalid pattern.
 sptr_t search(Editor &e, const std::string &pattern, int flags, sptr_t from, sptr_t to) {
     e.send(SCI_SETSEARCHFLAGS, flags);
     e.send(SCI_SETTARGETRANGE, from, to);
+    if (std::abs(to - from) > kFastFrom && !(flags & SCFIND_REGEXP) && is_ascii(pattern))
+        return fast_search(e, pattern, flags, from, to);
     return e.send(SCI_SEARCHINTARGET, pattern.size(), pattern.c_str());
 }
 }  // namespace
