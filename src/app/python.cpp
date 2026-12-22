@@ -72,6 +72,12 @@ std::string plain_text(const std::string &markdown) {
             } else if (line.compare(i, 6, "&nbsp;") == 0) {
                 clean += ' ';
                 i += 5;
+            } else if (line.compare(i, 4, "&lt;") == 0 || line.compare(i, 4, "&gt;") == 0) {
+                clean += line[i + 1] == 'l' ? '<' : '>';
+                i += 3;
+            } else if (line.compare(i, 5, "&amp;") == 0) {
+                clean += '&';
+                i += 4;
             } else {
                 clean += line[i];
             }
@@ -150,6 +156,7 @@ std::string lower(std::string s) {
 int match_rank(const std::string &candidate, const std::string &typed) {
     if (typed.empty()) return 1;
     const std::string c = lower(candidate), t = lower(typed);
+    if (candidate == typed) return 4;
     if (c.rfind(t, 0) == 0) return candidate.rfind(typed, 0) == 0 ? 3 : 2;
     size_t at = 0;
     for (char ch : t) {
@@ -161,6 +168,13 @@ int match_rank(const std::string &candidate, const std::string &typed) {
 }
 
 }  // namespace
+
+std::string Window::doc_text(const json::Value &documentation) {
+    std::string text = documentation.is_string() ? documentation.str()
+                       : documentation["kind"].str() == "markdown" ? plain_text(documentation["value"].str()) : documentation["value"].str();
+    text.erase(text.find_last_not_of(" \t\r\n") + 1);
+    return text;
+}
 
 std::string PythonEnv::label(const fs::path &root) const {
     std::string where;
@@ -816,8 +830,17 @@ void Window::clear_diagnostics(PythonWorkspace &ws, int which) {
     schedule_python_status();
 }
 
+// Room for the dots of the problems. Without it Scintilla paints the whole line.
+void Window::symbol_room(View &v, const Buffer *b) {
+    const int width = b && (b->lang == Language::Python || !b->diagnostics.empty()) ? 12 : 0;
+    if (v.edit.send(SCI_GETMARGINWIDTHN, symbol_margin) != width) v.edit.send(SCI_SETMARGINWIDTHN, symbol_margin, width);
+}
+
 void Window::draw_diagnostics(Buffer *b) {
     if (!b->doc) return;
+    for (auto &g : groups)
+        for (auto &v : g->views)
+            if (v->buf == b) symbol_room(*v, b);
     with_doc(b, [&](Editor &e) {
         const sptr_t length = e.send(SCI_GETLENGTH);
         for (int indicator : {info_indicator, warning_indicator, error_indicator}) {
@@ -1001,11 +1024,28 @@ void Window::diagnostic_at_caret() {
 
 // ── Completion ──────────────────────────────────────────────────────────
 
+// Whether a name or the dot after one ends here, and not a number.
+static bool name_before(const Editor &e, sptr_t pos) {
+    auto at = [&](sptr_t p) { return p > 0 ? static_cast<int>(static_cast<unsigned char>(e.send(SCI_GETCHARAT, p - 1))) : 0; };
+    sptr_t start = pos;
+    while (start > 0 && word_char(at(start))) --start;
+    if (start == pos && at(pos) != '.') return false;
+    if (start < pos) return !g_ascii_isdigit(at(start + 1));
+    sptr_t before = --start;  // The dot: 1. is a number, a1. is not.
+    while (start > 0 && word_char(at(start))) --start;
+    return start == before || !g_ascii_isdigit(at(start + 1));
+}
+
 void Window::complete(bool asked) {
     Group &g = current();
     Editor &e = g.view->edit;
+    if (!asked && !name_before(e, e.send(SCI_GETCURRENTPOS))) return;
     LspClient *s = nullptr;
-    Buffer *b = nullptr;
+    Buffer *b = g.shown;
+    if (b && b->lang == Language::Python && !b->repl && !b->preview) {
+        s = b->workspace ? b->workspace->servers[PythonWorkspace::types].get() : nullptr;
+        if (!s || !s->ready() || !s->supports("completionProvider")) return complete_from_words(g, asked);
+    }
     if (asked) {
         b = python_buffer(&s);
     } else {
@@ -1104,7 +1144,7 @@ void Window::completion_typed(Group &g, const SCNotification *) {
         std::replace(label.begin(), label.end(), '\n', ' ');
         if (label.empty()) continue;
         if (!list.empty()) list += '\n';
-        list += label;
+        list += label + '\x1f' + std::to_string(std::clamp<int64_t>(completion_items[i]["kind"].integer(), 0, 25));
         completion_shown.push_back(i);
     }
     if (completion_shown.empty() ||
@@ -1120,16 +1160,10 @@ void Window::completion_typed(Group &g, const SCNotification *) {
     e.send(SCI_AUTOCSETCANCELATSTART, 1);
     e.send(SCI_AUTOCSETMAXHEIGHT, 10);
     e.send(SCI_AUTOCSETMAXWIDTH, 70);
+    kind_letters(*g.view);
     e.send(SCI_AUTOCSHOW, caret - completion_start, reinterpret_cast<sptr_t>(list.c_str()));
-    // Scintilla's GTK list ignores element colours; name its popup so the CSS can style it.
-    GList *tops = gtk_window_list_toplevels();
-    for (GList *l = tops; l; l = l->next) {
-        auto *top = GTK_WIDGET(l->data);
-        if (gtk_window_get_window_type(GTK_WINDOW(top)) == GTK_WINDOW_POPUP &&
-            std::string_view(gtk_widget_get_name(top)) != "completion" && GTK_IS_FRAME(gtk_bin_get_child(GTK_BIN(top))))
-            gtk_widget_set_name(top, "completion");
-    }
-    g_list_free(tops);
+    completion_list();  // Scintilla's GTK list ignores element colours; its name lets the CSS style it.
+    detail_soon();
 }
 
 void Window::completion_selected(Group &g, const SCNotification *n) {
@@ -1138,7 +1172,8 @@ void Window::completion_selected(Group &g, const SCNotification *n) {
         return;
     }
     Buffer *b = g.shown;
-    if (!b || b != completion_buffer || !completion_server) return;
+    hide_detail();
+    if (!b || b != completion_buffer) return;
     Editor &e = g.view->edit;
     const sptr_t index = e.send(SCI_AUTOCGETCURRENT);
     if (index < 0 || static_cast<size_t>(index) >= completion_shown.size()) return;
@@ -1148,7 +1183,7 @@ void Window::completion_selected(Group &g, const SCNotification *n) {
     std::string insert = item["textEdit"]["newText"].str();
     if (insert.empty()) insert = item["insertText"].str();
     if (insert.empty()) insert = item["label"].str();
-    const bool utf8 = completion_server->utf8();
+    const bool utf8 = completion_server && completion_server->utf8();
     const sptr_t caret = e.send(SCI_GETCURRENTPOS);
     sptr_t end = caret;
     while (word_char(static_cast<unsigned char>(e.send(SCI_GETCHARAT, end))) && end < e.send(SCI_GETLENGTH) &&

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(stc VERSION 0.7.1 LANGUAGES C CXX)
+project(stc VERSION 0.7.2 LANGUAGES C CXX)
 set(STC_STAGE "-alpha")  # Follows the number in --version; empty for a stable release.
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,7 +41,7 @@ target_compile_definitions(engine PUBLIC GTK)
 target_link_libraries(engine PUBLIC desktop)
 add_executable(stc src/main.cpp src/app/process.cpp src/app/lifecycle.cpp
   src/app/window.cpp src/app/files.cpp src/app/session.cpp src/app/commands.cpp
-  src/app/find.cpp src/app/palette.cpp src/app/settings.cpp src/app/keymap.cpp
+  src/app/find.cpp src/app/palette.cpp src/app/settings.cpp src/app/keymap.cpp src/app/preferences.cpp src/app/places.cpp src/app/assist.cpp
   src/app/project.cpp src/app/sidebar.cpp src/app/changes.cpp src/app/brackets.cpp src/app/csv.cpp src/app/search_panel.cpp src/app/python.cpp src/app/repl.cpp src/app/latex.cpp
   src/app/layout.cpp src/app/tabdrag.cpp src/app/hover.cpp src/app/minimap.cpp src/app/menu.cpp
   src/editor/editor.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
@@ -54,7 +54,7 @@ target_compile_options(stc PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(stc PRIVATE engine)
 
 # Unit checks for the journal, saves, ignore rules, ranking, index and search.
-add_executable(stc-unit tests/unit.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
+add_executable(stc-unit tests/unit.cpp src/app/settings.cpp src/app/keymap.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
   src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp
   src/project/icons.cpp src/project/linediff.cpp src/project/scan.cpp
   src/tools/json.cpp src/tools/csv.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/spell.cpp)

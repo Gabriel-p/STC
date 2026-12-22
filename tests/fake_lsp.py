@@ -157,6 +157,7 @@ def main():
                     "textDocumentSync": {"openClose": True, "change": 2, "save": {}},
                     "hoverProvider": True,
                     "completionProvider": {"triggerCharacters": ["."]},
+                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                     "documentFormattingProvider": True,
                     "definitionProvider": True,
                     "codeActionProvider": True,
@@ -187,8 +188,19 @@ def main():
                 "contents": {"kind": "markdown", "value": f"**fake** hover at {p['line']}:{p['character']}"}}})
         elif method == "textDocument/completion":
             send({"jsonrpc": "2.0", "id": m["id"], "result": [
-                {"label": "fake_alpha", "sortText": "1"}, {"label": "fake_beta", "sortText": "2"},
+                {"label": "fake_alpha", "sortText": "1", "kind": 3, "detail": "def fake_alpha(a: int) -> str",
+                 "documentation": "Alpha's words."},
+                {"label": "fake_beta", "sortText": "2"},
                 {"label": "_private", "sortText": "0"}]})
+        elif method == "textDocument/signatureHelp":
+            # Every call has the arguments (first: int, second: str = 'x', *rest).
+            text = docs[params["textDocument"]["uri"]][0]
+            at = offset(text, params["position"])
+            active = text[text.rfind("(", 0, at) + 1:at].count(",")
+            names = ["first: int", "second: str = 'x'", "*rest"]
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {"activeSignature": 0, "signatures": [{
+                "label": "(" + ", ".join(names) + ") -> None", "activeParameter": min(active, 2),
+                "documentation": "What the call does.\n\nMore of it.", "parameters": [{"label": n} for n in names]}]}})
         elif method == "textDocument/formatting":
             # Removes trailing spaces, as a formatter would.
             uri = params["textDocument"]["uri"]

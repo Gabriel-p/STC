@@ -365,6 +365,7 @@ void Window::hide_palette(bool accept) {
             for (auto &v : grp->views)
                 if (v.get() == kept && !gtk_widget_has_focus(kept->edit.widget)) kept->edit.send(SCI_SETFOCUS, 0);
     }
+    note_place();
 }
 
 void Window::filter_palette() {

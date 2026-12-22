@@ -110,6 +110,28 @@ struct MenuBuilder {
         }
     }
 
+    void syntaxes(GtkWidget *menu) {
+        for (const Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown,
+                                    Language::Csv, Language::Plain}) {
+            const std::string name = language_name(lang);
+            std::string id = "syntax_";
+            for (char c : name) id += c == ' ' ? '_' : static_cast<char>(g_ascii_tolower(c));
+            check(menu, name.c_str(), id, [win = w, lang] { const Buffer *b = win->current().shown; return b && b->lang == lang; }, true);
+        }
+    }
+
+    void table(GtkWidget *menu) {
+        item(menu, "Find Errors", "csv_check");
+        item(menu, "Query with SQL…", "csv_query");
+        separator(menu);
+        item(menu, "Align Columns", "csv_align");
+        item(menu, "Shrink Columns", "csv_shrink");
+        separator(menu);
+        item(menu, "Use Selected Text as Separator", "csv_selected_separator");
+        item(menu, "Choose Separator…", "csv_separator");
+        item(menu, "Turn Off Columns", "syntax_plain_text");
+    }
+
     void view_toggles(GtkWidget *menu) {
         Window *win = w;
         check(menu, "Side Bar", "toggle_sidebar", [win] { return bool(gtk_widget_get_visible(win->sidebar)); });
@@ -157,7 +179,7 @@ void Window::build_menu() {
         m.item(encoding, "Western (ISO-8859-15)", "encoding_iso_8859_15");
         m.item(file, "Save All", "save_all");
         m.item(file, "Revert to Disk Version", "revert");
-        m.item(file, "Compare With Disk Version", "compare_with_disk");
+        m.item(file, "Compare with Disk Version", "compare_with_disk");
         m.separator(file);
         m.item(file, "Close Tab", "close_tab");
         m.item(file, "Close All Tabs", "close_all");
@@ -230,12 +252,7 @@ void Window::build_menu() {
         m.item(view, "Zoom In", "zoom_in");
         m.item(view, "Zoom Out", "zoom_out");
         m.item(view, "Reset Zoom", "zoom_reset");
-        GtkWidget *syntax = m.submenu(view, "Syntax");
-        for (const char *name : {"Python", "LaTeX", "BibTeX", "INI", "Markdown", "CSV", "Plain text"}) {
-            std::string id = "syntax_";
-            for (const char *c = name; *c; ++c) id += *c == ' ' ? '_' : static_cast<char>(g_ascii_tolower(*c));
-            m.item(syntax, name, id);
-        }
+        m.syntaxes(m.submenu(view, "Syntax"));
         GtkWidget *indentation = m.submenu(view, "Indentation");
         m.item(indentation, "Indent Using Spaces", "indent_spaces");
         m.item(indentation, "Indent Using Tabs", "indent_tabs");
@@ -253,6 +270,9 @@ void Window::build_menu() {
         m.item(go, "Go to Line…", "goto_line");
         m.item(go, "Go to Definition", "goto_definition");
         m.item(go, "Find References", "find_references");
+        m.separator(go);
+        m.item(go, "Back", "jump_back");
+        m.item(go, "Forward", "jump_forward");
         m.separator(go);
         m.item(go, "Next Tab", "next_tab");
         m.item(go, "Previous Tab", "previous_tab");
@@ -279,6 +299,7 @@ void Window::build_menu() {
         m.item(python, "Organize Imports", "organize_imports");
         m.item(python, "Quick Fix", "quick_fix");
         m.item(python, "Show Type and Documentation", "show_hover");
+        m.item(python, "Show Arguments of the Call", "show_signature");
         m.item(python, "Insert breakpoint()", "insert_breakpoint");
         m.separator(python);
         m.item(python, "Select Interpreter", "select_interpreter");
@@ -286,12 +307,7 @@ void Window::build_menu() {
         m.item(python, "Install ty and Ruff…", "install_python_tools");
         m.item(python, "Restart Language Servers", "restart_language_servers");
         m.item(python, "Show Language Server Log", "language_server_log");
-        GtkWidget *table = m.submenu(tools, "CSV");
-        m.item(table, "Choose Separator…", "csv_separator");
-        m.item(table, "Align Columns", "csv_align");
-        m.item(table, "Shrink Columns", "csv_shrink");
-        m.item(table, "Check Rows", "csv_check");
-        m.item(table, "Query with SQL…", "csv_query");
+        m.table(m.submenu(tools, "CSV"));
         GtkWidget *latex = m.submenu(tools, "LaTeX");
         m.item(latex, "Build", "build");
         m.item(latex, "Cancel Build", "cancel_build");
@@ -318,14 +334,6 @@ void Window::build_menu() {
         m.item(project, "Reveal File in Side Bar", "reveal_in_sidebar");
         m.item(project, "Focus Side Bar", "focus_sidebar");
 
-    });
-    top("Preferences", [](MenuBuilder &m, GtkWidget *prefs) {
-        m.item(prefs, "Settings", "open_settings");
-        m.item(prefs, "Key Bindings", "open_keymap");
-
-    });
-    top("Help", [](MenuBuilder &m, GtkWidget *help) {
-        m.item(help, "About STC", "about");
     });
     g_signal_connect(menubar, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
         w->fill_menus(SIZE_MAX);
@@ -458,6 +466,59 @@ void Window::popup_gear() {
     update_menu_checks();
     if (trace) std::fprintf(stderr, "gear menu\n");
     gtk_menu_popup_at_widget(GTK_MENU(menu), gear, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, nullptr);
+}
+
+// Right-click in a file. Tables, and text that could be one, have the commands
+// for tables there.
+void Window::editor_menu(View &v, GdkEventButton *event) {
+    static GtkWidget *menu = nullptr, *tables = nullptr;
+    if (!menu) {
+        MenuBuilder m{this};
+        menu = gtk_menu_new();
+        m.item(menu, "Undo", "undo");
+        m.item(menu, "Redo", "redo");
+        m.separator(menu);
+        m.item(menu, "Cut", "cut", "Ctrl+X");
+        m.item(menu, "Copy", "copy", "Ctrl+C");
+        m.item(menu, "Paste", "paste", "Ctrl+V");
+        m.separator(menu);
+        m.item(menu, "Select All", "select_all", "Ctrl+A");
+        gtk_widget_show_all(menu);
+        tables = gtk_separator_menu_item_new();
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), tables);
+        GtkWidget *sub = m.submenu(menu, "CSV");
+        m.table(sub);
+        gtk_widget_show_all(gtk_menu_get_attach_widget(GTK_MENU(sub)));
+        gtk_widget_show_all(sub);
+        gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
+        g_object_set_data(G_OBJECT(tables), "item", gtk_menu_get_attach_widget(GTK_MENU(sub)));
+    }
+    // The caret goes there, but selected text stays selected, as in Sublime.
+    Editor &e = v.edit;
+    if (e.send(SCI_GETSELECTIONEMPTY) && e.send(SCI_GETSELECTIONS) == 1)
+        e.send(SCI_SETEMPTYSELECTION, e.send(SCI_POSITIONFROMPOINT, static_cast<uptr_t>(event->x), static_cast<sptr_t>(event->y)));
+    const bool table = v.buf && !v.buf->results && (v.buf->lang == Language::Csv || v.buf->lang == Language::Plain);
+    gtk_widget_set_visible(tables, table);
+    gtk_widget_set_visible(GTK_WIDGET(g_object_get_data(G_OBJECT(tables), "item")), table);
+    refresh_menu_keys();
+    if (trace) std::fprintf(stderr, "editor menu%s\n", table ? " csv" : "");
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
+}
+
+void Window::syntax_menu() {
+    const Buffer *b = current().shown;
+    if (!b || b->repl || b->results) return;
+    static GtkWidget *menu = nullptr;
+    if (!menu) {
+        MenuBuilder m{this};
+        menu = gtk_menu_new();
+        m.syntaxes(menu);
+        gtk_widget_show_all(menu);
+        gtk_menu_attach_to_widget(GTK_MENU(menu), mode_button, nullptr);
+    }
+    update_menu_checks();
+    if (trace) std::fprintf(stderr, "syntax menu\n");
+    gtk_menu_popup_at_widget(GTK_MENU(menu), mode_button, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, nullptr);
 }
 
 // Right-click in a REPL's text.

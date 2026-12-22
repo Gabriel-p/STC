@@ -4,10 +4,7 @@
 #include "io/encoding.hpp"
 
 #include <cstdio>
-#include <fstream>
-#include <iterator>
 #include <set>
-#include <sstream>
 
 namespace stc {
 
@@ -47,38 +44,6 @@ void Window::register_commands() {
         Group &g = current();
         if (g.active < 0 || g.active >= static_cast<int>(g.tabs.size())) return nullptr;
         return g.tabs[g.active].buf;
-    };
-    // Opens settings.ini, made with every default written out, at a section.
-    auto open_settings = [this](const char *section) {
-        const auto path = config_dir / "settings.ini";
-        std::error_code ec;
-        std::string note;
-        if (!fs::exists(path, ec)) {
-            fs::create_directories(config_dir, ec);
-            std::ofstream(path) << Settings::template_text();
-        } else {
-            note = complete_settings();
-        }
-        sptr_t at = 0;
-        if (section) {
-            const BufferPtr open = find_buffer(path);
-            std::string text, line;
-            if (open && open->ready) {
-                with_doc(open.get(), [&](Editor &e) { text = e.text(); });
-            } else {
-                std::ifstream in(path, std::ios::binary);
-                text.assign(std::istreambuf_iterator<char>(in), {});
-            }
-            std::istringstream lines(text);
-            for (sptr_t n = 1; !at && std::getline(lines, line); ++n)
-                if (line.starts_with(section)) at = n;
-        }
-        open_path(path, at);
-        if (!note.empty()) {
-            const BufferPtr b = find_buffer(path);
-            if (b && !b->ready) b->when_ready.push_back([this, note] { message(note); });
-            else message(note);
-        }
     };
 
     // Files.
@@ -244,6 +209,9 @@ void Window::register_commands() {
             if (g.tabs[i].buf == b) return select(g, static_cast<int>(i));
         select(g, add_tab(g, b));
     });
+
+    add_command("jump_back", "Go: Back", [this] { jump(true); });
+    add_command("jump_forward", "Go: Forward", [this] { jump(false); });
 
     // Editing.
     add_command("undo", "Edit: Undo", [editor] { editor().send(SCI_UNDO); }, true);
@@ -506,6 +474,7 @@ void Window::register_commands() {
         if (latex_shown()) latex_complete(true);
         else complete(true);
     }, true);
+    add_command("show_signature", "Python: Show Arguments of the Call", [this] { ask_signature(true); });
     add_command("show_hover", "Python: Show Type and Documentation", [this] {
         show_hover(current(), current().view->edit.send(SCI_GETCURRENTPOS), false);
     });
@@ -552,9 +521,10 @@ void Window::register_commands() {
 
     // Tables.
     add_command("csv_separator", "CSV: Choose Separator…", [this] { csv_choose(); });
+    add_command("csv_selected_separator", "CSV: Use Selected Text as Separator", [this] { csv_use_selected(); });
     add_command("csv_align", "CSV: Align Columns", [this] { csv_rewrite(true); });
     add_command("csv_shrink", "CSV: Shrink Columns", [this] { csv_rewrite(false); });
-    add_command("csv_check", "CSV: Check Rows", [this] { csv_check(); });
+    add_command("csv_check", "CSV: Find Errors", [this] { csv_check(); });
     add_command("csv_query", "CSV: Query with SQL…", [this] { csv_query(); });
 
     // LaTeX.
@@ -604,8 +574,8 @@ void Window::register_commands() {
     });
 
     // Preferences.
-    add_command("open_settings", "Preferences: Settings", [open_settings] { open_settings(nullptr); });
-    add_command("open_keymap", "Preferences: Key Bindings", [open_settings] { open_settings("[keys]"); });
+    add_command("open_settings", "Preferences: Settings", [this] { open_settings(nullptr); });
+    add_command("open_keymap", "Preferences: Key Bindings", [this] { open_settings("[keys]"); });
 }
 
 std::vector<fs::path> Window::choose_folders(const char *title, const char *accept, bool several) {

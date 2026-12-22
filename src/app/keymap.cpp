@@ -117,17 +117,20 @@ const std::pair<const char *, const char *> defaults[] = {
     {"find_in_files", "ctrl+shift+f"},
     {"next_result", "f6"},
     {"previous_result", "shift+f6"},
+    {"jump_back", "alt+-"},
+    {"jump_forward", "alt+shift+-"},
     {nullptr, "The window"},
     {"toggle_sidebar", "ctrl+k ctrl+b"},
     {"command_palette", "ctrl+shift+p"},
     {"toggle_wrap", "alt+z, super+shift+w"},
-    {"zoom_in", "ctrl+=, ctrl+plus, ctrl+kp_add"},
+    {"zoom_in", "ctrl++, ctrl+=, ctrl+kp_add"},
     {"zoom_out", "ctrl+minus, ctrl+kp_subtract"},
     {"zoom_reset", "ctrl+0"},
     {nullptr, "Python"},
     {"python_run", "f5, ctrl+f5"},
     {"python_repl", "f4, ctrl+f4"},
     {"complete", "ctrl+space"},
+    {"show_signature", "ctrl+shift+space"},
     {"show_hover", "ctrl+k ctrl+i"},
     {"goto_definition", "f12"},
     {"find_references", "shift+f12"},
@@ -180,66 +183,42 @@ guint key_named(const std::string &token) {
     return key == GDK_KEY_VoidSymbol ? 0 : normalize(key);
 }
 
-// Until 0.7.1 [keys] opened with two examples in place of the bindings, and
-// both described what the keys did anyway.
-bool old_example(const std::string &line) {
-    return line == "# toggle_comment = ctrl+/, ctrl+4" || line == "# toggle_wrap = alt+z, super+shift+w";
-}
-
-// Commands that are gone. Lines that still give them keys are passed over.
-bool retired(const std::string &command) { return command == "new_python_file"; }
-
-constexpr const char *old_intro = R"(# Each line maps a command to one or more key sequences, separated by commas.
-# A sequence of chords is written with spaces, for example ctrl+k ctrl+d.
-# An empty value removes the default binding. Run "Command Palette" (Ctrl+Shift+P)
-# to see command names and their current keys.
-)";
 constexpr const char *intro = R"(# The keys of every command that has any: one or more sequences, separated by
 # commas. The chords of a sequence are separated by spaces: ctrl+k ctrl+d.
-# A line that is commented out or has no keys leaves its command without keys.
+# In settings.ini a line with nothing after the = takes a command's keys away.
 # Commands not listed here can be given keys too. Their names are in
 # docs/CONFIGURATION.md and, with what they do, in the Command Palette.
 )";
 }  // namespace
 
-std::string Keymap::template_text() {
-    int added = 0;
-    return with_every_command(std::string("[keys]\n") + intro, added);
+// Until 0.7.1 [keys] in settings.ini opened with an explanation, and before
+// that with two examples that described what the keys did anyway.
+const char *const Keymap::off_when_commented = "# A line that is commented out or has no keys leaves its command without keys.";
+
+bool Keymap::old_example(const std::string &line) {
+    return line == "# toggle_comment = ctrl+/, ctrl+4" || line == "# toggle_wrap = alt+z, super+shift+w";
 }
 
-std::string Keymap::with_every_command(const std::string &text, int &added) {
-    added = 0;
-    std::vector<IniLine> lines = ini_lines(text);
-    std::erase_if(lines, [](const IniLine &l) { return l.section == "keys" && (old_example(l.text) || retired(l.key)); });
-    auto known = [&](const char *command) {
-        return std::any_of(lines.begin(), lines.end(), [&](const IniLine &l) { return l.section == "keys" && l.key == command; });
+bool Keymap::old_intro(const std::string &line) {
+    static const char *const lines[] = {
+        off_when_commented,
+        "# Each line maps a command to one or more key sequences, separated by commas.",
+        "# A sequence of chords is written with spaces, for example ctrl+k ctrl+d.",
+        "# An empty value removes the default binding. Run \"Command Palette\" (Ctrl+Shift+P)",
+        "# to see command names and their current keys.",
     };
-    std::string more;
-    const char *heading = nullptr;
-    for (const auto &[command, spec] : defaults) {
-        if (!command) {
-            heading = spec;
-        } else if (!known(command)) {
-            if (heading) more += std::string("\n# ") + std::exchange(heading, nullptr) + "\n";
-            more += std::string(command) + "=" + spec + "\n";
-            ++added;
-        }
-    }
-    // They go after the last line of the section that is not blank.
-    size_t at = 0;
-    for (size_t i = 0; i < lines.size(); ++i)
-        if (lines[i].section == "keys" && lines[i].text.find_first_not_of(" \t\r") != std::string::npos) at = i + 1;
-    std::string out;
-    if (!at) {
-        for (const auto &line : lines) out += line.text + "\n";
-        return out + (out.empty() ? "" : "\n") + template_text();
-    }
-    for (size_t i = 0; i < lines.size(); ++i) {
-        if (i == at) out += more;
-        out += lines[i].text + "\n";
-    }
-    if (at == lines.size()) out += more;
-    if (const size_t old = out.find(old_intro); old != std::string::npos) out.replace(old, std::strlen(old_intro), intro);
+    return std::any_of(std::begin(lines), std::end(lines), [&](const char *l) { return line == l; });
+}
+
+bool Keymap::old_default(const std::string &command, const std::string &keys) {
+    return command == "zoom_in" && keys == "ctrl+=, ctrl+plus, ctrl+kp_add";
+}
+
+bool Keymap::retired(const std::string &command) { return command == "new_python_file"; }
+
+std::string Keymap::template_text() {
+    std::string out = std::string("[keys]\n") + intro;
+    for (const auto &[command, spec] : defaults) out += command ? std::string(command) + "=" + spec + "\n" : std::string("\n# ") + spec + "\n";
     return out;
 }
 
@@ -296,12 +275,7 @@ std::string Keymap::move_into_settings(const std::filesystem::path &config_dir) 
     const bool have = fs::exists(file, ec);
     if (!read(old, keys) || (have && !read(file, text)))
         return "The key bindings in keymap.ini could not be moved into settings.ini, so they are not used.";
-    if (!have) {
-        // The old file's lines go first and win over the defaults.
-        text = Settings::template_text();
-        text.erase(text.find("[keys]\n") + 7);
-        text += intro;
-    }
+    if (!have) text = Settings::user_text();
 
     // The [keys] section already in settings.ini wins over the old file.
     std::vector<std::string> names;
@@ -351,9 +325,8 @@ std::string Keymap::move_into_settings(const std::filesystem::path &config_dir) 
             text.insert(at, moved);
         } else {
             if (!text.empty()) text += text.back() == '\n' ? "\n" : "\n\n";
-            text += std::string("[keys]\n") + intro + moved;
+            text += "[keys]\n" + moved;
         }
-        if (int added = 0; !have) text = with_every_command(text, added);
         SaveJob job;
         job.target = file;
         job.bytes = text;
@@ -371,49 +344,30 @@ std::string Keymap::move_into_settings(const std::filesystem::path &config_dir) 
            kept.filename().string() + ".";
 }
 
-void Keymap::load(const std::filesystem::path &user) {
+std::vector<IniProblem> Keymap::load(const std::vector<IniLine> &lines, const std::function<bool(const std::string &)> &exists) {
     bindings.clear();
     pending.clear();
-    problem.clear();
-    // The file says what the keys are: a commented-out line means none. Only a
-    // command that it does not name at all, as in a file from an earlier
-    // version, has its default keys.
-    std::vector<std::string> off;
-    GKeyFile *key = g_key_file_new();
-    GError *error = nullptr;
-    std::ifstream in(user, std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), {});
-    const bool readable = !text.empty() && g_key_file_load_from_data(key, text.data(), text.size(), G_KEY_FILE_NONE, &error);
-    if (readable)
-        for (const IniLine &line : ini_lines(text))
-            if (line.section == "keys" && line.comment && !line.key.empty() && !old_example(line.text)) off.push_back(line.key);
     for (const auto &[command, spec] : defaults)
-        if (command && std::find(off.begin(), off.end(), command) == off.end()) bind(command, spec);
-    if (readable) {
-        gsize count = 0;
-        char **names = g_key_file_get_keys(key, "keys", &count, nullptr);
-        for (gsize i = 0; names && i < count; ++i) {
-            const std::string command = names[i];
-            if (retired(command)) continue;
-            std::vector<Binding> before;
-            for (const auto &b : bindings)
-                if (b.command == command) before.push_back(b);
-            std::erase_if(bindings, [&](const Binding &b) { return b.command == command; });
-            char *value = g_key_file_get_value(key, "keys", names[i], nullptr);
-            if (value && !bind(command, value)) {
-                problem = "Unrecognized key in [keys]: " + std::string(value);
-                // A typo must not leave the command without keys; an empty value still unbinds it.
-                if (std::none_of(bindings.begin(), bindings.end(), [&](const Binding &b) { return b.command == command; })) {
-                    bindings.insert(bindings.end(), before.begin(), before.end());
-                    problem += " (" + command + " keeps its previous keys)";
-                }
-            }
-            g_free(value);
+        if (command) bind(command, spec);
+    std::vector<IniProblem> problems;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const IniLine &line = lines[i];
+        if (line.section != "keys" || line.comment || line.key.empty()) continue;
+        if (!exists(line.key)) {
+            problems.push_back({i, "There is no command " + line.key});
+            continue;
         }
-        g_strfreev(names);
-    }  // Settings::load reports a file it cannot read.
-    g_clear_error(&error);
-    g_key_file_free(key);
+        std::vector<Binding> before;
+        for (const auto &b : bindings)
+            if (b.command == line.key) before.push_back(b);
+        std::erase_if(bindings, [&](const Binding &b) { return b.command == line.key; });
+        if (bind(line.key, line.value)) continue;
+        // A typo must not leave the command without keys.
+        std::erase_if(bindings, [&](const Binding &b) { return b.command == line.key; });
+        bindings.insert(bindings.end(), before.begin(), before.end());
+        problems.push_back({i, line.key + " has keys STC does not know: " + line.value});
+    }
+    return problems;
 }
 
 Keymap::Result Keymap::feed(const GdkEventKey *event, std::string &command) {
@@ -432,19 +386,26 @@ Keymap::Result Keymap::feed(const GdkEventKey *event, std::string &command) {
     sequence.push_back(press);
     const Binding *exact = nullptr;
     bool prefix = false;
-    for (const auto &b : bindings) {
-        if (b.keys.size() < sequence.size()) continue;
-        bool match = true;
-        for (size_t i = 0; i < sequence.size() && match; ++i) {
-            const auto &c = b.keys[i];
-            const auto &p = sequence[i];
-            match = c.mods == p.mods && (c.key == p.key || c.key == p.base);
-        }
-        if (!match) continue;
-        if (b.keys.size() == sequence.size()) {
-            if (!exact) exact = &b;
-        } else {
-            prefix = true;
+    // Where a sign such as + takes Shift, that Shift belongs to the sign, unless
+    // a binding asks for it.
+    for (const bool lenient : {false, true}) {
+        if (exact || prefix) break;
+        for (const auto &b : bindings) {
+            if (b.keys.size() < sequence.size()) continue;
+            bool match = true;
+            for (size_t i = 0; i < sequence.size() && match; ++i) {
+                const auto &c = b.keys[i];
+                const auto &p = sequence[i];
+                match = c.mods == p.mods ? c.key == p.key || c.key == p.base
+                                         : lenient && c.key == p.key && p.key != p.base && c.mods == (p.mods & ~GDK_SHIFT_MASK) &&
+                                               gdk_keyval_to_unicode(p.key) > ' ';
+            }
+            if (!match) continue;
+            if (b.keys.size() == sequence.size()) {
+                if (!exact) exact = &b;
+            } else {
+                prefix = true;
+            }
         }
     }
     const bool waiting = !pending.empty();

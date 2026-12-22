@@ -18,4 +18,13 @@ struct Definition {
 // `def name`, `class name` and module-level `name = …`, in file order.
 std::vector<Definition> find(std::string_view text, std::string_view name, size_t most = 20);
 
+// The names in a text, each once: words of three letters or more, or of one
+// after a dot. The one at `caret`, which is being typed, does not count there.
+struct Word {
+    std::string text;
+    size_t distance = 0;     // From the caret to the nearest one, in bytes.
+    bool attribute = false;  // It follows a dot somewhere.
+};
+std::vector<Word> words(std::string_view text, size_t caret);
+
 }  // namespace stc::pydef

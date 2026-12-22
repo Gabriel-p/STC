@@ -2,6 +2,20 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.2-alpha · 22 December 2026
+
+- Typing a call shows its arguments, with the current one highlighted (`show_signatures`). The completion list shows the kind of each name and, beside it, the type and documentation of the selected one.
+- Completion also works while ty is starting, without it and in unsaved files, from the words of the open files.
+- Settings are in two files, as in Sublime Text: `settings-default.ini`, for reference, and `settings.ini`, with only what you change. Your file is reduced to your changes at the first start and kept as `settings.ini.bak`.
+- A `settings.ini` with errors is not saved, and a window says what is wrong. Errors that another program wrote are told at the start.
+- Alt+- goes back to where the caret was before, in any file, and Alt+Shift+- forward.
+- Right-clicking the text opens a menu, with a CSV section for tables. "CSV: Find Errors" underlines and lists every bad line.
+- Clicking the syntax in the status bar changes it.
+- The Preferences and Help menus are gone; the gear button has what they had.
+- Zoom In is Ctrl++, also on keyboards where + takes Shift. Ctrl+= still works.
+- Fixed: notes shown at the start, such as how many unsaved files were recovered, were replaced at once when a file was opening.
+- Fixed: completion opened after a number with a decimal point.
+
 ## 0.7.1-alpha · 22 December 2026
 
 - Tables: CSV, TSV and other delimited files show each column in its own colour and name the field at the caret and under the pointer. Commands line the columns up, check the rows, choose the separator and run SQL queries.

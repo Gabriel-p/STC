@@ -50,18 +50,6 @@ std::string code_part(const std::string &line) {
 }
 }  // namespace
 
-const char *language_name(Language language) {
-    switch (language) {
-    case Language::Python: return "Python";
-    case Language::LaTeX: return "LaTeX";
-    case Language::BibTeX: return "BibTeX";
-    case Language::Ini: return "INI";
-    case Language::Markdown: return "Markdown";
-    case Language::Csv: return "CSV";
-    default: return "Plain text";
-    }
-}
-
 Language language_for(const std::filesystem::path &path) {
     const auto ext = lower(path.extension().string());
     if (ext == ".py" || ext == ".pyi" || ext == ".pyw") return Language::Python;

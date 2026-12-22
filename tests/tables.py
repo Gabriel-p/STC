@@ -116,11 +116,14 @@ def columns(v, home):
         v.key(CTRL, SHIFT, "z")
         command(v, app, "csv: shrink", "message Spaces around the fields taken out")
         assert saved(v, app, f) == STARS
-        command(v, app, "csv: check", "message CSV: 6 rows of 5 fields, no problems.")
+        command(v, app, "csv: find errors", "message CSV: 6 rows of 5 fields, no errors.")
         v.key(CTRL, "End")
         keys(v, "6,x")
         app.wait("at Field 2: name")
-        command(v, app, "csv: check", "message CSV: line 7: it has 2 fields and line 1 has 5. 1 line with problems.")
+        command(v, app, "csv: find errors", "message CSV: 1 line with errors in 7 rows.")
+        app.wait("palette 3 items=1")
+        v.key("Return")
+        sleep(0.2)
         # The pointer over that line.
         tips = app.text().count("hover tip")
         v.shot(home.parent / "tables.png") if "shot" in sys.argv else None
@@ -185,6 +188,60 @@ def separators(v, home):
     print("separators: found, chosen, kept, and off")
 
 
+def right_click(v, home):
+    """The menu of a right click finds the errors, which stay marked until they are corrected, and sets the separator."""
+    configure(home)
+    f = home / "bad.csv"
+    f.write_text('a,b,c\n1,2,3\n4,5\n6,"7,8\n9,10,11\n')
+    note = home / "note.txt"
+    note.write_text("x#y\n1#2\nplain\n")
+    marks = lambda: int((re.findall(r"csv marks (\d+)", app.text()) or ["-1"])[-1])  # noqa: E731
+
+    def menu(*path, shown="editor menu csv"):
+        since = app.text().count(shown)
+        v.click(500, 330, 3)
+        wait_for(lambda: app.text().count(shown) > since, lambda: app.text()[-800:])
+        sleep(0.3)
+        for key in path:
+            v.key(key)
+            sleep(0.12)
+
+    with start(v, home, [f], "bad.csv", fresh=True) as app:
+        app.wait("mode CSV · comma")
+        app.wait("menus filled")
+        menu("Up", "Right", "Return")
+        app.wait("message CSV: 2 lines with errors in 5 rows.")
+        app.wait("palette 3 items=2")
+        assert marks() == 2
+        v.key("Down")  # The second error, shown while the list is open.
+        app.wait("problem shown line=4")
+        v.key("Return")
+        sleep(0.2)
+        v.key("End")
+        keys(v, '",9')
+        wait_for(lambda: marks() == 1, lambda: marks())
+        v.key("Up")
+        v.key("End")
+        keys(v, ",6")
+        wait_for(lambda: marks() == 0, lambda: marks())
+        assert saved(v, app, f) == 'a,b,c\n1,2,3\n4,5,6\n6,"7,8",9\n9,10,11\n', f.read_text()
+        # The selected text of a plain file becomes its separator.
+        show(v, home, note)
+        app.wait("minimap group=0 note.txt at")
+        v.key(CTRL, "Home")
+        v.key("Right")
+        v.key(SHIFT, "Right")
+        menu("Up", "Right", "Up", "Up", "Up", "Return")
+        app.wait("mode CSV · #")
+        # Elsewhere the menu has no commands for tables.
+        (home / "a.py").write_text("x = 1\n")
+        show(v, home, home / "a.py")
+        app.wait("minimap group=0 a.py at")
+        menu("Escape", shown="editor menu\n")
+        assert "unknown command" not in app.text(), app.text()
+    print("right_click: errors listed, marked and cleared as they are corrected; a separator from the selection")
+
+
 def queries(v, home):
     """SQL over the shown text, by name or by place, into a new tab with the same separator."""
     configure(home)
@@ -208,7 +265,7 @@ def queries(v, home):
     print("queries: columns by name and place, errors, results in a new tab")
 
 
-TESTS = [columns, separators, queries]
+TESTS = [columns, separators, right_click, queries]
 
 
 def run():

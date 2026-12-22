@@ -124,17 +124,18 @@ std::string charset_label(const std::string &charset, bool bom) {
     return charset;
 }
 
-bool set_fallback_charset(const std::string &name) {
-    std::string chosen = name.empty() ? western : name;
-    bool known = is_western(chosen);
-    if (!known) {
-        const GIConv cd = g_iconv_open("UTF-8", chosen.c_str());
-        known = cd != reinterpret_cast<GIConv>(-1);
-        if (known) g_iconv_close(cd);
-    }
+bool charset_known(const std::string &name) {
+    if (name.empty() || is_western(name)) return true;
+    const GIConv cd = g_iconv_open("UTF-8", name.c_str());
+    if (cd == reinterpret_cast<GIConv>(-1)) return false;
+    g_iconv_close(cd);
+    return true;
+}
+
+void set_fallback_charset(const std::string &name) {
+    const bool plain = name.empty() || is_western(name) || !charset_known(name);
     std::lock_guard lock(fallback_mutex);
-    fallback = known && !is_western(chosen) ? chosen : western;
-    return known;
+    fallback = plain ? western : name;
 }
 
 }  // namespace stc

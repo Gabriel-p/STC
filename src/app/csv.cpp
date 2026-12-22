@@ -267,24 +267,40 @@ Buffer *Window::csv_shown(bool change) {
     return b;
 }
 
+// An empty separator is found from the text.
+void Window::csv_use(uint64_t serial, const std::string &separator) {
+    Buffer *b = current().shown;
+    if (!b || b->serial != serial) return;
+    b->table = separator.empty() ? csv::Dialect{} : csv::dialect_for(separator);
+    b->table_chosen = !separator.empty();
+    set_language(b, Language::Csv);
+    if (b->lang != Language::Csv) return;
+    message("Separator: " + csv::separator_name(b->table.separator) + ".");
+    schedule_session();
+}
+
+// The selected text, when fields can be separated by it.
+std::string Window::csv_selected() {
+    std::string selected = current().view->edit.selected();
+    const bool tab = selected.find_first_not_of('\t') == std::string::npos, space = selected.find_first_not_of(' ') == std::string::npos;
+    if (selected.empty() || selected.size() > 16 || selected.find_first_of("\r\n\"") != std::string::npos) return {};
+    return tab ? "\t" : space ? " " : selected;
+}
+
+void Window::csv_use_selected() {
+    Buffer *b = current().shown;
+    if (!b || b->repl || b->results) return message("Open a file first.");
+    const std::string selected = csv_selected();
+    if (selected.empty()) return message("Select the character or text between two fields first.");
+    csv_use(b->serial, selected);
+}
+
 void Window::csv_choose() {
     Buffer *b = current().shown;
     if (!b || b->repl || b->results) return message("Open a file first.");
-    const uint64_t of = b->serial;
-    auto use = [this, of](const std::string &separator) {
-        Buffer *now = current().shown;
-        if (!now || now->serial != of) return;
-        now->table = separator.empty() ? csv::Dialect{} : csv::dialect_for(separator);
-        now->table_chosen = !separator.empty();
-        set_language(now, Language::Csv);
-        if (now->lang != Language::Csv) return;
-        message("Separator: " + csv::separator_name(now->table.separator) + ".");
-        schedule_session();
-    };
+    auto use = [this, of = b->serial](const std::string &separator) { csv_use(of, separator); };
     palette_items.clear();
-    const std::string selected = current().view->edit.selected();
-    if (!selected.empty() && selected.size() <= 16 && selected.find_first_of("\r\n\"") == std::string::npos &&
-        !csv::trimmed(selected).empty())
+    if (const std::string selected = csv_selected(); !csv::trimmed(selected).empty())
         palette_items.push_back({"Selected text: " + selected, "", [use, selected] { use(selected); }});
     const std::string in_use = b->lang == Language::Csv ? b->table.separator : "";
     const std::tuple<const char *, const char *, const char *> choices[] = {
@@ -332,17 +348,47 @@ void Window::csv_rewrite(bool align) {
 void Window::csv_check() {
     Buffer *b = csv_shown(false);
     if (!b) return;
-    Editor &e = current().view->edit;
-    const csv::Report r = csv::check(e.text(), b->table);
+    const csv::Report r = csv::check(current().view->edit.text(), b->table);
+    csv_mark(b, r);
     if (r.problems.empty())
-        return message("CSV: " + counted(r.rows, "row") + " of " + counted(r.columns, "field") + ", no problems.");
-    // The next one after the caret, so that running it again goes through them.
-    const auto here = static_cast<size_t>(e.line_of(e.send(SCI_GETCURRENTPOS)));
-    auto next = std::find_if(r.problems.begin(), r.problems.end(), [&](const csv::Problem &p) { return p.line > here; });
-    if (next == r.problems.end()) next = r.problems.begin();
-    e.send(SCI_GOTOLINE, next->line);
-    e.send(SCI_VERTICALCENTRECARET);
-    message("CSV: line " + std::to_string(next->line + 1) + ": " + next->text + ". " + counted(r.problems.size(), "line") + " with problems.");
+        return message("CSV: " + counted(r.rows, "row") + " of " + counted(r.columns, "field") + ", no errors.");
+    message("CSV: " + counted(r.problems.size(), "line") + " with errors in " + counted(r.rows, "row") + ".");
+    show_diagnostic_list();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Lines with errors in this table");
+}
+
+// Underlines the lines with errors, where the list of problems and F8 find them.
+void Window::csv_mark(Buffer *b, const csv::Report &r) {
+    constexpr size_t most = 1000;
+    std::vector<Diagnostic> found;
+    with_doc(b, [&](Editor &e) {
+        for (const auto &p : r.problems) {
+            if (found.size() == most) break;
+            Diagnostic d;
+            d.start = e.send(SCI_POSITIONFROMLINE, p.line);
+            d.end = e.send(SCI_GETLINEENDPOSITION, p.line);
+            d.message = p.text;
+            d.message[0] = g_ascii_toupper(d.message[0]);
+            d.source = "CSV";
+            found.push_back(std::move(d));
+        }
+    });
+    if (found == b->diagnostics) return;
+    b->diagnostics = std::move(found);
+    draw_diagnostics(b);
+    if (trace) std::fprintf(stderr, "csv marks %zu\n", b->diagnostics.size());
+}
+
+// After edits in a table with errors marked.
+void Window::csv_check_again(Buffer *b) {
+    constexpr sptr_t quick = 4 << 20;
+    std::string text;
+    bool large = false;
+    with_doc(b, [&](Editor &e) {
+        large = e.send(SCI_GETLENGTH) > quick;
+        if (!large) text = e.text();
+    });
+    if (!large) csv_mark(b, csv::check(text, b->table));
 }
 
 void Window::csv_query() {

@@ -2,6 +2,8 @@
 // ignore rules, fuzzy ranking, the project index and text search.
 // Build with ./build.sh and run build/stc-unit. Uses a private temporary folder.
 
+#include "app/keymap.hpp"
+#include "app/settings.hpp"
 #include "editor/highlight.hpp"
 #include "io/disk.hpp"
 #include "io/encoding.hpp"
@@ -1358,7 +1360,8 @@ void test_encodings() {
     std::string all;
     for (int c = 1; c < 256; ++c) all += static_cast<char>(c);
     for (const char *fallback : {"Windows-1252", "ISO-8859-2", "windows-1251", "ISO-8859-15", "Shift_JIS", "UTF-7"}) {
-        CHECK(set_fallback_charset(fallback));
+        CHECK(charset_known(fallback));
+        set_fallback_charset(fallback);
         std::string text = all;
         const auto charset = to_utf8(text);
         CHECK(charset && !charset->empty() && g_utf8_validate(text.data(), static_cast<gssize>(text.size()), nullptr));
@@ -1366,8 +1369,10 @@ void test_encodings() {
     }
     set_fallback_charset("ISO-8859-2");
     CHECK(decode("\xb3\xf3") == Result("ISO-8859-2", "\xc5\x82\xc3\xb3"));
-    CHECK(!set_fallback_charset("no-such-thing"));
-    CHECK(set_fallback_charset(""));
+    CHECK(!charset_known("no-such-thing"));
+    set_fallback_charset("no-such-thing");
+    CHECK(charset_known(""));
+    set_fallback_charset("");
     CHECK(decode("\xb3") == Result("Windows-1252", "\xc2\xb3"));
     // A character the charset lacks leaves the text alone.
     for (const char *charset : {"Windows-1252", "ISO-8859-1", "ISO-8859-15"}) {
@@ -1502,12 +1507,78 @@ void test_csv() {
     }
 }
 
+void test_settings() {
+    auto load = [](const std::string &text, std::vector<IniProblem> *problems = nullptr) {
+        Settings s;
+        auto found = s.load(ini_lines(text));
+        if (problems) *problems = std::move(found);
+        return s;
+    };
+    std::vector<IniProblem> problems;
+    // The file of defaults says what holds without any file.
+    CHECK(load(Settings::template_text(), &problems) == load(""));
+    CHECK(problems.empty());
+    CHECK(load(Settings::user_text(), &problems) == load("") && problems.empty());
+
+    const Settings s = load("\xef\xbb\xbf[editor]\r\nfont_size = 13\r\nfont_size=14\n[Python]\nfont_size=10\nty_command=/a\\sb\n[files]\n"
+                            "exclude_patterns=*.o; b\\;c ;;\n", &problems);
+    CHECK(problems.empty() && s.base.look.size == 14 && s.get(Language::Python).look.size == 10 && s.get(Language::LaTeX).look.size == 14);
+    CHECK(s.python.ty_command == "/a b" && s.exclude_patterns == std::vector<std::string>({"*.o", "b;c"}));
+
+    const Settings bad = load("tab_size=2\n[editor]\nfont_size=big\ntab_size=99\nword_wrap=yes\nword_wrp=true\nhello\nruff=true\n"
+                              "fallback_encoding=nope\nruler=70\n[Pyton]\nx=1\n[Python]\ntype_checker=mypy\nhot_exit=false\n[sidebar]\nfont_size=3\n", &problems);
+    std::string all;
+    for (const auto &p : problems) all += std::to_string(p.line) + " " + p.text + "\n";
+    for (const char *want : {"0 tab_size is above the first [section]\n", "2 font_size must be a number from 6 to 72, not “big”\n",
+                             "3 tab_size must be a number from 1 to 16, not “99”\n", "4 word_wrap must be true or false, not “yes”\n",
+                             "5 [editor] has no setting word_wrp: did you mean word_wrap?\n", "6 This is not a setting: write name=value\n",
+                             "7 [editor] has no setting ruff: it belongs to [Python]\n", "8 fallback_encoding must be the name of an encoding, not “nope”\n",
+                             "10 There is no section [Pyton]\n", "13 type_checker must be ty, pyright or none, not “mypy”\n",
+                             "14 [Python] has no setting hot_exit: it belongs to [editor]\n",
+                             "16 font_size must be a number from 6 to 32, or 0, not “3”\n"})
+        CHECK(all.find(want) != std::string::npos);
+    CHECK(problems.size() == 12);
+    // What is right in it holds.
+    Settings right = load("[editor]\nruler=70\n");
+    CHECK(bad == right);
+
+    // Files up to 0.7.1 are reduced to what they change.
+    CHECK(!Settings::only_changes("[editor]\nfont_size=11\n"));
+    CHECK(!Settings::only_changes(Settings::user_text()));
+    const std::string head = "# STC settings. Save this file to apply changes.\n# Old words.\n\n";
+    CHECK(Settings::only_changes(head + "[editor]\nfont_size=11\n") == Settings::user_text());
+    const std::string old = head + "[editor]\n# My font.\nfont_face=Mono\nfont_size=11\nruler=100\n\n# A note of mine.\n\n[Python]\nruff=false\n"
+                                   "typo here\n# Default.\nformat_on_save=true\n\n[keys]\n" +
+                            std::string(Keymap::off_when_commented) + "\nsave=ctrl+s\n# duplicate=ctrl+shift+d\n# toggle_wrap = alt+z, super+shift+w\n"
+                                                                    "new_python_file=ctrl+shift+y\nzoom_in=ctrl+=, ctrl+plus, ctrl+kp_add\nbuild=f9\n";
+    const auto mine = Settings::only_changes(old);
+    CHECK(mine && mine->ends_with("\n[editor]\n# My font.\nfont_face=Mono\nruler=100\n# A note of mine.\n\n[Python]\nruff=false\ntypo here\n"
+                                  "\n[keys]\nduplicate=\nbuild=f9\n"));
+    CHECK(mine && load(*mine) == load(old) && !Settings::only_changes(*mine));
+
+    Keymap keys;
+    auto exists = [](const std::string &c) { return c != "nothing"; };
+    CHECK(keys.load(ini_lines(Settings::template_text()), exists).empty());
+    const auto wrong = keys.load(ini_lines("[keys]\nsave=ctrl+nonsense\nnothing=f2\nundo=\n"), exists);
+    CHECK(wrong.size() == 2 && wrong[0].line == 1 && wrong[1].text == "There is no command nothing");
+}
+
+void test_words() {
+    const std::string text = "alpha = beta.x\nal\nbeta.gamma(alpha, 12ab, é_1)\n";
+    const auto words = pydef::words(text, text.find("al\n"));
+    std::string all;
+    for (const auto &w : words) all += w.text + (w.attribute ? "." : "") + std::to_string(w.distance) + " ";
+    CHECK(all == "alpha14 beta3 x.2 gamma.8 é_127 ");
+}
+
 int main() {
     char *made = g_dir_make_tmp("stc-unit-XXXXXX", nullptr);
     if (!made) return 2;
     const fs::path dir = made;
     g_free(made);
     test_csv();
+    test_settings();
+    test_words();
     test_replay();
     test_indentation();
     test_stamp(dir);

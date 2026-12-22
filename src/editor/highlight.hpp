@@ -71,4 +71,9 @@ uint32_t style_markdown(std::string_view line, std::string_view next, bool first
 // Mariana colours. The document owns the result.
 Scintilla::ILexer5 *highlighter(Scintilla::ILexer5 *base, Language language);
 
+// Names every Python file knows, between single spaces.
+std::string_view python_keywords();
+std::string_view python_builtin_functions();
+std::string_view python_builtin_types();
+
 }  // namespace stc

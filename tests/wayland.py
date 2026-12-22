@@ -66,7 +66,9 @@ with session() as v:
         assert found and found[1] == "io.github.stc.Editor" == desktop.name.removesuffix(".desktop.in"), found
         assert "StartupWMClass=io.github.stc.Editor\n" in desktop.read_text()
         print("Wayland application name passed")
-        p = sp.Popen([APP, other, source], env=client)
+        trace = home / "trace"
+        with trace.open("w") as log:
+            p = sp.Popen([APP, other, source], env=client, stderr=log)
         try:
             sleep(0.9)
             for keys in [
@@ -118,6 +120,27 @@ with session() as v:
             left = dark(v.pixels(box))
             assert left < 60, f"{left} pixels of the card left"
             print("Wayland card leaves no shadow")
+            # The card of a completion is beside the list, level with its top.
+            v.key("Control_L", "End")
+            for key in "are":
+                v.key(key)
+                sleep(0.05)
+            sleep(0.7)
+            if len(sys.argv) > 1:
+                v.shot(sys.argv[1] + "/list.png")
+            found = re.findall(r"detail place list=(-?\d+),(-?\d+) width=(\d+) card=(-?\d+),(-?\d+)", trace.read_text())
+            assert found, trace.read_text()[-1500:]
+            x, y, width, card_x, card_y = map(int, found[-1])
+            assert x > 241 and y > 100 and card_y == y and (card_x == x + width + 4 or card_x < x), found[-1]
+            v.key("Escape")
+            v.click(70, 587)
+            sleep(0.4)
+            if len(sys.argv) > 1:
+                v.shot(sys.argv[1] + "/menu.png")
+            now = v.pixels((49, 380, 150, 180))
+            assert "syntax menu" in trace.read_text() and any(now[i] > 200 for i in range(0, len(now), 4)), "no menu"
+            v.key("Escape")
+            print("Wayland completion card and syntax menu in place")
         finally:
             p.terminate()
             p.wait()

@@ -10,7 +10,7 @@ import subprocess as sp
 import sys
 from pathlib import Path
 
-from editor import CTRL, desktop, sleep, wait_for
+from editor import APP, CTRL, desktop, sleep, wait_for
 from project import command, latencies, p95
 from python import FAKE, python_settings
 from workflow import ALT, SHIFT, configure, start, type_text
@@ -336,7 +336,7 @@ def dialog_shown(v):
 
 
 def about(v, home):
-    """About opens a dialog from the palette, the Help menu and the settings button."""
+    """About opens a dialog from the palette and the settings button."""
     configure(home)
     (home / "a.py").write_text("print('a')\n")
     with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
@@ -348,25 +348,15 @@ def about(v, home):
         wait_for(lambda: dialog_shown(v), "no About dialog")
         v.key("Escape")
         wait_for(lambda: not dialog_shown(v), "the About dialog did not close")
-        v.key("F10")
-        sleep(0.3)
-        v.key("Left")  # Help, the last menu.
-        sleep(0.2)
-        v.key("Down")
-        v.key("Return")
-        app.wait("about shown", count=2)
-        wait_for(lambda: dialog_shown(v), "no About dialog from the Help menu")
-        v.key("Escape")
-        wait_for(lambda: not dialog_shown(v), "the About dialog did not close")
         width, height = geometry(v, "a.py")
         v.click(17, height - 13)
         app.wait("gear menu")
         sleep(0.2)
         v.key("Up")  # About STC is the last item.
         v.key("Return")
-        app.wait("about shown", count=3)
+        app.wait("about shown", count=2)
         wait_for(lambda: dialog_shown(v), "no About dialog from the settings button")
-    print("about: the dialog opens from the palette, the Help menu and the settings button")
+    print("about: the dialog opens from the palette and the settings button")
 
 
 def drag(v, x0, y0, x1, y1):
@@ -1276,8 +1266,6 @@ def sidebar_font(v, home):
     ini = home / ".config/stc/settings.ini"
     with start(v, home, [proj, proj / "a.py", ini], "settings.ini", fresh=True) as app:
         app.wait("minimap group=0 settings.ini at")
-        app.wait("settings added")  # What the file lacked, once saved.
-        app.wait("saved bytes=")
         v.move(600, 400)
         sleep(1)
 
@@ -1384,7 +1372,111 @@ def markdown_page(v, home):
     print("markdown_page: a light page for Markdown only, also after a restart")
 
 
-TESTS = [find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
+def jump_back(v, home):
+    """Alt+- goes to where the caret was before, also in other files and closed ones, and Alt+Shift+- forward."""
+    configure(home)
+    for name in ("a.py", "b.py"):
+        (home / name).write_text("".join(f"{name[0]}{i} = {i}\n" for i in range(1, 401)))
+
+    def go_to(line):
+        v.key(CTRL, "g")
+        sleep(0.2)
+        type_text(v, str(line))
+        v.key("Return")
+        sleep(0.45)  # Longer than a place only passed by.
+
+    def jumps(*keys):
+        count = app.text().count("jumped to ")
+        v.key(*keys)
+        wait_for(lambda: app.text().count("jumped to ") > count, lambda: app.text()[-1200:])
+        sleep(0.3)
+        return re.findall(r"jumped to (\S+)", app.text())[-1]
+
+    back, forward = (ALT, "minus"), (ALT, SHIFT, "minus")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        sleep(0.4)
+        v.key(*back)
+        app.wait("message There is no earlier place to go to.")
+        go_to(100)
+        go_to(300)
+        v.key("Down")  # A step to the next line is no jump.
+        sleep(0.3)
+        assert jumps(*back) == "a.py:100"
+        assert jumps(*back) == "a.py:1"
+        assert jumps(*forward) == "a.py:100"
+        assert jumps(*forward) == "a.py:301"
+        v.key(*forward)
+        app.wait("message There is no later place to go to.")
+        # Lines added above a place move it.
+        v.key(CTRL, "Home")
+        sleep(0.45)
+        type_text(v, "\n\n\n")
+        sleep(0.3)
+        assert jumps(*back) == "a.py:304"
+        # Another file, and back to one that was closed.
+        v.key(CTRL, "p")
+        sleep(0.2)
+        v.key("Escape")
+        subprocess_open(v, home, "b.py")
+        app.wait("minimap group=0 b.py at")
+        go_to(200)
+        assert jumps(*back) == "b.py:1"
+        assert jumps(*back) == "a.py:304"
+        app.save()
+        v.key(CTRL, "w")
+        display.wait_window(v, "b.py")
+        sleep(0.4)
+        go_to(50)
+        v.key(*back)
+        sleep(0.4)
+        assert jumps(*back) == "a.py:304", app.text()[-1500:]
+        display.wait_window(v, "a.py")
+    print("jump_back: back and forward in a file, after edits, across files and into a closed one")
+
+
+def subprocess_open(v, home, name):
+    sp.run([APP, home / name], env=v.env, cwd=home, check=True, timeout=10, stderr=sp.DEVNULL)
+
+
+def syntax_click(v, home):
+    """A click on the name of the syntax lists the others, and choosing one changes the file's."""
+    configure(home)
+    (home / "notes.txt").write_text("x = 1\n")
+    with start(v, home, [home / "notes.txt"], "notes.txt", fresh=True) as app:
+        app.wait("menus filled")
+        width, height = geometry(v, "notes.txt")
+        v.click(70, height - 13)
+        app.wait("syntax menu")
+        sleep(0.3)
+        for ch in ("Home", "Return"):
+            v.key(ch)
+            sleep(0.1)
+        app.wait("mode ")
+        chosen = re.findall(r"^mode (.*)", app.text(), re.M)[-1]
+        assert chosen == "Python", chosen
+    print("syntax_click: the list opened from the status bar and chose Python")
+
+
+def zoom_keys(v, home):
+    """Ctrl++ zooms in with Shift, as + is typed on a US keyboard, and so does Ctrl+=; Ctrl+0 goes back."""
+    configure(home)
+    (home / "a.py").write_text("x = 1\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("editor font JetBrains Mono")
+        v.key(CTRL, "End")  # The caret blinks on the second line, out of the pixels compared.
+        sleep(0.4)
+        text = lambda: v.pixels((300, 64, 300, 18))  # noqa: E731
+        plain = text()
+        for keys in ((CTRL, SHIFT, "equal"), (CTRL, "equal")):
+            v.key(*keys)
+            wait_for(lambda: text() != plain, f"{keys} did not zoom")
+            v.key(CTRL, "0")
+            wait_for(lambda: text() == plain, "Ctrl+0 did not go back")
+    print("zoom_keys: Ctrl++ with Shift, Ctrl+= and Ctrl+0")
+
+
+TESTS = [zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

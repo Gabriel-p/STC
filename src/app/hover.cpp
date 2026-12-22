@@ -19,24 +19,6 @@ namespace {
 constexpr int kWidth = 640, kHeight = 300;  // The scrolled part, at most.
 constexpr size_t kSourceFiles = 30000;      // Python files read to find a definition by name.
 
-std::string escape(std::string_view text) {
-    gchar *e = g_markup_escape_text(text.data(), static_cast<gssize>(text.size()));
-    std::string out = e;
-    g_free(e);
-    return out;
-}
-
-GtkWidget *text_label(const std::string &markup, const char *name) {
-    auto *l = gtk_label_new(nullptr);
-    gtk_label_set_markup(GTK_LABEL(l), markup.c_str());
-    gtk_label_set_xalign(GTK_LABEL(l), 0);
-    gtk_label_set_line_wrap(GTK_LABEL(l), true);
-    gtk_label_set_line_wrap_mode(GTK_LABEL(l), PANGO_WRAP_WORD_CHAR);
-    gtk_label_set_max_width_chars(GTK_LABEL(l), 84);
-    gtk_widget_set_name(l, name);
-    return l;
-}
-
 bool python_name(char c) { return g_ascii_isalnum(c) || c == '_' || (c & 0x80); }
 }  // namespace
 
@@ -58,7 +40,7 @@ std::string Window::python_markup(const std::string &code) {
         const theme::Hex shade((bgr & 0xff) << 16 | (bgr & 0xff00) | ((bgr >> 16) & 0xff));
         out += std::string("<span foreground=\"") + shade.text + "\"";
         if (shown.send(SCI_STYLEGETITALIC, style)) out += " style=\"italic\"";
-        out += ">" + escape(std::string_view(code).substr(i, j - i)) + "</span>";
+        out += ">" + escape_markup(std::string_view(code).substr(i, j - i)) + "</span>";
         i = j;
     }
     util.send(SCI_SETDOCPOINTER, 0, outer ? outer->doc : blank);
@@ -126,7 +108,7 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
     gtk_widget_set_name(text, "hover-text");
     gtk_container_add(GTK_CONTAINER(scroller), text);
     if (!card.problems.empty())
-        gtk_box_pack_start(GTK_BOX(text), text_label(escape(card.problems), "hover-problem"), false, false, 0);
+        gtk_box_pack_start(GTK_BOX(text), card_label(escape_markup(card.problems), "hover-problem"), false, false, 0);
 
     const uint64_t serial = b->serial;
     const int group = g.index;
@@ -163,13 +145,8 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
         auto *press = gtk_event_box_new();
         gtk_event_box_set_visible_window(GTK_EVENT_BOX(press), false);
         gtk_widget_set_tooltip_text(press, "Go to Definition");
-        auto *label = text_label(python_markup(card.code), "hover-code");
-        PangoAttrList *attrs = pango_attr_list_new();
-        const Look &look = settings.get(Language::Python).look;
-        pango_attr_list_insert(attrs, pango_attr_family_new(look.font.c_str()));
-        pango_attr_list_insert(attrs, pango_attr_size_new(static_cast<int>(e.send(SCI_STYLEGETSIZE, STYLE_DEFAULT) + e.send(SCI_GETZOOM)) * PANGO_SCALE));
-        gtk_label_set_attributes(GTK_LABEL(label), attrs);
-        pango_attr_list_unref(attrs);
+        auto *label = card_label(python_markup(card.code), "hover-code");
+        code_font(label, e);
         gtk_container_add(GTK_CONTAINER(press), label);
         gtk_box_pack_start(GTK_BOX(text), press, false, false, 0);
         if (card.definition) link(press, "button-release-event", card.definition);
@@ -177,7 +154,7 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
     if (!card.docs.empty()) {
         if (!card.code.empty())
             gtk_box_pack_start(GTK_BOX(text), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), false, false, 0);
-        gtk_box_pack_start(GTK_BOX(text), text_label(escape(card.docs), "hover-docs"), false, false, 0);
+        gtk_box_pack_start(GTK_BOX(text), card_label(escape_markup(card.docs), "hover-docs"), false, false, 0);
     }
     if (card.definition || !card.places.empty() || !card.note.empty()) {
         auto *links = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -198,7 +175,7 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
         if (card.definition) button(row, "Go to Definition", keymap.label("goto_definition"), card.definition);
         if (card.references) button(row, "Find References", keymap.label("find_references"), card.references);
         if (!card.note.empty())
-            gtk_box_pack_start(GTK_BOX(row), text_label(escape(card.note), "hover-note"), false, false, 0);
+            gtk_box_pack_start(GTK_BOX(row), card_label(escape_markup(card.note), "hover-note"), false, false, 0);
         // Several definitions share the name: one link each.
         if (card.places.size() > 1)
             for (const auto &[title, run] : card.places) button(links, title, "Go to this definition", run);

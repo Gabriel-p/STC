@@ -144,7 +144,6 @@ void Window::start_guard(std::vector<std::string> &notes) {
             return G_SOURCE_CONTINUE;
         w->start_guard_timer = 0;
         w->start_guard_done();
-        w->settings_after_update();
         return G_SOURCE_REMOVE;
     }, this);
 }
@@ -153,72 +152,6 @@ void Window::start_guard_done() {
     if (start_guard_timer) g_source_remove(std::exchange(start_guard_timer, 0));
     if (journal && session_enabled) journal->remove_file(state_dir / "starting");
     if (trace) std::fprintf(stderr, "start guard cleared\n");
-}
-
-// settings.ini keeps the lines it was made with. This adds the settings and
-// keys of later versions, with their defaults and explanations, so that the
-// file shows everything that is in force.
-std::string Window::complete_settings(bool *waits) {
-    const fs::path path = config_dir / "settings.ini";
-    BufferPtr open = find_buffer(path);
-    if (open && !open->ready && !open->loading && !open->from_journal) open = nullptr;  // It reads the file when shown.
-    if (waits) *waits = open != nullptr;
-    if (open && (!open->ready || open->preview || open->saving || open->conflict || !Stamp::of(path).same(open->disk))) return {};
-    std::string text;
-    if (open) {
-        with_doc(open.get(), [&](Editor &e) { text = e.text(); });
-    } else {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return {};
-        text.assign(std::istreambuf_iterator<char>(in), {});
-        if (in.bad()) return {};
-    }
-    if (waits) *waits = false;
-    int added = 0;
-    const std::string full = Settings::with_new_keys(text, added);
-    if (full == text) return {};
-    if (open) {
-        // Only what differs is replaced, as one step that Undo takes back.
-        size_t head = 0, tail = 0;
-        while (head < text.size() && head < full.size() && text[head] == full[head]) ++head;
-        while (tail < text.size() - head && tail < full.size() - head && text[text.size() - 1 - tail] == full[full.size() - 1 - tail]) ++tail;
-        const bool clean = !open->dirty;
-        with_doc(open.get(), [&](Editor &e) {
-            e.send(SCI_SETTARGETRANGE, head, static_cast<sptr_t>(text.size() - tail));
-            e.send(SCI_REPLACETARGET, full.size() - tail - head, full.substr(head));
-        });
-        if (clean) save(open);
-    } else {
-        SaveJob job;
-        job.target = path;
-        job.bytes = full;
-        job.expected = Stamp::of(path);
-        job.break_links = true;
-        job.run();
-        if (job.status != SaveJob::Ok) return {};
-    }
-    if (trace) std::fprintf(stderr, "settings added %d\n", added);
-    if (!added) return {};
-    return "Added " + std::to_string(added) + (added == 1 ? " line" : " lines") +
-           " that settings.ini did not have yet, with the default values.";
-}
-
-// Once for each version that brings new settings or keys.
-void Window::settings_after_update() {
-    if (!session_enabled || closed || quitting) return;
-    const std::string all = Settings::template_text();
-    char *sum = g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), static_cast<gssize>(all.size()));
-    const std::string now = std::string(sum) + "\n";
-    g_free(sum);
-    const fs::path marker = state_dir / "settings-seen";
-    if (read_text(marker) == now) return;
-    bool waits = false;
-    if (const std::string note = complete_settings(&waits); !note.empty()) {
-        std::string text;  // Notes from the start stay.
-        for (const auto &earlier : startup_notes) text += earlier + " ";
-        message(text + note);
-    }
-    if (!waits) journal->write_file(marker, now);
 }
 
 void Window::crash_reports(std::vector<std::string> &notes) {

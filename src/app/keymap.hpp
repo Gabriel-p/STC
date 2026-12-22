@@ -1,6 +1,9 @@
 #pragma once
 
+#include "app/settings.hpp"
+
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 #include <gtk/gtk.h>
@@ -13,16 +16,20 @@ class Keymap {
 public:
     enum Result { None, Prefix, Run };
 
-    void load(const std::filesystem::path &settings);
+    // Takes the keys from the lines of settings.ini and returns what is wrong
+    // with them; those commands keep their keys. exists: whether there is such a command.
+    std::vector<IniProblem> load(const std::vector<IniLine> &lines, const std::function<bool(const std::string &)> &exists);
     Result feed(const GdkEventKey *event, std::string &command);
     void reset() { pending.clear(); }
     bool waiting() const { return !pending.empty(); }  // Inside a chord such as ctrl+k.
     std::string label(const std::string &command) const;
-    const std::string &error() const { return problem; }
-    static std::string template_text();  // The [keys] section of a new settings.ini.
-    // The text of a settings.ini with a line in [keys] for every command that has
-    // default keys. `added` is the number of lines it did not have.
-    static std::string with_every_command(const std::string &text, int &added);
+    static std::string template_text();  // The [keys] section of the defaults.
+    // Lines of [keys] in a settings.ini from 0.7.1 or before.
+    static const char *const off_when_commented;
+    static bool old_example(const std::string &line);
+    static bool old_intro(const std::string &line);
+    static bool old_default(const std::string &command, const std::string &keys);  // Of 0.7.1 or before.
+    static bool retired(const std::string &command);  // A command that is gone.
     // Up to 0.6.5 the keys had a file of their own, keymap.ini. Moves its lines
     // into settings.ini and renames it. Returns what to tell the user, if anything.
     static std::string move_into_settings(const std::filesystem::path &config_dir);
@@ -42,7 +49,6 @@ private:
     };
     std::vector<Binding> bindings;
     std::vector<Press> pending;
-    std::string problem;
 
     bool bind(const std::string &command, const std::string &spec);
 };

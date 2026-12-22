@@ -296,91 +296,17 @@ def corrupt_state(v, home):
     note = home / "notes.tex"
     note.write_text("Text.\n")
     with start(v, home, [note], "notes.tex") as app:
-        app.wait("message ")
+        app.wait("dialog settings.ini has 3 invalid lines")
+        sleep(0.4)
+        v.key("Escape")
+        sleep(0.3)
         v.key(CTRL, "End")
         type_text(v, "More.\n")
         app.save()
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
     assert note.read_text() == "Text.\nMore.\n"
-    # A key that does not exist is reported, and the command keeps its keys.
-    configure(home, "", "save = ctrl+nonsense\n")
-    with start(v, home, [note], "notes.tex") as app:
-        app.wait("Unrecognized key in [keys]: ctrl+nonsense")
-        v.key(CTRL, "End")
-        type_text(v, "End.\n")
-        app.save()
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
     configure(home)
-
-
-def one_settings_file(v, home):
-    """keymap.ini from 0.6.5 moves into settings.ini once, keeping the user's lines."""
-    config = home / ".config/stc"
-    shutil.rmtree(config, ignore_errors=True)
-    config.mkdir(parents=True)
-    old_settings = "# mine\n[editor]\nfont_size=12\n\n[Python]\nformat_on_save=true"  # No final newline.
-    (config / "settings.ini").write_text(old_settings)
-    old_keys = ("# STC key bindings. Save this file to apply changes.\n\n[keys]\n# toggle_comment = ctrl+/, ctrl+4\n"
-                "# my note\nsave=ctrl+s, ctrl+k ctrl+s\nnext_result=f6\n")
-    (config / "keymap.ini").write_text(old_keys)
-    note = home / "notes.txt"
-    note.write_text("Text.\n")
-    with start(v, home, [note], "notes.txt", fresh=True) as app:
-        app.wait("Key bindings now live in settings.ini, under [keys]. The old keymap.ini is kept as keymap.ini.bak.")
-        v.key(CTRL, "End")
-        type_text(v, "More.")
-        count = app.text().count("saved bytes")
-        v.key(CTRL, "k")
-        v.key(CTRL, "s")
-        wait_for(lambda: app.text().count("saved bytes") > count, "the moved binding does not save", 5)
-        # Key Bindings opens the one file at its section.
-        command(v, "Preferences: Key Bindings")
-        app.wait("load settings.ini")
-        wait_window(v, "settings.ini")
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
-        # Opening the file adds the settings it lacked, explained, each in its section.
-        added = int(re.findall(r"settings added (\d+)", app.text())[-1])
-        assert added > 20 and app.text().count("settings added") == 1, added
-    merged = (config / "settings.ini").read_text()
-    assert merged.startswith("# mine\n[editor]\nfont_size=12\n# ") and "\n[Python]\nformat_on_save=true\n# " in merged, merged
-    assert merged[:merged.index("[sidebar]")].count("font_size=") == 1 and merged.count("format_on_save=") == 1, merged
-    python = merged[merged.index("[Python]"):]
-    assert "\npython_venv_path=" in python[:python.index("\n[", 1)], python
-    assert merged.count("[keys]") == 1 and merged.count("# my note\nsave=ctrl+s, ctrl+k ctrl+s\nnext_result=f6\n") == 1, merged
-    assert "# toggle_comment" not in merged and merged.count("\ntoggle_comment=ctrl+/, ctrl+4\n") == 1, merged
-    assert merged.count("\nsave=") == 1 and merged.count("\nnext_result=") == 1, merged
-    assert (config / "keymap.ini.bak").read_text() == old_keys and not (config / "keymap.ini").exists()
-    # The next start leaves everything alone.
-    with start(v, home, [note], "notes.txt") as app:
-        app.wait("frame ")
-        assert "Key bindings now live" not in app.text()
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
-    assert (config / "settings.ini").read_text() == merged
-    # A keymap.ini that comes back, from a rollback, adds only what is new.
-    (config / "keymap.ini").write_text("[keys]\nsave=ctrl+s\nsave_all=ctrl+alt+s\n")
-    with start(v, home, [note], "notes.txt") as app:
-        app.wait("kept as keymap.ini.bak2")
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
-    again = (config / "settings.ini").read_text()
-    assert again.count("\nsave=") == 1 and again.count("\nsave_all=ctrl+alt+s\n") == 1, again
-    # Without any settings, the full template comes with the keys in it.
-    for p in config.iterdir():
-        p.unlink()
-    (config / "keymap.ini").write_text("[keys]\nnext_result=f7\n")
-    with start(v, home, [note], "notes.txt") as app:
-        app.wait("Key bindings now live")
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
-    fresh = (config / "settings.ini").read_text()
-    assert "[editor]" in fresh and "[LaTeX]" in fresh and fresh.count("\n[keys]\n") == 1 and fresh.count("\nnext_result=") == 1, fresh
-    assert "\nnext_result=f7\n" in fresh and "\npython_run=f5, ctrl+f5\n" in fresh and "keys=" not in fresh, fresh
-    configure(home)
-    print("one_settings_file: keymap.ini moved once, comments kept, existing keys win")
 
 
 def full_disk(v, home):
@@ -428,95 +354,13 @@ def full_disk(v, home):
     data.unlink()
 
 
-def default_keys(v, home):
-    """F4 opens a prompt without any setup, and Ctrl+Shift+Y does nothing."""
-    configure(home)
-    note = home / "notes.txt"
-    note.write_text("Plain notes.\n")
-    with start(v, home, [note], "notes.txt", fresh=True) as app:
-        command(v, "Personal Preset")
-        assert "dialog" not in app.text(), app.text()
-        v.key("Escape")
-        settings = (home / ".config/stc/settings.ini").read_text()
-        assert "\npython_repl=f4, ctrl+f4\n" in settings or "python_repl" not in settings, settings
-        v.key(CTRL, SHIFT, "y")
-        sleep(0.3)
-        assert "new file" not in app.text() and "Unknown command" not in app.text(), app.text()
-        if shutil.which("python3"):
-            v.key("F4")
-            app.wait("repl started", timeout=10)
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
-
-
-def explicit_settings(v, home):
-    """A file from an earlier version gets every setting and key, once; what it says is what holds."""
-    config = home / ".config/stc"
-    shutil.rmtree(config, ignore_errors=True)
-    config.mkdir(parents=True)
-    file = config / "settings.ini"
-    old = """[editor]
-font_size=12
-
-[keys]
-# Each line maps a command to one or more key sequences, separated by commas.
-# A sequence of chords is written with spaces, for example ctrl+k ctrl+d.
-# An empty value removes the default binding. Run "Command Palette" (Ctrl+Shift+P)
-# to see command names and their current keys.
-# toggle_comment = ctrl+/, ctrl+4
-# toggle_wrap = alt+z, super+shift+w
-
-python_repl=f4, ctrl+f4
-new_python_file=ctrl+shift+y
-"""
-    file.write_text(old)
-    code = home / "a.py"
-    code.write_text("x = 1\ny = 2\n")
-    with start(v, home, [code, file], "settings.ini", fresh=True) as app:
-        # With its tab open, too.
-        app.wait("settings added ")
-        wait_for(lambda: "python_run=f5, ctrl+f5" in file.read_text(), "not saved")
-        text = file.read_text()
-        assert "\n[sidebar]\n" in text and "\nfont_size=0\n" in text and text.count("\n[keys]\n") == 1, text
-        assert "new_python_file" not in text and "# toggle" not in text and "An empty value removes" not in text, text
-        for line in ("toggle_comment=ctrl+/, ctrl+4", "toggle_wrap=alt+z, super+shift+w", "python_repl=f4, ctrl+f4"):
-            assert text.count("\n" + line + "\n") == 1, (line, text)
-        assert text.startswith("[editor]\nfont_size=12\n"), text
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
-    # A line that is commented out leaves its command without keys.
-    file.write_text(text.replace("\ntoggle_comment=", "\n# toggle_comment=").replace("\nduplicate=ctrl+shift+d\n", "\n"))
-    changed = file.read_text()
-    with start(v, home, [code], "a.py") as app:
-        app.wait("start guard cleared")
-        v.key(CTRL, "Home")
-        v.key(CTRL, "4")
-        v.key(CTRL, "slash")
-        app.save()
-        assert "#" not in code.read_text(), code.read_text()
-        v.key(CTRL, SHIFT, "d")  # A line that is gone has its default.
-        app.save()
-        assert code.read_text() == "x = 1\nx = 1\ny = 2\n", code.read_text()
-        sleep(0.3)
-        assert "settings added" not in app.text() and file.read_text() == changed
-        # Opening the file writes what is missing and leaves that comment.
-        command(v, "Preferences: Settings")
-        app.wait("settings added 1")
-        again = file.read_text()
-        assert "\n# toggle_comment=" in again and "\ntoggle_comment=" not in again and "\nduplicate=ctrl+shift+d\n" in again, again
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
-    configure(home)
-
-
 ALT = "Alt_L"
 
 
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = [update_keeps_text, icon_shows, restart_into_update, crash_guard, newer_journal, corrupt_state, full_disk,
-                 one_settings_file, default_keys, explicit_settings]
+        tests = [update_keeps_text, icon_shows, restart_into_update, crash_guard, newer_journal, corrupt_state, full_disk]
         only = sys.argv[1:]
         for test in tests:
             if not only or test.__name__ in only:

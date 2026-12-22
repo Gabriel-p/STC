@@ -445,3 +445,24 @@ Measured on 22 December 2026 in alternation with the 0.7.0-alpha release `7f7c31
 The differences are within the spread between runs. For launch the median of the paired differences was −0.1 ms; an earlier run of 40 pairs gave +2.1 ms.
 
 All suites and the Wayland tests passed on the final binary. An AddressSanitizer build ran the tables, window, editor, workflow and bracket suites, the unit checks and five of the beta tests. It found one error, also in 0.7.0: in a file that had become shorter since the last session, the remembered caret lay past the end of the text. Reading the brackets around it ran past the buffer, and typing did nothing. The position is now limited to the text, and `shortened_file` in `tests/workflow.py` fails without that. No memory error remained. The binary is kept as `.local/ref/stc-0.7.1-alpha-aad041577fb2`.
+
+## 0.7.2 Help while typing, two settings files and going back
+
+Eight requests from daily use. Calls show their arguments, the completion list shows kinds, types and documentation, and completion works without ty. Settings are split into the defaults and the user's changes, and a file with errors is refused. Alt+- goes back to earlier places, a right click has the commands for tables, and the syntax changes from the status bar. The Preferences and Help menus are gone.
+
+Measured on 22 December 2026 in alternation with the 0.7.1-alpha release `aad041577fb2`. The measured binary is `c1517d32086d`; the final one, `9c57e282fda4`, writes one more line in its trace, has two more menu items and lets the Shift of a sign such as `+` pass in key bindings. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.2 p50 | 0.7.2 p95 | 0.7.1 p50 | 0.7.1 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.52–16.54 | 17.46–17.48 | 16.52–16.54 | 17.37–17.44 |
+| LaTeX edit | 1000 per run, 2 runs | 16.51 | 17.45–17.47 | 16.51–16.53 | 17.36–17.48 |
+| Tab switch | 100 per run, 2 runs | 13.5–13.7 | 14.1–14.2 | 14.1–14.4 | 16.2–16.4 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 136.4–138.4 | 151.2–154.2 | 138.4–139.8 | 152.9–153.6 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 139.5–140.4 | 154.8–155.4 | 138.5–139.6 | 155.4–155.5 |
+| Launch to first edit, no folder | 80 pairs | 141.8 | | 142.3 | |
+
+The differences are within the spread between runs. For launch the median of the paired differences was −0.4 ms. Completion from the words of small files took under 1 ms.
+
+Trying it out found several faults before the tests did: the cards drifted because GTK counts the margins that place a widget in its preferred size, lines with errors in settings were painted red because files other than Python had no margin for the dots, and the menu of the syntax opened in the wrong place. It also showed two older ones: notes at the start were replaced at once when a file was opening, and `1.` opened the completion list.
+
+All suites and the Wayland tests, which now also check the place of the completion's card and of the syntax menu, passed on the final binary. An AddressSanitizer build of the source of the measured binary ran the settings, assist, tables, bracket, window, project, editor, workflow and Python suites without memory errors; there `slow_server` missed its time limit for typing, which that build is too slow for.

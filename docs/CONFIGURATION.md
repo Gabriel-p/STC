@@ -34,7 +34,9 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 | Path | Written by | Contents |
 | --- | --- | --- |
-| `~/.config/stc/settings.ini` | You | Settings and key bindings, below. "Preferences: Settings" and "Preferences: Key Bindings" open it, creating it with every default. If the file comes from an older version, they first add the settings it lacks, with their defaults and explanations, and say how many. Your lines stay as they are. It is the only file here to edit by hand. |
+| `~/.config/stc/settings.ini` | You | Your settings and key bindings, below: only what differs from the defaults. "Preferences: Settings" and "Preferences: Key Bindings" open it beside the defaults, and create it when there is none. It is the only file here to edit by hand. |
+| `~/.config/stc/settings-default.ini` | Opening the settings | Every setting and default key with its explanation, for reference. It opens read-only, and STC writes it anew, so changes to it are lost. |
+| `~/.config/stc/settings.ini.bak` | The first start of 0.7.2 | The settings file of earlier versions, as it was before STC reduced it to your changes |
 | `~/.config/stc/keymap.ini.bak` | The first start of 0.6.6 | The key bindings file of earlier versions, kept after its lines moved to `[keys]` in `settings.ini` |
 | `~/.config/stc/dictionary.txt` | "Add to the dictionary" | Personal word list, one word per line |
 | `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files, the minimap and the menu bar are shown |
@@ -42,7 +44,6 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices |
 | `~/.local/state/stc/latex.ini` | LaTeX commands | Per-file main document, engine and trust choices |
 | `~/.local/state/stc/inverse-search` | PDF viewer | Short-lived requests from the viewer's Shift+click |
-| `~/.local/state/stc/settings-seen` | Starting | Which set of settings and keys `settings.ini` was last completed for |
 | `~/.local/state/stc/starting` | Startup | Present only while a start is in progress, see below |
 | `~/.local/state/stc/stc.log` | Warnings | GTK and STC warnings and errors with times. Rotated to `stc.log.1` at 1 MiB. |
 | `~/.local/state/stc/crashes/crash-*.txt` | Crashes | Version, executable, signal and stack of each crash, with source lines added at the next start. The 20 newest are kept. |
@@ -55,13 +56,17 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 **From keymap.ini.** Until 0.6.5 key bindings had a file of their own. When STC starts and finds `keymap.ini`, it copies your lines and comments to `[keys]` in `settings.ini`, renames the old file to `keymap.ini.bak` and says so. A command that `[keys]` already lists keeps that line. If you roll back to 0.6.5 or older, rename `keymap.ini.bak` to `keymap.ini` to have your keys there.
 
-**Damaged files.** A settings file that cannot be read, an unknown `type_checker`, `engine` or `viewer`, and a key name STC does not know are reported at startup. Unknown settings and values out of range are ignored, and the defaults apply to them. A `[keys]` line with no valid key keeps that command's previous keys. A damaged `session.ini`, `python.ini` or `latex.ini` is ignored.
+**Damaged files.** A damaged `session.ini`, `python.ini` or `latex.ini` is ignored. For errors in `settings.ini` see below.
 
 ## Settings
 
-The file lists every setting and every default key. At the first start of a version that brings new ones, STC adds them to the file with their default values and says how many; opening the file from STC does the same. Your own lines and comments stay as they are. A setting that is commented out has its default value.
+Settings are in two files, as in Sublime Text. `settings-default.ini` holds every setting with its default value and explanation. `settings.ini` is yours and holds only what you want different: a line in it wins over the default for the same setting, and removing the line brings the default back. "Preferences: Settings" opens both side by side, and closing yours closes the defaults with it. To change a setting, copy its line from the left to the right, under the same `[section]`, and save. New versions can improve a default or add settings without touching your file.
 
-Save `settings.ini` to apply it. `[editor]` holds defaults. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[CSV]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
+`[editor]` holds for every file. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[CSV]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
+
+**Errors.** STC checks `settings.ini` as you type: a section or setting that does not exist, a value that is not allowed, an unknown command or key. It underlines the line, and F8 lists the errors. A file with errors cannot be saved. A window lists the lines and what is wrong with each, and the text stays in the tab for you to correct. If another program saved the file with errors, a window says so when STC starts, or when you come back to STC while it is running. Until you correct them, those lines have their defaults and the rest of the file is in force.
+
+**From earlier versions.** Up to 0.7.1 `settings.ini` listed every setting. The first start of 0.7.2 keeps the lines that differ from the defaults, with your own comments, and leaves the complete file beside it as `settings.ini.bak`. What STC does stays the same. A key binding that was commented out, which used to leave its command without keys, becomes an empty one such as `toggle_wrap=`. If you roll back to 0.7.1, it fills in the file again; rename `settings.ini.bak` if you prefer the old one.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -99,7 +104,8 @@ Save `settings.ini` to apply it. `[editor]` holds defaults. `[Python]`, `[LaTeX]
 | `format_on_save` | `true` | Format Python files with Ruff before each save. Needs Ruff: "Python: Install ty and Ruff…" installs it. When a save could not format, its message says why. |
 | `sort_imports_on_save` | `true` | With `format_on_save`, also put the import statements in order. Ruff treats this as a fix, separate from formatting, and sorts as the project's own Ruff settings say. |
 | `format_timeout_ms` | `1000` | Save unformatted if Ruff takes longer, 50–60000. |
-| `auto_complete` | `true` | Open completion while typing. |
+| `auto_complete` | `true` | Open completion while typing. Without a type checker it offers the words of the open Python files, keywords and built-in names. |
+| `show_signatures` | `true` | Show the arguments of the call while typing it. |
 | `ty_command`, `ruff_command`, `pyright_command` | empty | Full paths, when a tool is not on PATH or in the interpreter's environment. |
 | `venv_tools` | `ask` | Whether ty, Ruff and Pyright copies inside a project's folder, such as `.venv/bin/ruff`, may run. `ask`: after you allow that project, from the Python status or "Python: Select Interpreter". `always`: in every project, including ones you have just downloaded. Tools on PATH, in `~/.local/bin` or named above always run. |
 | `python_venv_path` | empty | A virtual environment, for every file: its folder, such as `~/work/.venv`, or the `python` in it. ty and Ruff installed in it run without asking, because you named it. Empty: the nearest `.venv` in the file's folder or above it, then `python3` on PATH. "Python: Select Interpreter" overrides both for one project. |
@@ -125,7 +131,7 @@ Save `settings.ini` to apply it. `[editor]` holds defaults. `[Python]`, `[LaTeX]
 
 ## The window
 
-The menu bar lists the commands below by topic, each with its keys. The gear button at the bottom left opens the settings, the key bindings, the view toggles, the pane commands and About. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings.ini`:
+The menu bar lists the commands below by topic, each with its keys. The gear button at the bottom left opens the settings, the key bindings, the view toggles, the pane commands and About. A click on the name of the syntax, beside it, changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings.ini`:
 
 | Choice | Default | Commands |
 | --- | --- | --- |
@@ -159,20 +165,17 @@ Places add up and patterns narrow them: `src/, ~/data, *.py, -old/` searches the
 
 ## Key bindings
 
-Each line under `[keys]` in `settings.ini` says what keys a command has. Every command with default keys has a line there:
+A line under `[keys]` in `settings.ini` says what keys a command has, in place of its default ones, which `settings-default.ini` lists:
 
 ```ini
 [keys]
 # Two alternatives; the second is a sequence of two chords.
 save=ctrl+s, ctrl+k ctrl+s
-# These two commands have no keys.
+# This command has no keys.
 toggle_wrap=
-# toggle_comment=ctrl+/, ctrl+4
 ```
 
-A command whose line you delete has its default keys, and the line comes back when the file is next opened from STC. Until 0.7.0 the file held only two commented-out examples and the defaults applied unseen.
-
-Modifiers are `ctrl`, `shift`, `alt` and `super`. Keys are letters, digits, punctuation (`ctrl+/`, `ctrl+]`, `ctrl+=`), `f1`–`f12`, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `page_up`, `page_down`, the arrows (`up`, `down`, `left`, `right`), `plus`, `minus`, `comma`, `period`, `kp_add`, `kp_subtract`, `break` and `pause`, or any GDK key name. The command palette shows each command's current keys.
+Modifiers are `ctrl`, `shift`, `alt` and `super`. Keys are letters, digits, punctuation (`ctrl+/`, `ctrl+]`, `ctrl+=`), `f1`–`f12`, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `page_up`, `page_down`, the arrows (`up`, `down`, `left`, `right`), `plus`, `minus`, `comma`, `period`, `kp_add`, `kp_subtract`, `break` and `pause`, or any GDK key name. Where a sign takes Shift on your keyboard, leave it out: `ctrl++` is Ctrl and whatever types `+`. The command palette shows each command's current keys.
 
 The defaults follow the Sublime Text setup STC was designed around: F4 and Ctrl+F4 open a Python prompt, F5 and Ctrl+F5 run the file, F6 and Shift+F6 step through results, F8 and Shift+F8 list and step through problems, Ctrl+Shift+B inserts `breakpoint()`, Ctrl+4 and Ctrl+Shift+4 comment, and Super+Shift+W wraps. Up to 0.6.8 some of these needed "Preferences: Apply Personal Preset…", which is gone. Keys already in your `[keys]` section stay as they are.
 
@@ -249,6 +252,8 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `move_to_group_3` | Layout: Move Tab to Group 3 | `ctrl+shift+3` |
 | `move_to_group_4` | Layout: Move Tab to Group 4 |  |
 | `clone_view` | Layout: New View into File (Other Group) |  |
+| `jump_back` | Go: Back | `alt+-` |
+| `jump_forward` | Go: Forward | `alt+shift+-` |
 | `undo` | Edit: Undo | `ctrl+z` |
 | `redo` | Edit: Redo | `ctrl+shift+z`, `ctrl+y` |
 | `cut` | Edit: Cut |  |
@@ -306,7 +311,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `reveal_in_sidebar` | File: Reveal in Side Bar |  |
 | `refresh_folders` | Project: Refresh Folders |  |
 | `toggle_wrap` | View: Toggle Word Wrap | `alt+z`, `super+shift+w` |
-| `zoom_in` | View: Zoom In | `ctrl+=`, `ctrl+plus`, `ctrl+kp_add` |
+| `zoom_in` | View: Zoom In | `ctrl++`, `ctrl+=`, `ctrl+kp_add` |
 | `zoom_out` | View: Zoom Out | `ctrl+minus`, `ctrl+kp_subtract` |
 | `zoom_reset` | View: Reset Zoom | `ctrl+0` |
 | `indent_spaces` | Indentation: Indent Using Spaces |  |
@@ -330,6 +335,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `repl_clear` | Python: Clear REPL Output |  |
 | `traceback_location` | Python: Go to Traceback Location |  |
 | `complete` | Complete | `ctrl+space` |
+| `show_signature` | Python: Show Arguments of the Call | `ctrl+shift+space` |
 | `show_hover` | Python: Show Type and Documentation | `ctrl+k ctrl+i` |
 | `goto_definition` | Go to Definition | `f12` |
 | `find_references` | Python: Find References | `shift+f12` |
@@ -345,9 +351,10 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `restart_language_servers` | Python: Restart Language Servers |  |
 | `language_server_log` | Python: Show Language Server Log |  |
 | `csv_separator` | CSV: Choose Separator… |  |
+| `csv_selected_separator` | CSV: Use Selected Text as Separator |  |
 | `csv_align` | CSV: Align Columns |  |
 | `csv_shrink` | CSV: Shrink Columns |  |
-| `csv_check` | CSV: Check Rows |  |
+| `csv_check` | CSV: Find Errors |  |
 | `csv_query` | CSV: Query with SQL… |  |
 | `build` | LaTeX: Build | `ctrl+b`, `f7` |
 | `cancel_build` | LaTeX: Cancel Build | `ctrl+break`, `ctrl+pause`, `ctrl+alt+c` |

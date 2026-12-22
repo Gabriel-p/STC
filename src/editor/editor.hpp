@@ -37,6 +37,7 @@ struct Look {
     int size = 11;
     int ruler = 88;
     bool caret_line = true, guides = true, numbers = true, past_end = true;
+    bool operator==(const Look &) const = default;
 };
 
 // Thin adapter over one Scintilla view. Document-level state (text, undo,

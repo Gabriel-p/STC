@@ -48,6 +48,7 @@ const char *css = R"(
   #close:hover {background:alpha(@white,0.18); color:@white;}
   #bottom {background:@chrome; color:@soft; padding:5px 12px; border-top:1px solid @line;}
   #mode {color:@accent_bright;}
+  #modebox:hover #mode {color:@white;}
   #findbar {background:@chrome; color:@ink; padding:6px 10px; border-top:1px solid @line;}
   #findbar entry {background:@field; color:@white; border:1px solid @strip; box-shadow:none;
       min-height:26px; caret-color:@orange;}
@@ -117,6 +118,11 @@ const char *css = R"(
   #hover-link {color:@link; background:none; border:none; box-shadow:none; text-shadow:none; padding:3px 7px; min-height:0;}
   #hover-link:hover {color:@white; background:@strip;}
   #hover-note {color:@faint; margin-left:8px;}
+  .assist {background:@chrome; border:1px solid @strip; border-radius:4px;}
+  #assist-text {padding:6px 10px;}
+  #assist-code {color:@ink;}
+  #assist-docs {color:@soft;}
+  #assist-note {color:@faint;}
   #sidebar-empty {padding:10px 12px;}
   #tree-head {padding:6px 4px 4px 12px;}
   #tree-head .stc-heading {color:@soft;}
@@ -193,10 +199,10 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance) 
     config_dir = env_dir("STC_CONFIG_DIR", g_get_user_config_dir());
     state_dir = env_dir("STC_STATE_DIR", g_get_user_state_dir());
     if (const std::string note = Keymap::move_into_settings(config_dir); !note.empty()) startup_notes.push_back(note);
-    settings.load(config_dir / "settings.ini");
-    keymap.load(config_dir / "settings.ini");
+    if (const std::string note = split_settings(); !note.empty()) startup_notes.push_back(note);
     session_enabled = !new_instance;
     register_commands();
+    load_settings();
 
     fonts_ready();
     window = gtk_application_window_new(app);
@@ -235,6 +241,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance) 
         if (w->util_buffer && n->nmhdr.code == SCN_MODIFIED &&
             (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT))) {
             ++w->util_buffer->revision;
+            w->shift_places(w->util_buffer, n);
             if (w->util_buffer->workspace) w->lsp_record(w->util_buffer, w->util, n);
             else w->shift_positions(w->util_buffer, n);
         }
@@ -280,7 +287,19 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance) 
     gtk_button_set_relief(GTK_BUTTON(gear), GTK_RELIEF_NONE);
     gtk_box_pack_start(GTK_BOX(bottom), gear, false, false, 0);
     g_signal_connect(gear, "clicked", callback([](GtkButton *, Window *w) { w->popup_gear(); }), this);
-    mode = label(bottom, "mode", "Plain text");
+    // A click on the name of the syntax lists the others.
+    mode_button = gtk_event_box_new();
+    gtk_event_box_set_visible_window(GTK_EVENT_BOX(mode_button), false);  // Else GTK misplaces its menu.
+    gtk_widget_set_name(mode_button, "modebox");
+    gtk_widget_set_tooltip_text(mode_button, "Change the syntax of this file");
+    gtk_box_pack_start(GTK_BOX(bottom), mode_button, false, false, 0);
+    mode = gtk_label_new("Plain text");
+    gtk_widget_set_name(mode, "mode");
+    gtk_container_add(GTK_CONTAINER(mode_button), mode);
+    g_signal_connect(mode_button, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
+        if (ev->type == GDK_BUTTON_PRESS) w->syntax_menu();
+        return true;
+    }), this);
     python_label = gtk_event_box_new();
     gtk_widget_set_name(python_label, "pylabel");
     auto *python_text = gtk_label_new("");
@@ -375,12 +394,10 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance) 
         g_signal_connect(gtk_widget_get_frame_clock(window), "before-paint",
             callback([](GdkFrameClock *, Window *w) { w->frame_start = g_get_monotonic_time(); }), this);
     }
-    if (!settings.error.empty()) startup_notes.push_back(settings.error);
-    if (!keymap.error().empty()) startup_notes.push_back(keymap.error());
+    alert_soon();
     if (!startup_notes.empty()) {
-        std::string text;
-        for (const auto &note : startup_notes) text += (text.empty() ? "" : " ") + note;
-        message(text);
+        for (const auto &note : startup_notes) startup_text += (startup_text.empty() ? "" : " ") + note;
+        message(startup_text);
     }
     title();
     refresh();
@@ -390,7 +407,7 @@ Window::~Window() {
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &start_guard_timer,
                           &search_timer, &search_idle, &menu_fill_idle, &slot_leave, &slant_timer, &hover_watch, &name_timer,
-                          &line_scan_timer, &word_idle, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer})
+                          &line_scan_timer, &word_idle, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -558,6 +575,7 @@ void Window::set_margins(Group &g) {
     const Buffer *b = g.shown;
     const bool plain = b && (b->results || b->repl);
     g.view->edit.show_numbers(!plain && settings.get(g.view->style_lang).look.numbers, !plain && settings.mini_diff);
+    symbol_room(*g.view, b);
 }
 
 void Window::apply_settings() {
@@ -758,10 +776,11 @@ View &Window::add_view(Group &g) {
         }),
         &v);
     g_signal_connect(v.edit.widget, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, View *view) -> gboolean {
-        if (ev->button != 3 || !view->buf || !view->buf->repl) return false;
+        if (ev->button != 3) return false;
         Window *w = view->group->win;
         if (w->focus != view->group->index) w->focus_group(view->group->index);
-        w->repl_menu(ev);
+        if (view->buf && view->buf->repl) w->repl_menu(ev);
+        else w->editor_menu(*view, ev);
         return true;
     }), &v);
     tab_drop_target(v.edit.widget, g, true);
@@ -889,6 +908,8 @@ void Window::restore_state(Group &g, Tab &t) {
 
 void Window::show(Group &g, int index) {
     if (hover_card) hide_hover();
+    hide_signature();
+    hide_detail();
     save_state(g);
     if (index < 0 || index >= static_cast<int>(g.tabs.size())) {
         g.active = -1;
@@ -1057,6 +1078,7 @@ void Window::close_tab(Group &g, int index) {
     }
     drop_tab(g, index);
     if (views == 1) forget(b.get());
+    if (views == 1 && b->path == settings_path()) settings_closed(g);
 }
 
 void Window::drop_tab(Group &g, int index) {
@@ -1168,6 +1190,7 @@ void Window::refresh() {
         set_text(position, "");
         return;
     }
+    note_place();
     std::string m = language_name(b->reduced || force_plain ? Language::Plain : b->lang);
     if (b->results) m = "Find Results";
     else if (b->repl) m = b->repl->ended ? "Python REPL · ended" : "Python REPL";
@@ -1234,6 +1257,10 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (g.index == focus) mark_words(g);
         }
         if (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) match_brackets(view);
+        if (signature_open >= 0 && g.index == focus) {
+            if (n->updated & SC_UPDATE_V_SCROLL) place_signature(g);
+            if (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) signature_soon(50);
+        }
         if ((n->updated & SC_UPDATE_SELECTION) && g.shown && g.shown->repl) repl_guard(g.shown);
         if ((n->updated & SC_UPDATE_V_SCROLL) && g.shown && g.shown->lang == Language::LaTeX) schedule_spell(120);
         break;
@@ -1245,6 +1272,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (!b || group_showing(b) != &g) break;  // Record each change once.
             ++b->revision;
             ++revision;
+            shift_places(b, n);
             if (Repl *r = b->repl.get()) {
                 if (r->writing) break;
                 // Text dropped or pasted into the output moves the input along.
@@ -1257,6 +1285,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             journal_record(b, n);
             last_typed_us = g_get_monotonic_time();
             if (b->base) schedule_changes(false);
+            if (b->user_settings || (b->lang == Language::Csv && !b->diagnostics.empty())) recheck_soon();
             if (b->workspace) lsp_record(b, view.edit, n);
             else if (!b->diagnostics.empty() || !b->fields.empty()) shift_positions(b, n);
             if (b->lang == Language::LaTeX) schedule_spell(400);
@@ -1281,11 +1310,13 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         }
         break;
     case SCN_CHARADDED:
-        if (g.shown && g.shown->workspace && settings.python.auto_complete) {
+        if (g.shown && g.shown->lang == Language::Python && !g.shown->repl && settings.python.auto_complete) {
             const int ch = n->ch;
             const bool word = g_ascii_isalnum(ch) || ch == '_' || ch >= 0x80;
             if (view.edit.send(SCI_AUTOCACTIVE) && word) {
                 completion_typed(g, n);  // Narrow the list already shown.
+            } else if (view.edit.send(SCI_AUTOCACTIVE) && ch != '.') {
+                view.edit.send(SCI_AUTOCCANCEL);  // The word is over.
             } else if (ch == '.' || word) {
                 // Ask shortly after typing pauses, or at once after a dot.
                 if (completion_timer) g_source_remove(completion_timer);
@@ -1306,8 +1337,12 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
     case SCN_USERLISTSELECTION:
         spell_selected(g, n);
         break;
+    case SCN_AUTOCSELECTIONCHANGE:
+        if (!completion_native) detail_soon();
+        break;
     case SCN_AUTOCCANCELLED:
         completion_shown.clear();
+        hide_detail();
         break;
     case SCN_DWELLSTART:
         if (n->position >= 0 && g.shown && g.shown->lang == Language::Python &&
@@ -1442,6 +1477,11 @@ bool Window::key(GdkEventKey *event) {
             (k == GDK_KEY_Return || k == GDK_KEY_KP_Enter || k == GDK_KEY_Tab || k == GDK_KEY_Escape ||
              k == GDK_KEY_Up || k == GDK_KEY_Down || k == GDK_KEY_Page_Up || k == GDK_KEY_Page_Down))
             return false;
+        if (k == GDK_KEY_Escape && signature_open >= 0) {
+            signature_refused = signature_open;
+            hide_signature();
+            return true;
+        }
         if (k == GDK_KEY_Escape && scintilla_object_send_message(sci, SCI_CALLTIPACTIVE, 0, 0)) {
             scintilla_object_send_message(sci, SCI_CALLTIPCANCEL, 0, 0);
             return true;
@@ -1487,6 +1527,11 @@ bool Window::key(GdkEventKey *event) {
     default:
         if (focused && focused == current().view->edit.widget && !(mods & ~GDK_SHIFT_MASK)) {
             if (event->keyval == GDK_KEY_BackSpace) return !mods && erase_pair();
+            if (const guint32 ch = gdk_keyval_to_unicode(event->keyval); (ch == '(' || ch == ',') && settings.python.show_signatures &&
+                current().shown && current().shown->workspace) {
+                signature_refused = -1;
+                signature_soon(15);
+            }
             // After a dead key this one may still become part of a letter.
             if (!after_dead_key) return type_bracket(gdk_keyval_to_unicode(event->keyval));
         }

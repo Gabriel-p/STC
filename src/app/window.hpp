@@ -67,6 +67,7 @@ struct Buffer {
     std::vector<std::function<void(bool ok)>> after_save;  // Run once the next save ends.
     std::string save_note;  // Added to the message of the next save.
     bool results = false;  // The Find Results buffer.
+    bool user_settings = false;  // settings.ini, checked while it is typed in.
     // Python language services (python.cpp).
     PythonWorkspace *workspace = nullptr;  // Set while the servers track this buffer.
     int lsp_version = 0;
@@ -121,6 +122,7 @@ struct View {
     Buffer *buf = nullptr;  // Attached buffer, or null for the blank document.
     sptr_t doc = 0;         // The document attached when buf was bound.
     bool styled = false;
+    bool kinds = false;  // The letters for kinds of completions are registered.
     bool hscroll = false;  // Horizontal scrollbar shown: only for wide lines.
     // Width of the widest line in this view, and what it was measured for.
     int content = -1;
@@ -236,7 +238,7 @@ struct Window {
     bool ratios_pending = false;       // Apply the dividers' ratios at the next allocation.
     bool layout_building = false;
     gint64 layout_settle_us = 0;  // Until then panes may be at passing sizes.
-    GtkWidget *mode = nullptr, *status = nullptr, *indent_label = nullptr, *position = nullptr,
+    GtkWidget *mode = nullptr, *mode_button = nullptr, *status = nullptr, *indent_label = nullptr, *position = nullptr,
               *encoding = nullptr, *eol_label = nullptr;
     Settings settings;
     Keymap keymap;
@@ -402,8 +404,9 @@ struct Window {
     void check_disk();
     bool confirm_close(const BufferPtr &b);
     std::optional<fs::path> choose_path(bool saving, const Buffer *b);
+    // Enter gives fallback, and so does Escape unless closing says otherwise.
     int ask(const std::string &title, const std::string &detail,
-            std::initializer_list<std::pair<const char *, int>> buttons, int fallback);
+            std::initializer_list<std::pair<const char *, int>> buttons, int fallback, int closing = -1);
     void request_quit(bool signal);
     void finish_quit();
     void remember_recent(const fs::path &path);
@@ -421,7 +424,8 @@ struct Window {
     std::string session_data(bool final);
     void restore_session(std::vector<Journal::Orphan> orphans, bool with_files);
     bool left_empty = false;  // The last session ended without any tab in its first pane.
-    std::vector<std::string> startup_notes;  // Shown together once the window opens.
+    std::vector<std::string> startup_notes;  // Shown together once the window opens,
+    std::string startup_text;                // and not replaced by the first file.
     void journal_failures();  // Reports failed journal writes and retries them.
 
     // Restarts, other builds, crash reports and the start guard (lifecycle.cpp).
@@ -429,14 +433,45 @@ struct Window {
     void restart();
     void start_guard(std::vector<std::string> &notes);
     void start_guard_done();
-    // Writes what settings.ini lacks into it and returns what to tell the user.
-    // waits: whether its tab is in no state for that.
-    std::string complete_settings(bool *waits = nullptr);
-    void settings_after_update();
     void crash_reports(std::vector<std::string> &notes);
     std::string restart_target;  // Launch path of the build named by the last notice.
     guint start_guard_timer = 0;
     int start_attempts = 0, start_settled = 0;
+
+    // settings.ini and the file with the defaults (preferences.cpp).
+    fs::path settings_path() const;
+    fs::path defaults_path() const;
+    std::vector<IniProblem> read_settings(const std::string &text, Settings &into, Keymap &keys) const;
+    void load_settings();
+    std::vector<IniProblem> settings_problems;  // In the file, when it was last read.
+    Stamp settings_stamp;
+    std::string split_settings();
+    void apply_new_settings();
+    bool settings_accepted(const BufferPtr &b);
+    void mark_settings(Buffer *b, const std::vector<IniProblem> &problems);
+    void recheck_soon();  // Marks what is wrong in the tab again once typing pauses.
+    guint settings_timer = 0, alert_timer = 0;
+    void settings_alert();
+    void alert_soon();
+    void settings_changed_outside();
+    void open_settings(const char *section, sptr_t line = 0);
+    void write_defaults();
+    void settings_closed(Group &g);
+    Group *settings_pane = nullptr;  // Made to show settings.ini. Only compared.
+
+    // Where the caret was (places.cpp).
+    struct CaretPlace {
+        uint64_t serial = 0;  // Of its buffer, 0 for none.
+        fs::path path;
+        sptr_t pos = 0, line = 0;
+        size_t revision = 0;
+        gint64 since = 0;  // When the caret came to this line.
+    };
+    CaretPlace place;  // Where it is.
+    std::vector<CaretPlace> places_back, places_forward;  // The nearest one last.
+    void note_place();
+    void shift_places(const Buffer *b, const SCNotification *n);
+    void jump(bool back);
 
     // Commands (commands.cpp).
     void register_commands();
@@ -743,6 +778,7 @@ struct Window {
     void publish_diagnostics(PythonWorkspace &ws, int which, const json::Value &params);
     void clear_diagnostics(PythonWorkspace &ws, int which);
     void draw_diagnostics(Buffer *b);
+    void symbol_room(View &v, const Buffer *b);
     void python_status();
     void schedule_python_status();
     Buffer *python_buffer(LspClient **server = nullptr, bool want_types = true);
@@ -751,6 +787,32 @@ struct Window {
     void completion_typed(Group &g, const SCNotification *n);
     void completion_selected(Group &g, const SCNotification *n);
     void show_hover(Group &g, sptr_t pos, bool from_mouse);
+    // Help while typing (assist.cpp).
+    GtkWidget *signature_card = nullptr, *detail_card = nullptr;
+    guint signature_timer = 0, detail_timer = 0;
+    int64_t signature_id = 0;
+    LspClient *signature_server = nullptr;
+    sptr_t signature_open = -1;     // The bracket of the call shown, or -1.
+    sptr_t signature_refused = -1;  // Of the call whose card Escape closed.
+    std::string signature_text;
+    void hide_signature();
+    void signature_soon(guint delay_ms);
+    void ask_signature(bool asked);
+    void show_signature(Group &g, sptr_t open, const json::Value &help);
+    void place_signature(Group &g);
+    void hide_detail();
+    void detail_soon();
+    void show_detail();
+    GtkWidget *completion_list();
+    void kind_letters(View &v);
+    struct WordCache {
+        size_t revision = 0;
+        std::vector<pydef::Word> words;
+    };
+    std::map<uint64_t, WordCache> word_cache;  // By buffer serial.
+    void complete_from_words(Group &g, bool asked);
+    void code_font(GtkWidget *label, const Editor &e);
+    static std::string doc_text(const json::Value &documentation);
     // The card over a name, and definitions found without a server (hover.cpp).
     struct HoverCard {
         std::string problems, code, docs, note;
@@ -905,6 +967,11 @@ struct Window {
     std::string csv_field(Editor &e, Buffer *b, sptr_t pos, bool warn);
     Buffer *csv_shown(bool change);
     void csv_choose();
+    void csv_use(uint64_t serial, const std::string &separator);
+    std::string csv_selected();
+    void csv_use_selected();
+    void csv_mark(Buffer *b, const csv::Report &r);
+    void csv_check_again(Buffer *b);
     void csv_rewrite(bool align);
     void csv_check();
     void csv_query();
@@ -938,6 +1005,8 @@ struct Window {
     void popup_gear();
     void show_about();
     void tab_menu(Group &g, int index, GdkEventButton *event);
+    void editor_menu(View &v, GdkEventButton *event);  // Right click in the text.
+    void syntax_menu();
     void update_menu_checks();
     std::vector<std::pair<GtkWidget *, std::function<bool()>>> menu_checks;  // Check items and their state.
     std::vector<std::pair<GtkWidget *, std::string>> menu_keys;  // Key labels and their commands.
@@ -970,6 +1039,8 @@ struct Window {
 };
 
 Window *instance(GtkApplication *app, bool with_files);
+std::string escape_markup(std::string_view text);
+GtkWidget *card_label(const std::string &markup, const char *name, int columns = 84);  // Wraps.
 void fonts_ready();  // Waits until the bundled fonts are registered (main.cpp).
 
 // Converts a captureless lambda to a GLib callback.

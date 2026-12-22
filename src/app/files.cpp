@@ -84,7 +84,7 @@ void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
     b->wrap = settings.get(b->lang).wrap || force_wrap;
     if (line > 0) b->jump = {line, column};
     const int index = add_tab(g, b);
-    remember_recent(path);
+    if (path != defaults_path()) remember_recent(path);
     select(g, index);
 }
 
@@ -127,6 +127,10 @@ void Window::set_language(Buffer *b, Language lang) {
     python_untrack(b);
     b->lang = lang;
     if (lang != Language::Csv) b->table_chosen = false;
+    if (!b->user_settings && !b->diagnostics.empty()) {  // They were about the text as something else.
+        b->diagnostics.clear();
+        draw_diagnostics(b);
+    }
     b->setup_done = false;
     with_doc(b, [&](Editor &e) { setup(e, b); });
     for (auto &g : groups)
@@ -146,7 +150,7 @@ Scintilla::ILoader *Window::make_loader(uint64_t size) {
 void Window::load(const BufferPtr &b) {
     if (trace) std::fprintf(stderr, "load %s\n", b->name().c_str());
     b->loading = true;
-    if (b != nullptr && active_buffer() == b.get()) message("Opening " + b->name() + "…");
+    if (startup_text.empty() && active_buffer() == b.get()) message("Opening " + b->name() + "…");
     std::weak_ptr<Buffer> weak = b;
     auto *loader = make_loader(b->from_journal ? b->meta.base_size
                                                : Stamp::of(b->path.empty() ? b->origin : b->path).size);
@@ -229,6 +233,7 @@ void Window::load(const BufferPtr &b) {
         });
         return;
     }
+    if (b->path == defaults_path()) write_defaults();
     auto job = std::make_shared<LoadJob>();
     job->file = b->path.empty() ? b->origin : b->path;
     job->loader = loader;
@@ -261,12 +266,13 @@ void Window::load(const BufferPtr &b) {
         b->charset = job->charset;
         b->eol = job->eol;
         b->reduced = job->reduced;
-        b->preview = job->preview || !b->label.empty();
+        b->preview = job->preview || !b->label.empty() || b->path == defaults_path();
         b->indent = job->indent;
         b->disk = job->stamp;
         loaded(b);
-        if (active_buffer() == b.get())
-            message(b->preview ? "Read-only preview · Long lines clipped to 4 KiB"
+        if (active_buffer() == b.get() && std::exchange(startup_text, "").empty())
+            message(b->path == defaults_path() ? "The defaults, for reference. Your own values go in settings.ini."
+                    : b->preview ? "Read-only preview · Long lines clipped to 4 KiB"
                     : b->reduced ? "Large file · Highlighting and wrap off"
                                  : "Ctrl+Shift+P  Commands     Ctrl+P  Go to file");
     });
@@ -274,6 +280,8 @@ void Window::load(const BufferPtr &b) {
 
 void Window::loaded(const BufferPtr &b) {
     b->ready = true;
+    b->user_settings = b->path == settings_path();
+    if (b->user_settings) recheck_soon();
     csv_recognize(b.get());
     bool shown = false;
     for (int pass = 0; pass < 2; ++pass) {
@@ -332,7 +340,7 @@ std::optional<fs::path> Window::choose_path(bool saving, const Buffer *b) {
 }
 
 int Window::ask(const std::string &heading, const std::string &detail,
-                std::initializer_list<std::pair<const char *, int>> buttons, int fallback) {
+                std::initializer_list<std::pair<const char *, int>> buttons, int fallback, int closing) {
     if (trace) std::fprintf(stderr, "dialog %s\n", heading.c_str());
     dialog_open = true;
     auto *dialog = gtk_message_dialog_new(GTK_WINDOW(window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
@@ -344,7 +352,7 @@ int Window::ask(const std::string &heading, const std::string &detail,
     int result = gtk_dialog_run(GTK_DIALOG(dialog));
     gtk_widget_destroy(dialog);
     dialog_open = false;
-    if (result < 0) result = fallback;
+    if (result < 0) result = closing < 0 ? fallback : closing;
     if (trace) std::fprintf(stderr, "answer %d\n", result);
     if (!closed) gtk_widget_grab_focus(current().view->edit.widget);
     return result;
@@ -393,6 +401,10 @@ void Window::save(const BufferPtr &b, bool as) {
         }
         target = normalize(*chosen);
         overwrite = true;
+    }
+    if (target == settings_path() && !settings_accepted(b)) {
+        b->close_when_saved = quit_requested = false;
+        return abandon();
     }
     // Format on save goes through Ruff first, for Python files it tracks.
     if (formats_on_save(b.get(), target)) {
@@ -481,19 +493,8 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
                 job->warning += (job->warning.empty() ? "" : " · ") + note;
             message("Saved " + (job->warning.empty() ? target.string() : target.filename().string() + " · " + job->warning));
             if (trace) std::fprintf(stderr, "saved bytes=%zu\n", job->bytes.size());
-            if (target == config_dir / "settings.ini") {
-                const PythonPrefs before = settings.python;
-                settings.load(target);
-                const PythonPrefs &now = settings.python;
-                if (before.type_checker != now.type_checker || before.ruff != now.ruff ||
-                    before.venv_tools != now.venv_tools || before.ty_command != now.ty_command || before.ruff_command != now.ruff_command ||
-                    before.pyright_command != now.pyright_command || before.python_venv_path != now.python_venv_path)
-                    for (auto &w : workspaces) restart_python_servers(*w);
-                apply_settings();
-                keymap.load(target);
-                if (!settings.error.empty()) message(settings.error);
-                else if (!keymap.error().empty()) message(keymap.error());
-            }
+            b->user_settings = target == settings_path();
+            if (b->user_settings) apply_new_settings();
             keep_quitting = true;
             if (b->close_when_saved && !b->dirty) {
                 b->close_when_saved = false;
@@ -501,6 +502,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
                     for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
                         if (g->tabs[i].buf == b) drop_tab(*g, i);
                 forget(b.get());
+                if (target == settings_path()) settings_closed(current());
             }
             break;
         }
@@ -595,7 +597,7 @@ void Window::revert(const BufferPtr &b) {
         b->charset = job->charset;
         b->eol = job->eol;
         b->reduced = job->reduced;
-        b->preview = job->preview;
+        b->preview = job->preview || b->path == defaults_path();
         b->indent = job->indent;
         b->disk = job->stamp;
         b->conflict = false;
@@ -639,6 +641,7 @@ void Window::compare_with_disk(const BufferPtr &b) {
 
 void Window::check_disk() {
     if (closed || dialog_open) return;
+    settings_changed_outside();
     for (auto b : std::vector<BufferPtr>(buffers)) {
         if (!b->ready || b->path.empty() || b->saving || !b->disk.exists) continue;
         const Stamp now = Stamp::of(b->path);
@@ -741,7 +744,7 @@ void Window::finish_quit() {
     // Language servers and their callbacks go before the widgets they update.
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &search_timer, &search_idle,
-                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer})
+                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     if (file_search) {
         // Results must not reach the widgets destroyed below.

@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,8 +12,12 @@ namespace stc {
 
 // A line of settings.ini.
 struct IniLine {
-    std::string text, section, key;  // key: also of a commented-out setting.
-    bool head = false, comment = false;
+    std::string text, section, key, value;  // Also of a commented-out setting.
+    bool head = false, comment = false, blank = false;
+};
+struct IniProblem {
+    size_t line = 0;  // Counted from 0.
+    std::string text;
 };
 std::vector<IniLine> ini_lines(const std::string &text);
 
@@ -22,6 +27,7 @@ struct Values {
     bool spaces = true, detect = true, auto_indent = true, wrap = false;
     bool trim = false, final_newline = false;
     bool auto_match = true, match_brackets = true;
+    bool operator==(const Values &) const = default;
 };
 
 // [Python] tool choices. These keys apply to Python only.
@@ -32,6 +38,7 @@ struct PythonPrefs {
     bool sort_imports_on_save = true;
     int format_timeout_ms = 1000;
     bool auto_complete = true;        // Ask for completions while typing.
+    bool show_signatures = true;      // Show the arguments of the call at the caret.
     // REPL tabs and interpreter discovery, as in the pythonREPL package.
     std::string python_venv_path;            // An environment to use instead of the nearest .venv.
     std::string open_repl_in_group = "true";  // true (the next pane), false (this one) or a group, from 0.
@@ -40,6 +47,7 @@ struct PythonPrefs {
     std::string venv_tools = "ask";          // ask per project, or always run ty and Ruff from its .venv.
     // Commands to run instead of searching the environment and PATH.
     std::string ty_command, ruff_command, pyright_command;
+    bool operator==(const PythonPrefs &) const = default;
 };
 
 // [LaTeX] build, viewer and spelling choices.
@@ -53,6 +61,7 @@ struct LatexPrefs {
     bool spellcheck = true;
     std::string spell_language = "en_US";
     bool auto_complete = true;         // Lists after \cite{, \ref{ and \begin{.
+    bool operator==(const LatexPrefs &) const = default;
 };
 
 // [CSV] tables.
@@ -61,6 +70,7 @@ struct CsvPrefs {
     std::string comment_prefix = "#";
     bool allow_newlines = false;   // Quoted fields may go on in the next line.
     bool show_hover = true;
+    bool operator==(const CsvPrefs &) const = default;
 };
 
 // User preferences from settings.ini. [editor] holds defaults and
@@ -81,15 +91,17 @@ struct Settings {
     PythonPrefs python;
     LatexPrefs latex;
     CsvPrefs csv;
-    std::string error;
 
-    void load(const std::filesystem::path &file);
+    // Takes over what the lines of settings.ini say. What is wrong with them is
+    // returned, by line; those settings keep their defaults.
+    std::vector<IniProblem> load(const std::vector<IniLine> &lines);
+    bool operator==(const Settings &) const = default;
     const Values &get(Language language) const;
-    static std::string template_text();
-    // The text with every setting of the template that it lacks, each added at
-    // the end of its section with its comment and default, and every default key.
-    // Lines about what is gone are left out.
-    static std::string with_new_keys(const std::string &text, int &added);
+    static std::string template_text();  // Every setting and key with its default.
+    static std::string user_text();      // A new settings.ini.
+    // What a settings.ini from 0.7.1 or before, which had every setting in it,
+    // changes: the file to keep instead. Nothing for any other file.
+    static std::optional<std::string> only_changes(const std::string &text);
 };
 
 }  // namespace stc

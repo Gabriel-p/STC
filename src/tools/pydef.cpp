@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <unordered_map>
 
 namespace stc::pydef {
 namespace {
@@ -158,6 +159,32 @@ std::vector<Definition> find(std::string_view t, std::string_view name, size_t m
         d.line = line;
         d.column = at - start;
         out.push_back(std::move(d));
+    }
+    return out;
+}
+
+std::vector<Word> words(std::string_view text, size_t caret) {
+    auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || (c & 0x80); };
+    std::vector<Word> out;
+    std::unordered_map<std::string_view, size_t> place;
+    for (size_t i = 0; i < text.size();) {
+        if (!part(text[i])) {
+            ++i;
+            continue;
+        }
+        size_t end = i + 1;
+        while (end < text.size() && part(text[end])) ++end;
+        const std::string_view word = text.substr(i, end - i);
+        const size_t at = i;
+        i = end;
+        const bool attribute = at && text[at - 1] == '.';
+        if ((word[0] >= '0' && word[0] <= '9') || word.size() > 100 || (word.size() < 3 && !attribute) || (caret >= at && caret < end)) continue;
+        const size_t distance = caret == std::string_view::npos ? 0 : at > caret ? at - caret : caret - at;
+        const auto [it, fresh] = place.try_emplace(word, out.size());
+        if (fresh) out.push_back({std::string(word), distance, attribute});
+        Word &w = out[it->second];
+        w.distance = std::min(w.distance, distance);
+        w.attribute |= attribute;
     }
     return out;
 }

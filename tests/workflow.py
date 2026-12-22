@@ -33,8 +33,9 @@ SHIFTED = {
     "_": "underscore",
     "#": "numbersign",
     '"': "quotedbl",
+    "+": "plus",
 }
-PLAIN = {" ": "space", "/": "slash", "-": "minus", "=": "equal", ".": "period", ",": "comma", "\n": "Return"}
+PLAIN = {" ": "space", "/": "slash", "-": "minus", "=": "equal", ".": "period", ",": "comma", "\n": "Return", "[": "bracketleft", "]": "bracketright"}
 
 
 def type_text(v, text):

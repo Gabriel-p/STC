@@ -23,8 +23,9 @@ bool from_utf8(std::string &text, const std::string &charset);
 // For the status bar.
 std::string charset_label(const std::string &charset, bool bom);
 
-// The charset for files that are not UTF-8. False when the name is unknown.
-bool set_fallback_charset(const std::string &name);
+bool charset_known(const std::string &name);
+// The charset for files that are not UTF-8. Windows-1252 when the name is unknown.
+void set_fallback_charset(const std::string &name);
 
 bool is_ascii(std::string_view text);
 

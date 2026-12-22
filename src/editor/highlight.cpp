@@ -865,4 +865,23 @@ TextKind kind_of(Language language, int style) {
 
 ILexer5 *highlighter(ILexer5 *base, Language language) { return new Highlighter(base, language); }
 
+std::string_view python_keywords() {
+    return " False None True and as assert async await break case class continue def del elif else except finally for from global "
+           "if import in is lambda match nonlocal not or pass raise return try while with yield self ";
+}
+std::string_view python_builtin_functions() { return builtin_functions.list; }
+std::string_view python_builtin_types() { return builtin_types.list; }
+
+const char *language_name(Language language) {
+    switch (language) {
+    case Language::Python: return "Python";
+    case Language::LaTeX: return "LaTeX";
+    case Language::BibTeX: return "BibTeX";
+    case Language::Ini: return "INI";
+    case Language::Markdown: return "Markdown";
+    case Language::Csv: return "CSV";
+    default: return "Plain text";
+    }
+}
+
 }  // namespace stc
