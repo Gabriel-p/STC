@@ -13,6 +13,7 @@
 #include "project/linediff.hpp"
 #include "project/scan.hpp"
 #include "project/search.hpp"
+#include "tools/csv.hpp"
 #include "tools/json.hpp"
 #include "tools/lsp.hpp"
 #include "tools/pydef.hpp"
@@ -1409,11 +1410,104 @@ void test_pydef() {
     CHECK(pydef::find("def broken(a", "broken").size() == 1 && pydef::find("class", "class").empty());
 }
 
+void test_csv() {
+    using namespace stc::csv;
+    auto fields = [](std::string_view line, const Dialect &d, bool sound = true) {
+        State s;
+        std::vector<Field> f;
+        CHECK(split(line, d, s, f) == sound);
+        std::string out;
+        for (const auto &x : f) out += "[" + std::string(line.substr(x.begin, x.end - x.begin)) + "]";
+        return out;
+    };
+    const Dialect comma = dialect_for(","), tab = dialect_for("\t"), spaces = dialect_for(" ");
+    CHECK(comma.quoted && !tab.quoted && !dialect_for("|").quoted);
+    CHECK(fields("a,\"b, c\",d", comma) == "[a][\"b, c\"][d]");
+    CHECK(fields("a, \"b \"\"x\"\", c\" ,d,", comma) == "[a][ \"b \"\"x\"\", c\" ][d][]");
+    CHECK(fields("a,\"b,c", comma, false) == "[a][\"b][c]" && fields("5\" pipe,x", comma, false) == "[5\" pipe][x]");
+    CHECK(fields("a\t\"b\t", tab) == "[a][\"b][]" && fields("  1.5   2\t3 ", spaces) == "[1.5][2][3]");
+    CHECK(fields("a~#~b~#~", dialect_for("~#~")) == "[a][b][]" && fields("", comma) == "[]");
+
+    auto found = [](std::string_view text, Kind kind = Kind::other) {
+        const auto d = detect(text, false, kind);
+        return d ? d->separator : std::string("none");
+    };
+    CHECK(found("a,b\n1,2\n3,4\n5,6\n7,8\n") == "," && found("a,b\n1,2\n") == "none" && found("a,b\n1,2\n", Kind::csv) == ",");
+    CHECK(found("# x, y, z\na;b,c\n1;2\n3;4\n5;6\n7;8\n") == ";" && found("a|b\nc|d\ne|f\ng|h\ni|j\n") == "|");
+    CHECK(found("Dear all,\nthis is text, with commas,\nand more.\nBye,\nme\nPS\n") == "none");
+    CHECK(found("a;b;c\n1;2\n3;4;5;6\n", Kind::csv) == ";" && found("", Kind::csv) == "," && found("a,b\n", Kind::tsv) == "\t");
+    CHECK(detect("a,b\n1,2\n3,4\n5,6\n7,8\n9", true, Kind::other).has_value());
+
+    size_t bad = 99;
+    const std::string table = "# note\nid, name ,x\r\n1,\"a, b\",10.5\n\n22,\xc3\xb1o\xc3\xb1o\xc3\xb1o\xc3\xb1o,3";
+    Dialect noted = comma;
+    noted.comment = "#";
+    const auto lined = aligned(table, noted, bad);
+    CHECK(lined && *lined == "# note\nid,name    ,x\r\n1 ,\"a, b\"  ,10.5\n\n22,\xc3\xb1o\xc3\xb1o\xc3\xb1o\xc3\xb1o,3");
+    CHECK(aligned(*lined, noted, bad) == lined);
+    CHECK(shrunk(*lined, noted, bad) == "# note\nid,name,x\r\n1,\"a, b\",10.5\n\n22,\xc3\xb1o\xc3\xb1o\xc3\xb1o\xc3\xb1o,3");
+    CHECK(!aligned("a,b\n1,\"2\n", comma, bad) && bad == 1);
+    CHECK(aligned("a  b\n 100 2\n", spaces, bad) == "a   b\n100 2\n" && shrunk("a\t b \n", tab, bad) == "a\tb\n");
+    CHECK(shrunk("", comma, bad) == "" && shrunk("\n\na\n", comma, bad) == "\n\na\n");
+
+    const Report r = check("a,b,c\n1,2,3\n1,2\n\n1,\"2,3\n1,2,3\n", comma);
+    CHECK(r.rows == 5 && r.columns == 3 && r.problems.size() == 2 && r.problems[0].line == 2 && r.problems[1].line == 4);
+    Dialect lines = comma;
+    lines.multiline = true;
+    const auto all = records("a,\"one\ntwo, \"\"three\"\"\",z\nb,c,d\n", lines);
+    CHECK(all.size() == 2 && all[0].fields.size() == 3 && unquoted(all[0].fields[1], lines) == "one\ntwo, \"three\"" && all[1].line == 2);
+    CHECK(quoted("a,b", comma) == "\"a,b\"" && quoted("a\"b", comma) == "\"a\"\"b\"" && quoted("ab", comma) == "ab" && quoted("a\"", tab) == "a\"");
+    CHECK(column_names("id,name\n1,2\n", comma) == (std::vector<std::string>{"id", "name"}) && column_names("1,2\n", comma).empty());
+    CHECK(column_names("# id, name\n1,2\n", noted) == (std::vector<std::string>{"id", "name"}) && column_names("# made by hand\n1,2\n", noted).empty());
+
+    // Any text: lining up changes only spaces, twice is the same as once, and no field is lost.
+    unsigned seed = 7;
+    for (int round = 0; round < 4000; ++round) {
+        std::string text;
+        for (int n = 0; n < 40; ++n) text += "ab,\t\" \n\r;#"[((seed = seed * 1103515245 + 12345) >> 16 & 0x7fff) % 10];
+        for (Dialect d : {comma, noted, lines, tab, spaces}) {
+            const auto a = aligned(text, d, bad), s = shrunk(text, d, bad);
+            CHECK(a.has_value() == s.has_value());
+            if (!a) continue;
+            CHECK(aligned(*a, d, bad) == a && shrunk(*a, d, bad) == s);
+            const auto x = records(text, d), y = records(*a, d);
+            bool same = x.size() == y.size();
+            for (size_t i = 0; same && i < x.size(); ++i) same = x[i].fields.size() == y[i].fields.size() && x[i].line == y[i].line;
+            CHECK(same);
+        }
+    }
+
+    // Styles, from any line and with a quote open across lines.
+    for (const bool multiline : {false, true}) {
+        Page page("# c, d\nid,\"x, y\",z,1,2,3,4,5,6,7,again\n8,\"open\nstill, open\",after\nlast,line\n");
+        Scintilla::ILexer5 *lexer = highlighter(lmProps.Create(), Language::Csv);
+        lexer->PropertySet("separator", ",");
+        lexer->PropertySet("comment", "#");
+        lexer->PropertySet("quoted", "1");
+        lexer->PropertySet("multiline", multiline ? "1" : "0");
+        lexer->Lex(0, page.Length(), 0, &page);
+        CHECK(page.of("# c, d") == ink_comment && page.of("id") == csv_first && page.of("\"x, y\"") == csv_first + 1);
+        CHECK(page.of("again") == csv_first && page.of("7") == csv_last && page.of("last") == csv_first);
+        CHECK(page.of("after") == csv_first + 2);
+        CHECK(page.of("still, open\"") == (multiline ? csv_first + 1 : -1));
+        const std::string whole = page.style;
+        for (Sci_Position line = 0; line < 5; ++line) {
+            const Sci_Position from = page.LineStart(line);
+            page.style.replace(static_cast<size_t>(from), std::string::npos, page.text.size() - static_cast<size_t>(from), '\0');
+            for (Sci_Position at = line; at < 5; ++at)
+                lexer->Lex(static_cast<Sci_PositionU>(page.LineStart(at)), page.LineStart(at + 1) - page.LineStart(at), 0, &page);
+            CHECK(page.style == whole);
+        }
+        lexer->Release();
+    }
+}
+
 int main() {
     char *made = g_dir_make_tmp("stc-unit-XXXXXX", nullptr);
     if (!made) return 2;
     const fs::path dir = made;
     g_free(made);
+    test_csv();
     test_replay();
     test_indentation();
     test_stamp(dir);

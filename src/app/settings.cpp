@@ -46,9 +46,9 @@ void read(GKeyFile *key, const char *group, Values &v) {
 
 std::string Settings::template_text() {
     return std::string(R"(# STC settings. Save this file to apply changes.
-# [editor] sets defaults. [Python], [LaTeX], [BibTeX], [INI], [Markdown] and
-# [Plain text] override any of the same keys for one language. [keys], at
-# the end, holds key bindings.
+# [editor] sets defaults. [Python], [LaTeX], [BibTeX], [INI], [Markdown],
+# [CSV] and [Plain text] override any of the same keys for one language.
+# [keys], at the end, holds the key bindings.
 
 [editor]
 # JetBrains Mono comes with STC. Any installed font name works.
@@ -93,7 +93,8 @@ binary_patterns=
 gitignore=true
 
 [sidebar]
-# In points. 0 is the size the desktop uses for its own text.
+# Size of the text in the side bar, in points, 6 to 32. 0 is the size the
+# desktop uses for its own text.
 font_size=0
 # Select the file being edited in the side bar, opening its folders, when it
 # is in a folder added to the project.
@@ -152,14 +153,21 @@ spell_language=en_US
 # Show lists after \cite{, \ref{ and \begin{ while typing.
 auto_complete=true
 
+[CSV]
+# Recognize tables in .txt, .dat, .cat and similar files, and in files without
+# an extension, by their text. .csv and .tsv files are always tables.
+autodetect=true
+# Lines that start with this are not part of the table. Empty: every line is.
+comment_prefix=#
+# Text in double quotes may go on in the next line.
+allow_newlines_in_fields=false
+# Name the column under the pointer.
+show_hover=true
+# Tables have no ruler, whatever [editor] says.
+ruler=0
+
 )") + Keymap::template_text();
 }
-
-namespace {
-struct IniLine {
-    std::string text, section, key;  // key: also of a commented-out setting.
-    bool head = false, comment = false;
-};
 
 std::vector<IniLine> ini_lines(const std::string &text) {
     std::vector<IniLine> out;
@@ -189,7 +197,6 @@ std::vector<IniLine> ini_lines(const std::string &text) {
     }
     return out;
 }
-}  // namespace
 
 std::string Settings::with_new_keys(const std::string &text, int &added) {
     added = 0;
@@ -237,9 +244,11 @@ std::string Settings::with_new_keys(const std::string &text, int &added) {
         }
         block.clear();
     }
-    if (!added) return text;
     std::string out;
     for (const auto &line : have) out += line.text + "\n";
+    int keys = 0;
+    out = Keymap::with_every_command(added ? out : text, keys);
+    added += keys;
     return out;
 }
 
@@ -345,12 +354,21 @@ void Settings::load(const std::filesystem::path &file) {
         flag_in("LaTeX", "spellcheck", latex.spellcheck);
         text_in("LaTeX", "spell_language", latex.spell_language);
         flag_in("LaTeX", "auto_complete", latex.auto_complete);
+        flag_in("CSV", "autodetect", csv.autodetect);
+        text_in("CSV", "comment_prefix", csv.comment_prefix);
+        flag_in("CSV", "allow_newlines_in_fields", csv.allow_newlines);
+        flag_in("CSV", "show_hover", csv.show_hover);
     } else if (!g_error_matches(problem, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
         error = std::string("Settings not loaded: ") + problem->message;
     }
     g_clear_error(&problem);
-    for (auto language : {Language::Plain, Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown}) {
+    for (auto language : {Language::Plain, Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Csv}) {
         Values v = base;
+        if (language == Language::Csv) {
+            // A table has no margin, and a tab at the end of a line is a field.
+            v.look.ruler = 0;
+            v.trim = false;
+        }
         if (g_key_file_has_group(key, language_name(language))) read(key, language_name(language), v);
         languages[language] = v;
     }

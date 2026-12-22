@@ -1,6 +1,7 @@
 #include "editor.hpp"
 #include "highlight.hpp"
 #include "../theme.hpp"
+#include "../tools/csv.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -56,6 +57,7 @@ const char *language_name(Language language) {
     case Language::BibTeX: return "BibTeX";
     case Language::Ini: return "INI";
     case Language::Markdown: return "Markdown";
+    case Language::Csv: return "CSV";
     default: return "Plain text";
     }
 }
@@ -70,6 +72,7 @@ Language language_for(const std::filesystem::path &path) {
     if (ext == ".ini" || ext == ".cfg" || ext == ".conf" || ext == ".toml" || ext == ".desktop" ||
         ext == ".properties")
         return Language::Ini;
+    if (ext == ".csv" || ext == ".tsv" || ext == ".tab" || ext == ".psv" || ext == ".ecsv") return Language::Csv;
     if (path.filename() == ".editorconfig" || path.filename() == ".gitconfig") return Language::Ini;
     return Language::Plain;
 }
@@ -252,6 +255,11 @@ void Editor::colors(Language language, bool slant) {
     };
     if (language == Language::Plain) return;
     if (language == Language::Markdown) return markdown_colors(slant);
+    if (language == Language::Csv) {
+        for (int i = 0; i < 10; ++i) color(theme::columns[i], {csv_first + i});
+        color(theme::gutter, {ink_separator, ink_comment});
+        return;
+    }
     // The classes highlight.cpp adds, as Mariana shows them.
     color(theme::pink, {ink_storage, ink_control, ink_escape, ink_reference});
     color(theme::coral, {ink_word_operator, ink_operator});
@@ -314,13 +322,29 @@ void Editor::setup_document(Language language, bool lexer, int eol, int tab, boo
     case Language::LaTeX: attach(lmLatex); break;
     case Language::BibTeX: attach(lmBibTeX); break;
     case Language::Ini:
-    case Language::Markdown: attach(lmProps); break;  // Markdown only borrows its shell.
+    case Language::Markdown:  // These two only borrow its shell.
+    case Language::Csv: attach(lmProps); break;
     default:
         if (send(SCI_GETLEXER)) {  // A syntax change back to plain text.
             send(SCI_SETILEXER, 0, 0);
             send(SCI_CLEARDOCUMENTSTYLE);
         }
         break;
+    }
+}
+
+void Editor::set_dialect(const csv::Dialect &d) {
+    auto set = [&](const char *key, const std::string &value) {
+        send(SCI_SETPROPERTY, reinterpret_cast<uptr_t>(key), value);
+    };
+    set("separator", d.separator);
+    set("comment", d.comment);
+    set("quoted", d.quoted ? "1" : "0");
+    set("multiline", d.multiline ? "1" : "0");
+    // A tab between fields is a character of the table, whatever indents code.
+    if (d.separator == "\t") {
+        send(SCI_SETUSETABS, 1);
+        send(SCI_SETTABINDENTS, 0);
     }
 }
 
@@ -393,6 +417,13 @@ void Editor::select_all_matches() {
     send(SCI_TARGETWHOLEDOCUMENT);
     send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (word_mode ? SCFIND_WHOLEWORD : 0));
     send(SCI_MULTIPLESELECTADDEACH);
+}
+
+void Editor::select(sptr_t caret, sptr_t anchor) const {
+    const sptr_t end = send(SCI_GETLENGTH);
+    // To the start of the character, in case the bytes there are others now.
+    const auto within = [&](sptr_t p) { return p <= 0 ? 0 : p >= end ? end : send(SCI_POSITIONBEFORE, send(SCI_POSITIONAFTER, p)); };
+    send(SCI_SETSELECTION, within(caret), within(anchor));
 }
 
 bool Editor::single_selection() {

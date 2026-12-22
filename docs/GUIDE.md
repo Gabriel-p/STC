@@ -56,7 +56,7 @@ Typing `\cite{` lists the bibliography's keys with author, year and title, `\ref
 
 ## Settings and keys
 
-Run "Preferences: Settings" or "Preferences: Key Bindings" from the palette. Both open the one file STC has for you to edit, `~/.config/stc/settings.ini`, the second at its `[keys]` section. It is created with every default listed and applied when saved. The `keymap.ini` of earlier versions is moved into it at the first start. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]` and `[Plain text]` sections override the `[editor]` defaults. `[Python]` also sets the type checker, Ruff, format on save and the tool paths. `[LaTeX]` also sets the engine, the latexmk path, the PDF viewer, when the build panel opens, spelling and completion. In `[files]`, `exclude_patterns` hides more paths, `binary_patterns` keeps more paths out of Go to File and Find in Files, and `gitignore=false` stops STC from reading ignore files. Pattern lists are separated by semicolons and use `.gitignore` syntax. A line in `[keys]` such as `save = ctrl+s, ctrl+k ctrl+s` replaces that command's keys. Indentation is detected from the file unless `detect_indentation=false`.
+Run "Preferences: Settings" or "Preferences: Key Bindings" from the palette. Both open the one file STC has for you to edit, `~/.config/stc/settings.ini`, the second at its `[keys]` section. It lists every setting and every default key, and is applied when saved. New versions add what they bring. The `keymap.ini` of earlier versions is moved into it at the first start. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[CSV]` and `[Plain text]` sections override the `[editor]` defaults. `[Python]` also sets the type checker, Ruff, format on save and the tool paths. `[LaTeX]` also sets the engine, the latexmk path, the PDF viewer, when the build panel opens, spelling and completion. In `[files]`, `exclude_patterns` hides more paths, `binary_patterns` keeps more paths out of Go to File and Find in Files, and `gitignore=false` stops STC from reading ignore files. Pattern lists are separated by semicolons and use `.gitignore` syntax. A line in `[keys]` such as `save = ctrl+s, ctrl+k ctrl+s` replaces that command's keys. Indentation is detected from the file unless `detect_indentation=false`.
 
 ## Brackets and quotes
 
@@ -67,6 +67,19 @@ Typing `(`, `[`, `{` or a quote adds its closing half when a space, the end of t
 Text is UTF-8 unless the file says otherwise. UTF-16 is known by its byte order mark. Anything else that is not valid UTF-8 is read as `fallback_encoding`, Windows-1252 by default, which covers most older files from Western Europe; set it to `ISO-8859-2` or `Windows-1251`, for instance, for others, and use "File: Revert to Disk Version" to read an open file again. The status bar shows the encoding. Saving writes the same one, with the same line endings and byte order mark, so what you did not edit keeps its bytes. If you type a character that it lacks, the file is saved as UTF-8 and the status bar says so; a LaTeX file then also needs its `inputenc` option changed. File > Save with Encoding converts a file. Files with NUL bytes that are not UTF-16 are binary and do not open.
 
 Files up to 2 GiB open, if there is memory for them: loading takes about two and a half times the file's size for a moment, and a little over its size after that. Files over 10 MiB open without highlighting or wrap. A line over 256 KiB opens a read-only preview with lines clipped to 4 KiB.
+
+## Tables
+
+A `.csv` or `.tsv` file shows each column in its own colour, over again after the tenth. STC finds the separator (comma, semicolon, tab or bar) in the text, also for `.txt`, `.dat` and similar files whose lines all have the same number of fields. The status bar shows it, with the number and name of the field at the caret, and resting the pointer on a field names it too. Names come from the first line, or from a comment just above the data with as many fields. "CSV: Choose Separator…" sets another one, such as runs of spaces or the text you have selected, and it lasts as long as the tab. With commas and semicolons, `"a, b"` is one field.
+
+| Command | What it does |
+| --- | --- |
+| CSV: Align Columns | Lines the columns up with spaces. This changes the text; Undo or Shrink takes it back. |
+| CSV: Shrink Columns | Takes out the spaces around the fields. |
+| CSV: Check Rows | Goes to the next line with another number of fields than the first, or with double quotes that do not match. |
+| CSV: Query with SQL… | Runs an SQL query on the table and puts the result in a new tab. The file is not changed. |
+
+A query is what SQLite takes, and `SELECT` and `FROM t` may be left out: `name, a3 where a3 < 0 order by a3`. Columns go by name, in double quotes if the name has other signs (`"B-V"`), or by place: `a1`, `a2`, and so on. `NR` is the number of the row, and `median`, `stdev`, `log10`, `sqrt` and `regexp` work besides SQLite's own functions. Queries need `python3` on PATH and stop after a minute. Tables over 10 MiB open without colours, like any large file, and these commands do not take them.
 
 ## Main shortcuts
 

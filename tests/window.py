@@ -89,6 +89,41 @@ def defaults(v, home):
         print(f"defaults: click to line {clicked}, drag to {dragged}, scrollbar right of the overview; typing p95 {p95(times):.1f} ms over {len(times)} keys")
 
 
+def minimap_bottom(v, home):
+    """Dragging the minimap to the end of the file and past it never sends the text back up."""
+    for wrap, past in (("false", "true"), ("true", "true"), ("false", "false")):
+        configure(home, f"word_wrap={wrap}\nscroll_past_end={past}\n")
+        lines = [f"value_{i} = {i}" + (" + " + " + ".join(f"other_{k}" for k in range(60)) if i % 7 == 0 else "") for i in range(900)]
+        (home / "long.py").write_text("\n".join(lines) + "\n")
+        with start(v, home, [home / "long.py"], "long.py", fresh=True) as app:
+            app.wait("minimap group=0 long.py at")
+            x, y, w, h = map(int, re.findall(r"minimap group=0 long\.py at x=(\d+) y=(\d+) w=(\d+) h=(\d+)", app.text())[-1])
+            sleep(0.3)  # Wrapping ends in the idle time.
+            def drag(since, targets):
+                for to in targets:
+                    v.move(x + w // 2, y + to)
+                    sleep(0.015)
+                sleep(0.2)
+                return [tuple(map(int, m)) for m in re.findall(r"minimap group=0 first=(\d+) top=(\d+) shade=(-?\d+)\+", app.text()[since:])]
+            v.move(x + w // 2, y + 6)
+            display.button(v.d, 1, 1, 0)
+            down = drag(len(app.text()), [*range(10, h - 30, 6), *range(h - 30, h)])
+            back = drag(len(app.text()), range(h - 1, 6, -6))
+            display.button(v.d, 1, 0, 0)
+            display.sync(v.d, 0)
+            firsts = [f for f, _, _ in down]
+            assert max(firsts) > 830, firsts[-10:]
+            assert firsts == sorted(firsts), (wrap, past, firsts)
+            assert all(b <= a for a, b in zip([f for f, _, _ in back], [f for f, _, _ in back][1:])), (wrap, past, back)
+            # The shade stays inside the overview and goes with the pointer.
+            assert all(0 <= s <= h for _, _, s in down + back), (wrap, past, down)
+            jumps = [b[2] - a[2] for a, b in zip(down, down[1:])]
+            assert wrap == "true" or min(jumps) >= 0, (wrap, past, jumps)
+            assert back[-1][0] < 40, back[-3:]
+    configure(home)
+    print("minimap_bottom: one way to the end and past it, with wrapped lines and without")
+
+
 def empty_group(v, home):
     """Typing or pasting after closing the last tab starts a new file, as in Sublime."""
     configure(home)
@@ -1241,13 +1276,19 @@ def sidebar_font(v, home):
     ini = home / ".config/stc/settings.ini"
     with start(v, home, [proj, proj / "a.py", ini], "settings.ini", fresh=True) as app:
         app.wait("minimap group=0 settings.ini at")
+        app.wait("settings added")  # What the file lacked, once saved.
+        app.wait("saved bytes=")
         v.move(600, 400)
         sleep(1)
 
         def choose(size):
-            v.key(CTRL, "Home")
-            v.key("Down")
-            v.key("Down")
+            rows = ini.read_text().split("\n")
+            v.key(CTRL, "g")
+            sleep(0.2)
+            type_text(v, str(rows.index("[sidebar]") + 2))
+            v.key("Return")
+            sleep(0.2)
+            v.key("Home")
             v.key(SHIFT, "End")
             type_text(v, f"font_size={size}")
             app.save()
@@ -1343,7 +1384,7 @@ def markdown_page(v, home):
     print("markdown_page: a light page for Markdown only, also after a restart")
 
 
-TESTS = [find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

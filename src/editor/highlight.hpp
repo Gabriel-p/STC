@@ -50,8 +50,13 @@ enum Ink : unsigned char {
     md_escape, md_tag, md_entity, md_comment,
     md_key, md_code_string_plain, md_code_comment_plain,  // Front matter and link titles.
     md_code_word, md_code_string, md_code_comment, md_code_number, md_code_call, md_code_operator,
+    // One for each column of a table, over again after the last.
+    csv_first, csv_last = csv_first + 9,
     ink_end
 };
+
+// For SCI_PRIVATELEXERCALL: the csv::State before a line, as csv_state packs it.
+constexpr int kCsvState = 1;
 
 // What a style stands for, as far as matching brackets and quotes goes.
 enum class TextKind : unsigned char { code, string, comment };

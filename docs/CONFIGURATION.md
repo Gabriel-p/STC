@@ -42,6 +42,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices |
 | `~/.local/state/stc/latex.ini` | LaTeX commands | Per-file main document, engine and trust choices |
 | `~/.local/state/stc/inverse-search` | PDF viewer | Short-lived requests from the viewer's Shift+click |
+| `~/.local/state/stc/settings-seen` | Starting | Which set of settings and keys `settings.ini` was last completed for |
 | `~/.local/state/stc/starting` | Startup | Present only while a start is in progress, see below |
 | `~/.local/state/stc/stc.log` | Warnings | GTK and STC warnings and errors with times. Rotated to `stc.log.1` at 1 MiB. |
 | `~/.local/state/stc/crashes/crash-*.txt` | Crashes | Version, executable, signal and stack of each crash, with source lines added at the next start. The 20 newest are kept. |
@@ -58,7 +59,9 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 ## Settings
 
-Save `settings.ini` to apply it. `[editor]` holds defaults. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
+The file lists every setting and every default key. At the first start of a version that brings new ones, STC adds them to the file with their default values and says how many; opening the file from STC does the same. Your own lines and comments stay as they are. A setting that is commented out has its default value.
+
+Save `settings.ini` to apply it. `[editor]` holds defaults. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[CSV]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -113,6 +116,12 @@ Save `settings.ini` to apply it. `[editor]` holds defaults. `[Python]`, `[LaTeX]
 | `spellcheck` | `true` | |
 | `spell_language` | `en_US` | A Hunspell or Enchant dictionary name. `% !TEX spellcheck = es_ES` overrides it per file. |
 | `auto_complete` | `true` | Lists after `\cite{`, `\ref{` and `\begin{`. |
+| **[CSV]** | | |
+| `autodetect` | `true` | Recognize tables in `.txt`, `.dat`, `.data`, `.cat`, `.out` and `.lst` files, and files without an extension, by their first 20 lines: five or more, all with the same number of fields. Files ending in `.csv`, `.ecsv`, `.tsv`, `.tab` and `.psv` are always tables. |
+| `comment_prefix` | `#` | Lines that start with this are not part of the table. Empty: every line is. |
+| `allow_newlines_in_fields` | `false` | A field in double quotes may go on in the next line, as RFC 4180 allows. |
+| `show_hover` | `true` | Name the field under the pointer. |
+| `ruler` | `0` | Tables take no ruler and no trimming of trailing white space from `[editor]`, only from `[CSV]`. |
 
 ## The window
 
@@ -150,17 +159,22 @@ Places add up and patterns narrow them: `src/, ~/data, *.py, -old/` searches the
 
 ## Key bindings
 
-Each line under `[keys]` in `settings.ini` gives a command its keys and replaces its defaults:
+Each line under `[keys]` in `settings.ini` says what keys a command has. Every command with default keys has a line there:
 
 ```ini
 [keys]
-save = ctrl+s, ctrl+k ctrl+s     # Two alternatives; the second is a two-chord sequence.
-toggle_wrap =                    # No keys.
+# Two alternatives; the second is a sequence of two chords.
+save=ctrl+s, ctrl+k ctrl+s
+# These two commands have no keys.
+toggle_wrap=
+# toggle_comment=ctrl+/, ctrl+4
 ```
+
+A command whose line you delete has its default keys, and the line comes back when the file is next opened from STC. Until 0.7.0 the file held only two commented-out examples and the defaults applied unseen.
 
 Modifiers are `ctrl`, `shift`, `alt` and `super`. Keys are letters, digits, punctuation (`ctrl+/`, `ctrl+]`, `ctrl+=`), `f1`–`f12`, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `page_up`, `page_down`, the arrows (`up`, `down`, `left`, `right`), `plus`, `minus`, `comma`, `period`, `kp_add`, `kp_subtract`, `break` and `pause`, or any GDK key name. The command palette shows each command's current keys.
 
-The defaults follow the Sublime Text setup STC was designed around: F4 and Ctrl+F4 open a Python prompt, F5 and Ctrl+F5 run the file, F6 and Shift+F6 step through results, F8 and Shift+F8 list and step through problems, Ctrl+Shift+Y makes a Python file, Ctrl+Shift+B inserts `breakpoint()`, Ctrl+4 and Ctrl+Shift+4 comment, and Super+Shift+W wraps. Up to 0.6.8 some of these needed "Preferences: Apply Personal Preset…", which is gone. Keys already in your `[keys]` section stay as they are.
+The defaults follow the Sublime Text setup STC was designed around: F4 and Ctrl+F4 open a Python prompt, F5 and Ctrl+F5 run the file, F6 and Shift+F6 step through results, F8 and Shift+F8 list and step through problems, Ctrl+Shift+B inserts `breakpoint()`, Ctrl+4 and Ctrl+Shift+4 comment, and Super+Shift+W wraps. Up to 0.6.8 some of these needed "Preferences: Apply Personal Preset…", which is gone. Keys already in your `[keys]` section stay as they are.
 
 ### Commands
 
@@ -170,7 +184,6 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | Command | Palette title | Default keys |
 | --- | --- | --- |
 | `new_file` | File: New File | `ctrl+n` |
-| `new_python_file` | File: New Python File | `ctrl+shift+y` |
 | `open_file` | File: Open… | `ctrl+o` |
 | `save` | File: Save | `ctrl+s` |
 | `save_as` | File: Save As… | `ctrl+shift+s` |
@@ -331,6 +344,11 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `install_python_tools` | Python: Install ty and Ruff… |  |
 | `restart_language_servers` | Python: Restart Language Servers |  |
 | `language_server_log` | Python: Show Language Server Log |  |
+| `csv_separator` | CSV: Choose Separator… |  |
+| `csv_align` | CSV: Align Columns |  |
+| `csv_shrink` | CSV: Shrink Columns |  |
+| `csv_check` | CSV: Check Rows |  |
+| `csv_query` | CSV: Query with SQL… |  |
 | `build` | LaTeX: Build | `ctrl+b`, `f7` |
 | `cancel_build` | LaTeX: Cancel Build | `ctrl+break`, `ctrl+pause`, `ctrl+alt+c` |
 | `toggle_build_output` | View: Toggle Build Output |  |

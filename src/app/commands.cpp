@@ -56,54 +56,22 @@ void Window::register_commands() {
         if (!fs::exists(path, ec)) {
             fs::create_directories(config_dir, ec);
             std::ofstream(path) << Settings::template_text();
-        } else if (!find_buffer(path)) {
-            // The file keeps what it had when it was made: add the settings
-            // of later versions, with their defaults and explanations.
-            std::ifstream in(path, std::ios::binary);
-            const std::string text((std::istreambuf_iterator<char>(in)), {});
-            int added = 0;
-            const std::string full = Settings::with_new_keys(text, added);
-            if (added && !in.bad()) {
-                SaveJob job;
-                job.target = path;
-                job.bytes = full;
-                job.expected = Stamp::of(path);
-                job.break_links = true;
-                job.run();
-                if (job.status == SaveJob::Ok) {
-                    note = "Added " + std::to_string(added) + (added == 1 ? " setting" : " settings") +
-                           " that this file did not have yet, with the default values.";
-                    if (trace) std::fprintf(stderr, "settings added %d\n", added);
-                }
-            }
+        } else {
+            note = complete_settings();
         }
         sptr_t at = 0;
         if (section) {
             const BufferPtr open = find_buffer(path);
-            auto look = [&](const std::string &text) {
-                std::istringstream lines(text);
-                std::string line;
-                for (sptr_t n = 1; std::getline(lines, line); ++n)
-                    if (line.starts_with(section)) return at = n;
-                return at = 0;
-            };
-            std::string text;
+            std::string text, line;
             if (open && open->ready) {
                 with_doc(open.get(), [&](Editor &e) { text = e.text(); });
             } else {
                 std::ifstream in(path, std::ios::binary);
                 text.assign(std::istreambuf_iterator<char>(in), {});
             }
-            if (!look(text)) {
-                // Files from before 0.6.6 have no [keys]: add it, for the user to save.
-                const std::string add = (text.empty() || text.back() == '\n' ? "\n" : "\n\n") + std::string(Keymap::template_text());
-                if (open && open->ready) {
-                    with_doc(open.get(), [&](Editor &e) { e.send(SCI_APPENDTEXT, add.size(), add); });
-                } else {
-                    std::ofstream(path, std::ios::app | std::ios::binary) << add;
-                }
-                look(text + add);
-            }
+            std::istringstream lines(text);
+            for (sptr_t n = 1; !at && std::getline(lines, line); ++n)
+                if (line.starts_with(section)) at = n;
         }
         open_path(path, at);
         if (!note.empty()) {
@@ -115,10 +83,6 @@ void Window::register_commands() {
 
     // Files.
     add_command("new_file", "File: New File", [this] { new_file(); });
-    add_command("new_python_file", "File: New Python File", [this] {
-        new_file();
-        run_command("syntax_python");
-    });
     add_command("open_file", "File: Open…", [this] {
         if (auto path = choose_path(false, nullptr)) open_path(*path);
     });
@@ -519,22 +483,9 @@ void Window::register_commands() {
     add_command("line_endings_crlf", "Line Endings: Windows (CRLF)", [set_eol] { set_eol(SC_EOL_CRLF); });
 
     auto set_syntax = [this](Language lang) {
-        Buffer *b = current().shown;
-        if (!b) return;
-        if (b->reduced) {
-            message("Highlighting is off for large files.");
-            return;
-        }
-        python_untrack(b);
-        b->lang = lang;
-        b->setup_done = false;
-        with_doc(b, [&](Editor &e) { setup(e, b); });
-        for (auto &g : groups)
-            if (g->shown == b) apply_look(*g, false);
-        python_track(b);
-        refresh();
+        if (Buffer *b = current().shown) set_language(b, lang);
     };
-    for (Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Plain}) {
+    for (Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Csv, Language::Plain}) {
         std::string name = language_name(lang), id = "syntax_";
         for (char c : name) id += c == ' ' ? '_' : static_cast<char>(g_ascii_tolower(c));
         add_command(id, "Syntax: " + name, [set_syntax, lang] { set_syntax(lang); });
@@ -598,6 +549,13 @@ void Window::register_commands() {
         }
     });
     add_command("language_server_log", "Python: Show Language Server Log", [this] { show_python_log(); });
+
+    // Tables.
+    add_command("csv_separator", "CSV: Choose Separator…", [this] { csv_choose(); });
+    add_command("csv_align", "CSV: Align Columns", [this] { csv_rewrite(true); });
+    add_command("csv_shrink", "CSV: Shrink Columns", [this] { csv_rewrite(false); });
+    add_command("csv_check", "CSV: Check Rows", [this] { csv_check(); });
+    add_command("csv_query", "CSV: Query with SQL…", [this] { csv_query(); });
 
     // LaTeX.
     add_command("build", "LaTeX: Build", [this] { latex_build(); });

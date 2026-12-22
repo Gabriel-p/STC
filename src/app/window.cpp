@@ -569,6 +569,7 @@ void Window::apply_settings() {
         if (g->shown && g->shown->base) g->view->edit.shape_removals();
         minimap_follow(*g);
     }
+    csv_settings();
     apply_sidebar_font();
     followed.clear();
     follow_file();
@@ -881,7 +882,7 @@ void Window::restore_state(Group &g, Tab &t) {
         t.placed = true;
         return;
     }
-    g.view->edit.send(SCI_SETSELECTION, t.state.caret, t.state.anchor);
+    g.view->edit.select(t.state.caret, t.state.anchor);
     g.view->edit.send(SCI_SETFIRSTVISIBLELINE, t.state.line);
     g.view->edit.send(SCI_SETXOFFSET, t.state.x);
 }
@@ -1171,6 +1172,8 @@ void Window::refresh() {
     if (b->results) m = "Find Results";
     else if (b->repl) m = b->repl->ended ? "Python REPL · ended" : "Python REPL";
     else if (b->preview) m += " · read-only";
+    const bool table = b->lang == Language::Csv && !b->reduced && !force_plain;
+    if (table) m += " · " + csv::separator_name(b->table.separator);
     if (trace && m != gtk_label_get_text(GTK_LABEL(mode))) std::fprintf(stderr, "mode %s\n", m.c_str());
     set_text(mode, m);
     const auto tab = g.view->edit.send(SCI_GETTABWIDTH);
@@ -1178,8 +1181,11 @@ void Window::refresh() {
                                                        : "Spaces: " + std::to_string(tab));
     const auto pos = g.view->edit.send(SCI_GETCURRENTPOS);
     const auto count = g.view->edit.send(SCI_GETSELECTIONS);
+    const std::string field = table && count == 1 ? csv_field(g.view->edit, b, pos, false) : "";
+    if (trace && !field.empty() && !std::string_view(gtk_label_get_text(GTK_LABEL(position))).starts_with(field + "   "))
+        std::fprintf(stderr, "at %s\n", field.c_str());
     set_text(position, count > 1 ? std::to_string(count) + " selections"
-        : "Ln " + std::to_string(1 + g.view->edit.send(SCI_LINEFROMPOSITION, pos))
+        : (field.empty() ? "" : field + "   ") + "Ln " + std::to_string(1 + g.view->edit.send(SCI_LINEFROMPOSITION, pos))
             + ", Col " + std::to_string(1 + g.view->edit.send(SCI_GETCOLUMN, pos)));
     set_text(encoding, charset_label(b->charset, b->bom));
     set_text(eol_label, b->eol == SC_EOL_CRLF ? "CRLF" : b->eol == SC_EOL_CR ? "CR" : "LF");
@@ -1307,6 +1313,12 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         if (n->position >= 0 && g.shown && g.shown->lang == Language::Python &&
             gtk_window_has_toplevel_focus(GTK_WINDOW(window))) {
             show_hover(g, n->position, true);
+        } else if (n->position >= 0 && g.shown && g.shown->lang == Language::Csv && settings.csv.show_hover &&
+                   gtk_window_has_toplevel_focus(GTK_WINDOW(window))) {
+            if (const std::string tip = csv_field(view.edit, g.shown, n->position, true); !tip.empty()) {
+                view.edit.send(SCI_CALLTIPSHOW, n->position, tip);
+                if (trace) std::fprintf(stderr, "hover tip %s\n", tip.c_str());
+            }
         } else if (n->position >= 0 && g.shown && !g.shown->diagnostics.empty()) {
             // Build problems in LaTeX and BibTeX files.
             for (const auto &d : g.shown->diagnostics) {

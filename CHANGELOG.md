@@ -2,6 +2,14 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.1-alpha · 22 December 2026
+
+- Tables: CSV, TSV and other delimited files show each column in its own colour and name the field at the caret and under the pointer. Commands line the columns up, check the rows, choose the separator and run SQL queries.
+- `settings.ini` shows everything that is in force. Every key that a command has by default is a line under `[keys]`, F5 for running a Python file included, and a commented-out line leaves its command without keys. Files from earlier versions get the settings and keys they lack at the first start.
+- "New Python File" and its Ctrl+Shift+Y are gone.
+- Fixed: the text jumped up and down when the minimap was dragged to the end of a file.
+- Fixed: typing did nothing, and STC could crash, in a file that had become shorter since the last session.
+
 ## 0.7.0-alpha · 22 December 2026
 
 - Brackets and quotes close as they are typed (`auto_match_enabled`), and the pair around the caret is underlined (`match_brackets`).

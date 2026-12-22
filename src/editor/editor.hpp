@@ -9,7 +9,9 @@
 
 namespace stc {
 
-enum class Language { Plain, Python, LaTeX, BibTeX, Ini, Markdown };
+namespace csv { struct Dialect; }
+
+enum class Language { Plain, Python, LaTeX, BibTeX, Ini, Markdown, Csv };
 
 // Indicators shared by every view.
 constexpr int find_indicator = 8;     // Find bar matches.
@@ -47,6 +49,9 @@ struct Editor {
     sptr_t send(unsigned msg, uptr_t w = 0, sptr_t l = 0) const {
         return scintilla_object_send_message(SCINTILLA_OBJECT(widget), msg, w, l);
     }
+    // Puts back a remembered selection. The text may have become shorter since:
+    // SCI_SETSELECTION takes positions beyond its end as they are.
+    void select(sptr_t caret, sptr_t anchor) const;
     sptr_t send(unsigned msg, uptr_t w, const std::string &text) const {
         return send(msg, w, reinterpret_cast<sptr_t>(text.c_str()));
     }
@@ -60,6 +65,7 @@ struct Editor {
     void italics();  // Slants the styles Mariana shows in italics.
     // Document level. Run once per document while it is attached.
     void setup_document(Language language, bool lexer, int eol, int tab, bool spaces);
+    void set_dialect(const csv::Dialect &d);  // Of a table, before it is first shown.
 
     std::string text() const;
     std::string text_head(sptr_t limit) const;  // The first bytes, up to limit.

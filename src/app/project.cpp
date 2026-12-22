@@ -1409,7 +1409,8 @@ void Window::moved_on_disk(const fs::path &from, const fs::path &to) {
         python_untrack(b.get());
         b->path = now;
         b->label.clear();
-        const Language lang = language_for(now);
+        Language lang = language_for(now);
+        if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;
         if (lang != b->lang) {
             b->lang = lang;
             b->setup_done = false;

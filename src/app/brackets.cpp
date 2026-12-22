@@ -212,8 +212,10 @@ namespace {
 class Matcher {
 public:
     Matcher(const Editor &editor, Language lang, sptr_t caret) : e(editor), language(lang) {
+        const sptr_t end = e.send(SCI_GETLENGTH);
+        caret = std::min(caret, end);
         first = std::max<sptr_t>(0, caret - kFar);
-        last = std::min(e.send(SCI_GETLENGTH), caret + kFar);
+        last = std::min(end, caret + kFar);
         // Asked for in two parts, as the text has its gap at the caret after typing.
         left = reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, first, caret - first));
         middle = caret;

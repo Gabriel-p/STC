@@ -199,7 +199,9 @@ The recovery journal's metadata carries `format=1`. A reader keeps metadata with
 
 Startup writes `starting` with an attempt count through the same durable write as the journal, and clears it once the first frame is painted and the restored tabs' buffers have loaded or failed on two consecutive 200 ms checks, or after 10 s. One interrupted start makes the next skip the session; two make the next also leave the journals for later. A handler for SIGSEGV, SIGBUS, SIGFPE, SIGILL and SIGABRT runs on its own stack, writes a report with `backtrace_symbols_fd` from paths prepared at startup, and re-raises the signal. A `backtrace` call at startup loads the unwinder, so the handler does not allocate. The next start renames the report, mentions it, and adds source lines from `addr2line` on a background thread. A GLib log writer copies warnings and errors to `stc.log`, which rotates at 1 MiB.
 
-`[keys]` maps commands to keys rather than keys to commands, so a user line replaces a command's defaults, and a line with no valid key keeps the command's previous keys instead of leaving it unbound.
+`[keys]` maps commands to keys rather than keys to commands, so a user line replaces a command's defaults, and a line with no valid key keeps the command's previous keys instead of leaving it unbound. Since 0.7.1 the file is the whole truth: `Keymap::with_every_command` writes a line for each default, and a commented-out line unbinds its command. The two examples that older files held commented out are the exception, because their commands had those keys; they are replaced by real lines.
+
+Tables have a line styler of their own, as Markdown does (`Highlighter::table`), over a parser without GTK or Scintilla in `src/tools/csv.cpp`. Columns take ten colours in turn. A quote left open is the only state that passes from line to line, and only with `allow_newlines_in_fields`. Queries go to `python3 -I` with the standard `sqlite3` module, as a table in memory, so that nothing is linked or loaded for them at startup. The program reads fields separated by the ASCII unit and record separators, which leaves STC's parser as the only one that knows the file's format.
 
 Since 0.6.6 `settings.ini` is the only file the user edits; `session.ini`, `python.ini` and `latex.ini` in the state folder are STC's own records. A `keymap.ini` found at startup is merged as text, so comments survive, then written with the same atomic save as documents and renamed to `keymap.ini.bak` only after that write succeeds. Saving `settings.ini` in STC reloads both settings and keys.
 
@@ -216,7 +218,6 @@ The defaults follow the existing Linux setup. Start with a compact dark theme (M
 | Ctrl+Shift+B in Python | Insert `breakpoint()`. |
 | F4 / F5 | Fresh Python REPL / run file. |
 | Ctrl+F4 / Ctrl+F5 | Alternate bindings for a fresh REPL / run. |
-| Ctrl+Shift+Y | New Python file. |
 | F8 / Shift+F8 | Show diagnostics for the active file / jump to next diagnostic in that tab. |
 
 Until 0.6.8 some of these were an opt-in preset, "Preferences: Apply Personal Preset…". Since 0.6.9 they are the defaults and the command is gone; F6 and Shift+F6 step through results, because F4 opens a REPL.

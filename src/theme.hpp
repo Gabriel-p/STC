@@ -18,6 +18,9 @@ constexpr unsigned pink = 0xc695c6;     // Keywords.
 constexpr unsigned red = 0xec5f66;      // Constants, self, errors.
 constexpr unsigned coral = 0xf97b58;    // Operators.
 
+// The columns of a table, in turn: neighbours differ in hue and brightness.
+constexpr unsigned columns[10] = {blue, orange, green, pink, teal, red, ink, 0xe8dc79, 0xa593e0, 0xd6a77a};
+
 constexpr unsigned selection = 0x4d5b68;
 constexpr unsigned caret_line = 0x37404a;
 constexpr unsigned gutter = 0x848b95;

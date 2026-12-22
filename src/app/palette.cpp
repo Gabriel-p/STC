@@ -353,7 +353,7 @@ void Window::hide_palette(bool accept) {
         for (size_t i = 0; i < g.tabs.size(); ++i)
             if (g.tabs[i].buf.get() == palette_origin && g.active != static_cast<int>(i)) show(g, static_cast<int>(i));
     } else if (!accept && (moved_caret || showed) && g.shown && g.shown == palette_origin) {
-        g.view->edit.send(SCI_SETSELECTION, palette_saved.caret, palette_saved.anchor);
+        g.view->edit.select(palette_saved.caret, palette_saved.anchor);
         g.view->edit.send(SCI_SETFIRSTVISIBLELINE, palette_saved.line);
         g.view->edit.send(SCI_SETXOFFSET, palette_saved.x);
     }
@@ -473,7 +473,7 @@ void Window::filter_goto() {
     if (goto_kind != GotoKind::Files && palette_group && palette_group->shown == palette_origin && palette_origin) {
         // Leaving symbol or line mode: put the caret back first.
         Group &g = *palette_group;
-        g.view->edit.send(SCI_SETSELECTION, palette_saved.caret, palette_saved.anchor);
+        g.view->edit.select(palette_saved.caret, palette_saved.anchor);
         g.view->edit.send(SCI_SETFIRSTVISIBLELINE, palette_saved.line);
     }
     goto_kind = GotoKind::Files;

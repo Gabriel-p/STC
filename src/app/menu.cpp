@@ -140,7 +140,6 @@ void Window::build_menu() {
 
     top("File", [](MenuBuilder &m, GtkWidget *file) {
         m.item(file, "New File", "new_file");
-        m.item(file, "New Python File", "new_python_file");
         m.item(file, "Open…", "open_file");
         m.item(file, "Open Folder…", "open_folder");
         m.item(file, "Open Recent Folder…", "open_recent_folder");
@@ -232,7 +231,7 @@ void Window::build_menu() {
         m.item(view, "Zoom Out", "zoom_out");
         m.item(view, "Reset Zoom", "zoom_reset");
         GtkWidget *syntax = m.submenu(view, "Syntax");
-        for (const char *name : {"Python", "LaTeX", "BibTeX", "Plain text"}) {
+        for (const char *name : {"Python", "LaTeX", "BibTeX", "INI", "Markdown", "CSV", "Plain text"}) {
             std::string id = "syntax_";
             for (const char *c = name; *c; ++c) id += *c == ' ' ? '_' : static_cast<char>(g_ascii_tolower(*c));
             m.item(syntax, name, id);
@@ -287,6 +286,12 @@ void Window::build_menu() {
         m.item(python, "Install ty and Ruff…", "install_python_tools");
         m.item(python, "Restart Language Servers", "restart_language_servers");
         m.item(python, "Show Language Server Log", "language_server_log");
+        GtkWidget *table = m.submenu(tools, "CSV");
+        m.item(table, "Choose Separator…", "csv_separator");
+        m.item(table, "Align Columns", "csv_align");
+        m.item(table, "Shrink Columns", "csv_shrink");
+        m.item(table, "Check Rows", "csv_check");
+        m.item(table, "Query with SQL…", "csv_query");
         GtkWidget *latex = m.submenu(tools, "LaTeX");
         m.item(latex, "Build", "build");
         m.item(latex, "Cancel Build", "cancel_build");

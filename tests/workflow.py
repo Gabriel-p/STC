@@ -213,6 +213,27 @@ def hot_exit_and_session(v, home):
         (home / name).unlink(missing_ok=True)
 
 
+def shortened_file(v, home):
+    """A file that lost text between two sessions: the caret goes to its end, and typing works there."""
+    configure(home)
+    f = home / "short.py"
+    f.write_text("value = (1, 2)\n" * 20)
+    with start(v, home, [f], "short.py", fresh=True) as app:
+        v.key(CTRL, "End")
+        sleep(0.2)
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    f.write_text("x = 1\n")
+    with start(v, home, [], "short.py") as app:
+        app.wait("session restored=")
+        sleep(0.3)
+        type_text(v, "y = 2\n")
+        app.save()
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    assert f.read_text() == "x = 1\ny = 2\n", f.read_text()
+
+
 def editing_workflow(v, home):
     configure(
         home,
@@ -348,7 +369,7 @@ def view_cache(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        for test in (editing_workflow, view_cache, hot_exit_and_session, kill_during_save):
+        for test in (editing_workflow, view_cache, hot_exit_and_session, shortened_file, kill_during_save):
             print(test.__name__, flush=True)
             test(v, home)
         print("All workflow checks passed")

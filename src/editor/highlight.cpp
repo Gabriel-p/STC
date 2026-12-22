@@ -1,4 +1,5 @@
 #include "highlight.hpp"
+#include "../tools/csv.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -688,6 +689,7 @@ public:
     void SCI_METHOD Lex(Sci_PositionU start, Sci_Position length, int, IDocument *doc) override {
         if (length <= 0) return;
         if (language_ == Language::Markdown) return markdown(static_cast<Sci_Position>(start), length, doc);
+        if (language_ == Language::Csv) return table(static_cast<Sci_Position>(start), length, doc);
         Draft draft(doc, language_);
         const int before = start ? static_cast<unsigned char>(draft.StyleAt(static_cast<Sci_Position>(start) - 1)) : 0;
         base_->Lex(start, length, before, &draft);
@@ -711,7 +713,7 @@ public:
         doc->SetStyles(size, t.style.data());
     }
     void SCI_METHOD Fold(Sci_PositionU start, Sci_Position length, int style, IDocument *doc) override {
-        if (language_ == Language::Markdown) return;
+        if (language_ == Language::Markdown || language_ == Language::Csv) return;
         Draft draft(doc, language_);
         base_->Fold(start, length, plain_style(language_, style), &draft);
     }
@@ -724,10 +726,23 @@ public:
     const char *SCI_METHOD PropertyNames() override { return base_->PropertyNames(); }
     int SCI_METHOD PropertyType(const char *n) override { return base_->PropertyType(n); }
     const char *SCI_METHOD DescribeProperty(const char *n) override { return base_->DescribeProperty(n); }
-    Sci_Position SCI_METHOD PropertySet(const char *k, const char *v) override { return base_->PropertySet(k, v); }
+    Sci_Position SCI_METHOD PropertySet(const char *k, const char *v) override {
+        if (language_ != Language::Csv) return base_->PropertySet(k, v);
+        const std::string_view key = k;
+        if (key == "separator") dialect_.separator = v;
+        else if (key == "comment") dialect_.comment = v;
+        else if (key == "quoted") dialect_.quoted = *v == '1';
+        else if (key == "multiline") dialect_.multiline = *v == '1';
+        else return -1;
+        return 0;
+    }
     const char *SCI_METHOD DescribeWordListSets() override { return base_->DescribeWordListSets(); }
     Sci_Position SCI_METHOD WordListSet(int n, const char *w) override { return base_->WordListSet(n, w); }
-    void *SCI_METHOD PrivateCall(int o, void *p) override { return base_->PrivateCall(o, p); }
+    void *SCI_METHOD PrivateCall(int o, void *p) override {
+        if (language_ != Language::Csv || o != kCsvState) return base_->PrivateCall(o, p);
+        const auto line = reinterpret_cast<size_t>(p);
+        return reinterpret_cast<void *>(static_cast<uintptr_t>(line && line <= lines_.size() ? lines_[line - 1] : 0));
+    }
     int SCI_METHOD LineEndTypesSupported() override { return base_->LineEndTypesSupported(); }
     int SCI_METHOD AllocateSubStyles(int b, int n) override { return base_->AllocateSubStyles(b, n); }
     int SCI_METHOD SubStylesStart(int b) override { return base_->SubStylesStart(b); }
@@ -791,6 +806,38 @@ private:
         doc->StartStyling(from);
         doc->SetStyles(static_cast<Sci_Position>(size), style.data());
     }
+    // Fields in the colour of their column, each line on its own unless a quote is open.
+    void table(Sci_Position start, Sci_Position length, IDocument *doc) {
+        const Sci_Position line = doc->LineFromPosition(start), from = doc->LineStart(line);
+        const Sci_Position end = std::min(doc->Length(), doc->LineStart(doc->LineFromPosition(start + length - 1) + 1));
+        if (end <= from) return;
+        std::string text(static_cast<size_t>(end - from), '\0'), style(text.size(), '\0');
+        doc->GetCharRange(text.data(), from, end - from);
+        auto row = static_cast<size_t>(line);
+        if (lines_.size() < row) lines_.resize(row, 0);
+        const uint32_t packed = row ? lines_[row - 1] : 0;
+        csv::State state{packed >> 1, (packed & 1) != 0};
+        for (size_t at = 0; at < text.size(); ++row) {
+            const size_t stop = after_line(text, at);
+            std::string_view whole = std::string_view(text).substr(at, stop - at);
+            while (!whole.empty() && (whole.back() == '\n' || whole.back() == '\r')) whole.remove_suffix(1);
+            if (!state.open && dialect_.is_comment(whole)) {
+                std::fill_n(&style[at], whole.size(), static_cast<char>(ink_comment));
+                state = {};
+            } else {
+                std::fill_n(&style[at], whole.size(), static_cast<char>(ink_separator));
+                csv::split(whole, dialect_, state, fields_);
+                for (const csv::Field &f : fields_)
+                    std::fill_n(&style[at + f.begin], f.end - f.begin, static_cast<char>(csv_first + f.column % 10));
+            }
+            const uint32_t after = state.open ? state.column << 1 | 1 : 0;
+            if (row < lines_.size()) lines_[row] = after;
+            else lines_.push_back(after);
+            at = stop;
+        }
+        doc->StartStyling(from);
+        doc->SetStyles(static_cast<Sci_Position>(style.size()), style.data());
+    }
     static size_t after_line(const std::string &text, size_t at) {
         const size_t end = text.find_first_of("\r\n", at);
         if (end == std::string::npos) return text.size();
@@ -800,6 +847,8 @@ private:
     ILexer5 *base_;
     Language language_;
     std::vector<uint32_t> lines_;
+    csv::Dialect dialect_;  // Of a table.
+    std::vector<csv::Field> fields_;
 };
 }  // namespace
 

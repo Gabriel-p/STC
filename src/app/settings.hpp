@@ -9,6 +9,13 @@
 
 namespace stc {
 
+// A line of settings.ini.
+struct IniLine {
+    std::string text, section, key;  // key: also of a commented-out setting.
+    bool head = false, comment = false;
+};
+std::vector<IniLine> ini_lines(const std::string &text);
+
 struct Values {
     Look look;
     int tab_size = 4;
@@ -48,6 +55,14 @@ struct LatexPrefs {
     bool auto_complete = true;         // Lists after \cite{, \ref{ and \begin{.
 };
 
+// [CSV] tables.
+struct CsvPrefs {
+    bool autodetect = true;        // Tables in files of other kinds.
+    std::string comment_prefix = "#";
+    bool allow_newlines = false;   // Quoted fields may go on in the next line.
+    bool show_hover = true;
+};
+
 // User preferences from settings.ini. [editor] holds defaults and
 // [Python], [LaTeX], [BibTeX] or [Plain text] override them per language.
 struct Settings {
@@ -65,13 +80,15 @@ struct Settings {
     bool follow_file = true;  // Selects the file being edited in the side bar.
     PythonPrefs python;
     LatexPrefs latex;
+    CsvPrefs csv;
     std::string error;
 
     void load(const std::filesystem::path &file);
     const Values &get(Language language) const;
     static std::string template_text();
     // The text with every setting of the template that it lacks, each added at
-    // the end of its section with its comment and default. [keys] is left alone.
+    // the end of its section with its comment and default, and every default key.
+    // Lines about what is gone are left out.
     static std::string with_new_keys(const std::string &text, int &added);
 };
 

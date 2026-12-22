@@ -109,6 +109,7 @@ void Window::setup(Editor &e, Buffer *b) {
     }
     if (b->repl) spaces = false;  // Tab types a tab, as Python's prompt takes it.
     e.setup_document(b->lang, !b->reduced && !force_plain, b->eol, tab, spaces);
+    if (b->lang == Language::Csv && !b->reduced && !force_plain) csv_setup(e, b);
     e.send(SCI_SETREADONLY, b->preview);
     if (b->results) e.send(SCI_SETUNDOCOLLECTION, 0);
     if (b->from_journal) {
@@ -119,6 +120,19 @@ void Window::setup(Editor &e, Buffer *b) {
         update_tabs(b);
     }
     b->setup_done = true;
+}
+
+void Window::set_language(Buffer *b, Language lang) {
+    if (b->reduced) return message("Highlighting is off for large files.");
+    python_untrack(b);
+    b->lang = lang;
+    if (lang != Language::Csv) b->table_chosen = false;
+    b->setup_done = false;
+    with_doc(b, [&](Editor &e) { setup(e, b); });
+    for (auto &g : groups)
+        if (g->shown == b) apply_look(*g, false);
+    python_track(b);
+    refresh();
 }
 
 // Text without highlighting needs no room for styles, which would double it.
@@ -260,6 +274,7 @@ void Window::load(const BufferPtr &b) {
 
 void Window::loaded(const BufferPtr &b) {
     b->ready = true;
+    csv_recognize(b.get());
     bool shown = false;
     for (int pass = 0; pass < 2; ++pass) {
         for (auto &g : groups) {
@@ -433,7 +448,8 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
             }
             if (moved) {
                 python_untrack(b.get());
-                const Language lang = language_for(target);
+                Language lang = language_for(target);
+                if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;  // Its text is a table still.
                 if (lang != b->lang || b->untitled) {
                     b->lang = lang;
                     b->setup_done = false;
@@ -611,6 +627,7 @@ void Window::compare_with_disk(const BufferPtr &b) {
     copy->origin = b->path;
     copy->label = b->name() + " (on disk)";
     copy->lang = b->lang;
+    copy->table = b->table;
     copy->wrap = b->wrap;
     ensure_groups(2);
     const int other = focus == 0 ? 1 : 0;

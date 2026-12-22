@@ -30,6 +30,19 @@ constexpr int kNarrow = 420;        // Groups narrower than this show no overvie
 
 struct Span {
     sptr_t total = 1, rows = 1, first = 0, lines = 1;
+    sptr_t page = 1;  // Lines the editor has room for: `lines` shrinks as it scrolls past the end.
+
+    // The overview scrolls in proportion and reaches its end when the editor
+    // shows the last line. Scrolling past that moves only the shade.
+    bool scrolls() const { return total > rows && rows > page; }
+    double place(double line) const {  // Rows from the top of the overview to the shade.
+        if (!scrolls() || line > double(total - page)) return std::max(0.0, line - double(std::max<sptr_t>(0, total - rows)));
+        return line * double(rows - page) / double(total - page);
+    }
+    double line_at(double place) const {  // The other way around.
+        if (!scrolls() || place > double(rows - page)) return place + double(std::max<sptr_t>(0, total - rows));
+        return place * double(total - page) / double(rows - page);
+    }
 };
 
 // Document lines of the overview and of the editor's visible part.
@@ -42,6 +55,10 @@ Span measure(Group &g) {
     s.first = main.send(SCI_DOCLINEFROMVISIBLE, top);
     const sptr_t last = main.send(SCI_DOCLINEFROMVISIBLE, top + main.send(SCI_LINESONSCREEN));
     s.lines = std::max<sptr_t>(1, std::min(last, s.total) - s.first);
+    // With wrapped lines, as many as a screen has on average.
+    const sptr_t shown = main.send(SCI_VISIBLEFROMDOCLINE, s.total);
+    const double share = double(s.total) / double(std::max(s.total, shown));
+    s.page = std::clamp<sptr_t>(sptr_t(std::lround(double(main.send(SCI_LINESONSCREEN)) * share)), 1, s.total);
     return s;
 }
 
@@ -264,9 +281,10 @@ void Window::build_minimap(Group &g) {
         if (gr->index != w->focus) w->focus_group(gr->index);
         // Outside the shade, the clicked line moves to the middle first.
         if (ev->y < mm.shade_y || ev->y > mm.shade_y + mm.shade_h) w->minimap_scroll_to(*gr, ev->y, true);
+        const Span s = measure(*gr);
         mm.dragging = true;
         mm.drag_y = ev->y;
-        mm.drag_line = measure(*gr).first;
+        mm.drag_place = s.place(double(s.first));
         gtk_widget_queue_draw(mm.area);
         return true;
     }), grp);
@@ -278,12 +296,8 @@ void Window::build_minimap(Group &g) {
     g_signal_connect(m.area, "motion-notify-event", callback([](GtkWidget *, GdkEventMotion *ev, Group *gr) -> gboolean {
         Minimap &mm = *gr->map;
         if (!mm.dragging || !live(*gr)) return true;
-        // The shade moves (rows - lines) / (total - lines) as fast as the
-        // text below it, since the overview scrolls too.
-        const Span s = measure(*gr);
-        double per_line = 1.0 / kLine;
-        if (s.total > s.rows && s.rows > s.lines) per_line = double(s.total - s.lines) / (kLine * double(s.rows - s.lines));
-        scroll_main(*gr, double(mm.drag_line) + (ev->y - mm.drag_y) * per_line);
+        // The shade stays under the pointer.
+        scroll_main(*gr, measure(*gr).line_at(mm.drag_place + (ev->y - mm.drag_y) / kLine));
         return true;
     }), grp);
     g_signal_connect(m.area, "scroll-event", callback([](GtkWidget *, GdkEventScroll *ev, Group *gr) -> gboolean {
@@ -397,12 +411,8 @@ void Window::minimap_sync(Group &g, bool redraw) {
     double y = 0, h = 0;
     if (live(g)) {
         const Span s = measure(g);
-        sptr_t top = 0;
-        if (s.total > s.rows) {
-            // The overview scrolls in proportion, reaching its end with the editor's.
-            const sptr_t room = std::max<sptr_t>(1, s.total - s.lines);
-            top = std::clamp<sptr_t>(s.first * (s.total - s.rows) / room, 0, s.total - s.rows);
-        }
+        const sptr_t top = std::clamp<sptr_t>(s.first - sptr_t(std::lround(s.place(double(s.first)))), 0,
+                                              std::max<sptr_t>(0, s.total - s.rows));
         if (top != m.top) {
             m.top = top;
             redraw = true;

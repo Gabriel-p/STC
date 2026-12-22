@@ -11,6 +11,7 @@
 #include "project/fuzzy.hpp"
 #include "project/index.hpp"
 #include "project/search.hpp"
+#include "tools/csv.hpp"
 #include "tools/pydef.hpp"
 #include "tools/spell.hpp"
 
@@ -78,6 +79,11 @@ struct Buffer {
     bool latex_root_known = false;
     std::vector<SnippetField> fields;  // Snippet fields still to visit; the last is the exit.
     size_t field = 0;
+    // Tables (csv.cpp).
+    csv::Dialect table;         // How it is written, once known.
+    bool table_chosen = false;  // By you, so the session keeps it.
+    std::vector<std::string> table_names;  // Of the columns, as of this revision.
+    size_t table_columns = 0, table_named = SIZE_MAX;
     std::vector<uint64_t> spell_lines;  // Per line: a hash of the text as last checked, 0 if not.
     uint64_t spell_generation = 0;
     std::unique_ptr<Repl> repl;  // Set for a REPL tab (repl.cpp).
@@ -141,7 +147,7 @@ struct Minimap {
     bool narrow = false;    // The group is too narrow for an overview.
     guint narrow_idle = 0;
     double drag_y = 0;
-    sptr_t drag_line = 0;   // Editor's first document line when the drag began.
+    double drag_place = 0;  // Rows above the shade when the drag began.
     double wheel = 0;       // Unused smooth-scroll distance.
     // Colours of the editor's styles, read again when the language or look changes.
     Language lang = Language::Plain;
@@ -384,6 +390,7 @@ struct Window {
     void load(const BufferPtr &b);
     void loaded(const BufferPtr &b);
     void setup(Editor &e, Buffer *b);
+    void set_language(Buffer *b, Language lang);
     void forget(Buffer *b);
     void save(const BufferPtr &b, bool as = false);
     // text: save these bytes (a snapshot of an earlier revision) instead of the current text.
@@ -422,6 +429,10 @@ struct Window {
     void restart();
     void start_guard(std::vector<std::string> &notes);
     void start_guard_done();
+    // Writes what settings.ini lacks into it and returns what to tell the user.
+    // waits: whether its tab is in no state for that.
+    std::string complete_settings(bool *waits = nullptr);
+    void settings_after_update();
     void crash_reports(std::vector<std::string> &notes);
     std::string restart_target;  // Launch path of the build named by the last notice.
     guint start_guard_timer = 0;
@@ -887,6 +898,19 @@ struct Window {
     void spell_selected(Group &g, const SCNotification *n);
     void latex_loaded(Buffer *b);
     void latex_saved(Buffer *b);
+
+    // Tables (csv.cpp).
+    void csv_setup(Editor &e, Buffer *b);
+    void csv_recognize(Buffer *b);
+    std::string csv_field(Editor &e, Buffer *b, sptr_t pos, bool warn);
+    Buffer *csv_shown(bool change);
+    void csv_choose();
+    void csv_rewrite(bool align);
+    void csv_check();
+    void csv_query();
+    void csv_settings();
+    std::string csv_last_query;
+    bool csv_querying = false;
 
     // Minimap (minimap.cpp).
     bool minimap_visible = true, minimap_waiting = false;

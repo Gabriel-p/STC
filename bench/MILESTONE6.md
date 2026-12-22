@@ -426,3 +426,22 @@ Measured on 22 December 2026 in alternation with the 0.6.9 final `ea021821ce73`.
 A 1001 MiB text file opened in 5.9 s, with a peak of 2.2 GiB of memory and 1.2 GiB afterwards. Keys took 1.4–3 ms, the first one far from the last edit 0.2 s, and saving 4 s. Searching it for text that is not there took 28.8 s for four typed letters and Enter before `scan.cpp`, and under 1 s with it.
 
 The differences are within the spread between runs. For launch the median of the paired differences was +2.0 ms, and −1.5 ms for an earlier 0.7.0 build. Two timers that could run after the window was destroyed, one of the find bar and one of Go to File's preview, were found under load by the new tests and stopped. All suites and the Wayland tests passed on the final binary, and an AddressSanitizer build ran the bracket, encoding, window, project, editor, workflow, Python and LaTeX suites without memory errors. The binary is kept as `.local/ref/stc-0.7.0-fc09dfae91ae`.
+
+## 0.7.1 Tables, explicit settings and a steady minimap
+
+Seven requests from daily use; the seventh, Python completion, asked for a proposal and changed nothing. Tables show their columns in ten colours, with commands to line them up, check them and query them. `settings.ini` holds a line for every default key, and files from earlier versions are completed at the first start. Dragging the minimap past the last line made the text jump by up to 60 lines, because the number of visible lines, which the drag's scale depended on, shrank as the text scrolled past its end. The scale now uses the lines that fit, and `minimap_bottom` in `tests/window.py` fails with 0.7.0.
+
+Measured on 22 December 2026 in alternation with the 0.7.0-alpha release `7f7c31042f41`. The measured binary is `6ed28b6a48e3`; the final one, `aad041577fb2`, differs in how a line of spaces in a tab-separated file is treated and in a check of the caret's position, described below. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.1 p50 | 0.7.1 p95 | 0.7.0 p50 | 0.7.0 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.28–16.35 | 17.97–18.00 | 16.32–16.33 | 17.92–17.95 |
+| LaTeX edit | 1000 per run, 2 runs | 16.34 | 18.05–18.09 | 16.29–16.35 | 17.84–18.03 |
+| Tab switch | 100 per run, 2 runs | 14.0–14.5 | 17.3–17.4 | 14.7–14.8 | 17.7–17.9 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 136.0–139.6 | 155.1–155.6 | 137.1–138.7 | 152.0–154.7 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 138.0–139.1 | 154.0–156.1 | 138.6–139.1 | 154.1–158.0 |
+| Launch to first edit, no folder | 80 pairs | 147.0 | | 146.6 | |
+
+The differences are within the spread between runs. For launch the median of the paired differences was −0.1 ms; an earlier run of 40 pairs gave +2.1 ms.
+
+All suites and the Wayland tests passed on the final binary. An AddressSanitizer build ran the tables, window, editor, workflow and bracket suites, the unit checks and five of the beta tests. It found one error, also in 0.7.0: in a file that had become shorter since the last session, the remembered caret lay past the end of the text. Reading the brackets around it ran past the buffer, and typing did nothing. The position is now limited to the text, and `shortened_file` in `tests/workflow.py` fails without that. No memory error remained. The binary is kept as `.local/ref/stc-0.7.1-alpha-aad041577fb2`.

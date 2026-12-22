@@ -19,7 +19,10 @@ public:
     bool waiting() const { return !pending.empty(); }  // Inside a chord such as ctrl+k.
     std::string label(const std::string &command) const;
     const std::string &error() const { return problem; }
-    static const char *template_text();  // The [keys] section of a new settings.ini.
+    static std::string template_text();  // The [keys] section of a new settings.ini.
+    // The text of a settings.ini with a line in [keys] for every command that has
+    // default keys. `added` is the number of lines it did not have.
+    static std::string with_every_command(const std::string &text, int &added);
     // Up to 0.6.5 the keys had a file of their own, keymap.ini. Moves its lines
     // into settings.ini and renames it. Returns what to tell the user, if anything.
     static std::string move_into_settings(const std::filesystem::path &config_dir);
