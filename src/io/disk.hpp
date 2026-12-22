@@ -1,0 +1,72 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <ILoader.h>
+
+namespace stc {
+namespace fs = std::filesystem;
+
+// Identity of an on-disk version. Two stamps match when the inode, size and
+// modification time agree.
+struct Stamp {
+    bool exists = false;
+    uint64_t dev = 0, ino = 0, size = 0;
+    int64_t mtime_ns = 0;
+    uint32_t mode = 0, nlink = 0, uid = 0, gid = 0;
+
+    static Stamp of(const fs::path &path);
+    bool same(const Stamp &other) const;
+    std::string encode() const;
+    static Stamp decode(std::string_view text);
+};
+
+uint64_t fnv1a(std::string_view data, uint64_t hash = 1469598103934665603ull);
+bool write_all(int fd, std::string_view data);
+std::string describe_errno(int error);
+
+struct Indentation {
+    int tabs = -1;  // -1 unknown, 0 spaces, 1 tabs
+    int width = 0;  // 0 means use the configured width
+};
+Indentation detect_indentation(std::string_view text);
+
+// Reads a UTF-8 file into a detached Scintilla loader on a worker thread.
+// Ownership of the loader passes to the caller via take().
+struct LoadJob {
+    fs::path file;
+    Scintilla::ILoader *loader = nullptr;
+    bool bom = false, reduced = false, preview = false;
+    int eol = 0;
+    Indentation indent;
+    Stamp stamp;
+    std::string error;
+
+    LoadJob() = default;
+    LoadJob(const LoadJob &) = delete;
+    ~LoadJob();
+    void run();
+    void *take();
+};
+
+// Atomically replaces a file: sibling temporary file, flush, external-change
+// check, rename and directory flush. The original is untouched on failure.
+struct SaveJob {
+    enum Status { Ok, Conflict, Exists, HardLinked, Failed };
+    fs::path target;
+    std::string bytes;
+    Stamp expected;
+    bool overwrite = false, break_links = false;
+    Status status = Failed;
+    Stamp result;
+    fs::path written;
+    std::string error, warning;
+    void run();
+};
+
+// Records the process umask. Call once on the main thread before saving.
+void init_umask();
+
+}  // namespace stc

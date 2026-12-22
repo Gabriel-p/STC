@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""A deterministic language server for STC's tests.
+
+It speaks the protocol over stdio with UTF-16 positions unless FAKE_LSP_ENCODING
+says utf-8 and STC offers it. It applies STC's incremental changes to its own
+copy of each document, writes that copy to FAKE_LSP_DUMP after every change, and
+publishes one warning for each "TODO" with the document version. Organize imports
+renames the first TODO to DONE with a versioned edit. FAKE_LSP_DELAY_MS
+delays every reply and notification, as a slow server would.
+"""
+
+import json
+import os
+import queue
+import sys
+import threading
+import time
+
+ENCODING = os.environ.get("FAKE_LSP_ENCODING", "utf-16")
+DELAY = int(os.environ.get("FAKE_LSP_DELAY_MS", "0")) / 1000
+DUMP = os.environ.get("FAKE_LSP_DUMP")
+LOG = os.environ.get("FAKE_LSP_LOG")
+docs = {}  # uri -> [text, version]
+encoding = "utf-16"
+
+
+def log(*parts):
+    if LOG:
+        with open(LOG, "a") as f:
+            print(*parts, file=f)
+
+
+def read():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        line = line.strip()
+        if not line:
+            break
+        name, _, value = line.decode().partition(":")
+        if name.lower() == "content-length":
+            length = int(value)
+    return json.loads(sys.stdin.buffer.read(length))
+
+
+outbox = queue.Queue()
+
+
+def write(message):
+    body = json.dumps(message, ensure_ascii=False).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+
+
+def sender():
+    # Each message leaves DELAY after it was produced, in order, so a burst of
+    # edits is late by DELAY rather than by DELAY per message.
+    while True:
+        due, message = outbox.get()
+        time.sleep(max(0.0, due - time.monotonic()))
+        write(message)
+
+
+def send(message):
+    if DELAY:
+        outbox.put((time.monotonic() + DELAY, message))
+    else:
+        write(message)
+
+
+if DELAY:
+    threading.Thread(target=sender, daemon=True).start()
+
+
+def units(ch):
+    if encoding == "utf-8":
+        return len(ch.encode())
+    return 2 if ord(ch) > 0xFFFF else 1
+
+
+def line_starts(text):
+    starts = [0]
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\r" and i + 1 < len(text) and text[i + 1] == "\n":
+            i += 2
+            starts.append(i)
+            continue
+        i += 1
+        if c in "\r\n":
+            starts.append(i)
+    return starts
+
+
+def offset(text, position):
+    """Protocol position to a string index."""
+    starts = line_starts(text)
+    line = position["line"]
+    if line >= len(starts):
+        return len(text)
+    i = starts[line]
+    left = position["character"]
+    while left > 0 and i < len(text) and text[i] not in "\r\n":
+        left -= units(text[i])
+        i += 1
+    if left < 0:
+        raise ValueError(f"position {position} splits a character")
+    return i
+
+
+def position(text, index):
+    starts = line_starts(text)
+    line = max(i for i, s in enumerate(starts) if s <= index)
+    return {"line": line, "character": sum(units(c) for c in text[starts[line]:index])}
+
+
+def publish(uri):
+    text, version = docs[uri]
+    diagnostics = []
+    at = text.find("TODO")
+    while at >= 0:
+        diagnostics.append({
+            "range": {"start": position(text, at), "end": position(text, at + 4)},
+            "severity": 2, "code": "todo", "source": "fake", "message": "TODO left in the code",
+        })
+        at = text.find("TODO", at + 4)
+    send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+          "params": {"uri": uri, "version": version, "diagnostics": diagnostics}})
+
+
+def dump(uri):
+    if DUMP:
+        with open(DUMP, "w", encoding="utf-8", newline="") as f:
+            f.write(docs[uri][0])
+
+
+def main():
+    global encoding
+    while True:
+        m = read()
+        if m is None:
+            return
+        method, params = m.get("method"), m.get("params") or {}
+        log(method, json.dumps(params, ensure_ascii=False)[:300])
+        if "id" in m and method is None:
+            continue  # A reply to one of our requests.
+        if method == "initialize":
+            offered = params["capabilities"].get("general", {}).get("positionEncodings", ["utf-16"])
+            encoding = "utf-8" if ENCODING == "utf-8" and "utf-8" in offered else "utf-16"
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {
+                "serverInfo": {"name": "fake", "version": "1"},
+                "capabilities": {
+                    "positionEncoding": encoding,
+                    "textDocumentSync": {"openClose": True, "change": 2, "save": {}},
+                    "hoverProvider": True,
+                    "completionProvider": {"triggerCharacters": ["."]},
+                    "documentFormattingProvider": True,
+                    "definitionProvider": True,
+                    "codeActionProvider": True,
+                }}})
+        elif method == "textDocument/didOpen":
+            d = params["textDocument"]
+            docs[d["uri"]] = [d["text"], d["version"]]
+            dump(d["uri"])
+            publish(d["uri"])
+        elif method == "textDocument/didChange":
+            uri = params["textDocument"]["uri"]
+            text = docs[uri][0]
+            for change in params["contentChanges"]:
+                if "range" in change:
+                    a = offset(text, change["range"]["start"])
+                    b = offset(text, change["range"]["end"])
+                    text = text[:a] + change["text"] + text[b:]
+                else:
+                    text = change["text"]
+            docs[uri] = [text, params["textDocument"]["version"]]
+            dump(uri)
+            publish(uri)
+        elif method == "textDocument/didClose":
+            docs.pop(params["textDocument"]["uri"], None)
+        elif method == "textDocument/hover":
+            p = params["position"]
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {
+                "contents": {"kind": "markdown", "value": f"**fake** hover at {p['line']}:{p['character']}"}}})
+        elif method == "textDocument/completion":
+            send({"jsonrpc": "2.0", "id": m["id"], "result": [
+                {"label": "fake_alpha", "sortText": "1"}, {"label": "fake_beta", "sortText": "2"},
+                {"label": "_private", "sortText": "0"}]})
+        elif method == "textDocument/formatting":
+            # Removes trailing spaces, as a formatter would.
+            uri = params["textDocument"]["uri"]
+            text = docs[uri][0]
+            edits = []
+            starts = line_starts(text) + [len(text) + 1]
+            for i in range(len(starts) - 1):
+                line = text[starts[i]:starts[i + 1]].rstrip("\r\n")
+                stripped = line.rstrip(" ")
+                if stripped != line:
+                    a, b = starts[i] + len(stripped), starts[i] + len(line)
+                    edits.append({"range": {"start": position(text, a), "end": position(text, b)}, "newText": ""})
+            send({"jsonrpc": "2.0", "id": m["id"], "result": edits})
+        elif method == "textDocument/definition":
+            send({"jsonrpc": "2.0", "id": m["id"], "result": None})
+        elif method == "textDocument/codeAction":
+            # "Organize imports" renames the first TODO to DONE, with a versioned edit.
+            uri = params["textDocument"]["uri"]
+            text, version = docs[uri]
+            at = text.find("TODO")
+            actions = []
+            if "source.organizeImports" in params["context"].get("only", []) and at >= 0:
+                edit = {"range": {"start": position(text, at), "end": position(text, at + 4)}, "newText": "DONE"}
+                actions.append({"title": "Organize imports", "kind": "source.organizeImports", "edit": {
+                    "documentChanges": [{"textDocument": {"uri": uri, "version": version}, "edits": [edit]}]}})
+            send({"jsonrpc": "2.0", "id": m["id"], "result": actions})
+        elif method == "shutdown":
+            send({"jsonrpc": "2.0", "id": m["id"], "result": None})
+        elif method == "exit":
+            return
+        elif "id" in m:
+            send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "unsupported"}})
+
+
+if __name__ == "__main__":
+    main()

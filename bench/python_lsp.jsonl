@@ -1,0 +1,8 @@
+{"server": "ty", "first_ms": 314.876, "edit_ms": [28.937, 68.872, 44.688], "completion_ms": [79.616, 15.415, 9.424], "sync": 2, "initial_codes": ["missing-attribute", "invalid-assignment"]}
+{"server": "pyright", "first_ms": 9692.959, "edit_ms": [4042.664, 3135.57, 2852.579], "completion_ms": [322.034, 264.352, 301.737], "sync": 2, "initial_codes": ["reportAttributeAccessIssue", "reportAssignmentType"]}
+{"server": "pyright", "first_ms": 8889.712, "edit_ms": [3466.746, 3051.429, 4072.961], "completion_ms": [326.159, 321.674, 411.808], "sync": 2, "initial_codes": ["reportAttributeAccessIssue", "reportAssignmentType"]}
+{"server": "ty", "first_ms": 365.321, "edit_ms": [33.98, 69.439, 93.899], "completion_ms": [114.822, 14.493, 19.032], "sync": 2, "initial_codes": ["missing-attribute", "invalid-assignment"]}
+{"server": "ty", "first_ms": 492.565, "edit_ms": [37.548, 76.063, 79.789], "completion_ms": [114.93, 17.586, 12.115], "sync": 2, "initial_codes": ["missing-attribute", "invalid-assignment"]}
+{"server": "pyright", "first_ms": 11750.876, "edit_ms": [3865.651, 3989.457, 3347.749], "completion_ms": [364.737, 281.872, 286.815], "sync": 2, "initial_codes": ["reportAttributeAccessIssue", "reportAssignmentType"]}
+{"server": "pyright", "first_ms": 9452.608, "edit_ms": [3989.952, 3808.525, 3252.649], "completion_ms": [464.608, 308.794, 316.825], "sync": 2, "initial_codes": ["reportAttributeAccessIssue", "reportAssignmentType"]}
+{"server": "ty", "first_ms": 316.54, "edit_ms": [28.974, 31.876, 53.618], "completion_ms": [85.928, 14.23, 16.676], "sync": 2, "initial_codes": ["missing-attribute", "invalid-assignment"]}

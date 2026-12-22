@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- STC's own icon: a page of code with a caret. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f4a63"/>
+      <stop offset="1" stop-color="#1b2a3a"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="22" fill="url(#bg)"/>
+  <rect x="8.5" y="8.5" width="111" height="111" rx="21.5" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+  <rect x="26" y="32" width="18" height="8" rx="4" fill="#7fc8b8"/>
+  <rect x="50" y="32" width="44" height="8" rx="4" fill="#d9e3ec"/>
+  <rect x="38" y="50" width="30" height="8" rx="4" fill="#e5b96f"/>
+  <rect x="74" y="50" width="22" height="8" rx="4" fill="#d9e3ec"/>
+  <rect x="38" y="68" width="40" height="8" rx="4" fill="#d9e3ec"/>
+  <rect x="26" y="86" width="26" height="8" rx="4" fill="#9fb6e8"/>
+  <rect x="58" y="82" width="6" height="16" rx="2" fill="#ffffff"/>
+</svg>

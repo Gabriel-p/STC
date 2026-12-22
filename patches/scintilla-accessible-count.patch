@@ -1,0 +1,81 @@
+--- a/gtk/ScintillaGTKAccessible.cxx	2026-12-21 20:12:40.537758735 -0300
++++ b/gtk/ScintillaGTKAccessible.cxx	2026-12-21 20:12:40.555525634 -0300
+@@ -139,6 +139,36 @@
+ using namespace Scintilla;
+ using namespace Scintilla::Internal;
+ 
++namespace {
++
++// STC patch: Document::CountCharacters steps through every character, which
++// made each SetDocPointer, insertion and deletion cost about 25 to 50 ns per
++// byte in every view while an accessible exists. In UTF-8, count the bytes
++// that start a character on each side of the gap instead; this neither
++// allocates nor moves the gap.
++Sci::Position CharacterCount(Document *doc, Sci::Position from, Sci::Position to) {
++	if (doc->dbcsCodePage != CpUtf8)
++		return doc->CountCharacters(from, to);
++	const Sci::Position gap = std::clamp(doc->GapPosition(), from, to);
++	Sci::Position count = 0;
++	const auto add = [&](Sci::Position start, Sci::Position size) {
++		if (size <= 0)
++			return;
++		const unsigned char *bytes = reinterpret_cast<const unsigned char *>(doc->RangePointer(start, size));
++		for (Sci::Position i = 0; i < size; i++)
++			count += (bytes[i] & 0xC0) != 0x80;
++	};
++	add(from, gap - from);
++	add(gap, to - gap);
++	return count;
++}
++
++Sci::Position CharacterCount(Document *doc) {
++	return CharacterCount(doc, 0, doc->Length());
++}
++
++}
++
+ struct ScintillaObjectAccessiblePrivate {
+ 	ScintillaGTKAccessible *pscin;
+ };
+@@ -437,7 +467,7 @@
+ }
+ 
+ gint ScintillaGTKAccessible::GetCharacterCount() {
+-	return sci->pdoc->CountCharacters(0, sci->pdoc->Length());
++	return CharacterCount(sci->pdoc);
+ }
+ 
+ gint ScintillaGTKAccessible::GetCaretOffset() {
+@@ -843,14 +873,14 @@
+ 	}
+ 
+ 	if (oldDoc) {
+-		int charLength = oldDoc->CountCharacters(0, oldDoc->Length());
++		int charLength = CharacterCount(oldDoc);
+ 		g_signal_emit_by_name(accessible, "text-changed::delete", 0, charLength);
+ 	}
+ 
+ 	if (newDoc) {
+ 		PLATFORM_ASSERT(newDoc == sci->pdoc);
+ 
+-		int charLength = newDoc->CountCharacters(0, newDoc->Length());
++		int charLength = CharacterCount(newDoc);
+ 		g_signal_emit_by_name(accessible, "text-changed::insert", 0, charLength);
+ 
+ 		if ((oldDoc ? oldDoc->IsReadOnly() : false) != newDoc->IsReadOnly()) {
+@@ -887,13 +917,13 @@
+ 		case Notification::Modified: {
+ 			if (FlagSet(nt->modificationType, ModificationFlags::InsertText)) {
+ 				int startChar = CharacterOffsetFromByteOffset(nt->position);
+-				int lengthChar = sci->pdoc->CountCharacters(nt->position, nt->position + nt->length);
++				int lengthChar = CharacterCount(sci->pdoc, nt->position, nt->position + nt->length);
+ 				g_signal_emit_by_name(accessible, "text-changed::insert", startChar, lengthChar);
+ 				UpdateCursor();
+ 			}
+ 			if (FlagSet(nt->modificationType, ModificationFlags::BeforeDelete)) {
+ 				int startChar = CharacterOffsetFromByteOffset(nt->position);
+-				int lengthChar = sci->pdoc->CountCharacters(nt->position, nt->position + nt->length);
++				int lengthChar = CharacterCount(sci->pdoc, nt->position, nt->position + nt->length);
+ 				g_signal_emit_by_name(accessible, "text-changed::delete", startChar, lengthChar);
+ 			}
+ 			if (FlagSet(nt->modificationType, ModificationFlags::DeleteText)) {

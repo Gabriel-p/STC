@@ -1,0 +1,27 @@
+--- a/src/Editor.cxx	2026-12-22 08:13:16.734255864 -0300
++++ b/src/Editor.cxx	2026-12-22 08:13:16.754060059 -0300
+@@ -1020,6 +1020,10 @@
+ 
+ void Editor::HorizontalScrollTo(int xPos) {
+ 	//Platform::DebugPrintf("HorizontalScroll %d\n", xPos);
++	// STC patch: a touchpad or a tilting wheel scrolled past the widest line
++	// without limit, and the scroll bar followed.
++	const int widest = std::max(0, scrollWidth - static_cast<int>(GetTextRectangle().Width()));
++	xPos = std::min(xPos, std::max(widest, xOffset));
+ 	if (xPos < 0)
+ 		xPos = 0;
+ 	if (!Wrapping() && (xOffset != xPos)) {
+@@ -1424,6 +1428,13 @@
+ 				newXY.xOffset = std::min(newXY.xOffset, maxOffset);
+ 			}
+ 		}
++		// STC patch: the margin kept beside the caret ends where the text does,
++		// so the view goes past the widest line only as far as the caret needs.
++		const int widest = std::max(0, scrollWidth - static_cast<int>(rcClient.Width()));
++		if (newXY.xOffset > widest) {
++			const int needed = static_cast<int>(pt.x + xOffset - rcClient.right) + 2;
++			newXY.xOffset = std::min(newXY.xOffset, std::max(widest, needed));
++		}
+ 		if (newXY.xOffset < 0) {
+ 			newXY.xOffset = 0;
+ 		}

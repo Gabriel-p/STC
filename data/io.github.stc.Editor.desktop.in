@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=STC
+GenericName=Text Editor
+Comment=Fast editor for Python and LaTeX
+Exec=@BIN@ %F
+TryExec=@BIN@
+Icon=io.github.stc.Editor
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.stc.Editor
+Categories=Development;TextEditor;
+Keywords=Python;LaTeX;TeX;Editor;Code;
+MimeType=text/plain;text/x-python;text/x-python3;text/x-tex;text/x-bibtex;
+Actions=new-instance;
+
+[Desktop Action new-instance]
+Name=New Separate Window
+Exec=@BIN@ --new-instance

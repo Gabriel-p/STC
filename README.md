@@ -1,0 +1,160 @@
+<div align="center">
+
+<img src="data/io.github.stc.Editor.svg" width="112" alt="STC's icon">
+
+# STC
+
+**A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
+
+![Version 0.6.9](https://img.shields.io/badge/version-0.6.9-3f9c8f)
+![Status: beta](https://img.shields.io/badge/status-beta-f9ae58)
+![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
+![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
+[![License: MIT](https://img.shields.io/badge/license-MIT-99c794)](LICENSE)
+
+[Install](#install) · [Features](#features) · [Speed](#speed) · [Shortcuts](#shortcuts) · [Documentation](#documentation)
+
+</div>
+
+![STC editing a Python file, with a definition card open and the program's output in a pane below](docs/images/python.png)
+
+STC starts in about 0.15 seconds, opens a 10 MiB source file just as quickly, and uses about 24 MiB of memory with a small file open. It is written in C++ on [Scintilla](https://www.scintilla.org/) and GTK, with no browser engine inside. Type checking, linting and LaTeX builds run in separate processes, so typing never waits for them.
+
+## Features
+
+### Python
+
+- **Types, completion and navigation** from [ty](https://docs.astral.sh/ty/) (or Pyright), and **linting and quick fixes** from [Ruff](https://docs.astral.sh/ruff/).
+- **Saving sorts the imports and formats the file**, or says why it could not.
+- **Rest the pointer on a name** to see its definition, arguments and documentation.
+- **F5 runs the file in a tab**, F4 opens a prompt, and tracebacks are clickable.
+- **Finds the right interpreter**: the project's `.venv`, conda, virtualenvs or uv.
+
+### LaTeX
+
+- **Ctrl+B builds the whole document** with latexmk, whichever chapter you are in, and underlines errors where they happened.
+- **Jump between source and PDF** with SyncTeX, in Okular or zathura.
+- **Completes citations, labels and environments** from your own `.bib` and `.tex` files.
+- **Spellchecks the prose** and skips commands, maths and citation keys.
+
+![Completing a citation with the authors, years and titles from the bibliography](docs/images/latex.png)
+
+### Editing
+
+- **Multiple cursors, Go to File and a command palette**, on the keys Sublime Text users know.
+- **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
+- **A minimap** that marks the selection, search matches and problems.
+- **Marks beside changed lines**, compared with git.
+- **Markdown** on a light page of its own, with highlighted code blocks.
+
+### Your work is safe
+
+- **Unsaved text survives** closing the window, a crash or a `kill -9`. It is journaled within a second of typing.
+- **Saves are atomic**: a crash leaves the old file or the new one, never half of each.
+- **A project's own tools run only after you allow them**, so opening a cloned repository does not run its code.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/find-in-files.png" alt="Find in Files results grouped by file"><br><b>Find in Files</b> across the project or any folder</td>
+<td width="50%"><img src="docs/images/command-palette.png" alt="The command palette listing Python commands and their keys"><br><b>Command palette</b> with every command and its keys</td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/images/markdown.png" alt="A Markdown file with headings, a table, a code block and a task list"><br><b>Markdown</b> with highlighted code, tables and task lists</td>
+</tr>
+</table>
+
+## Speed
+
+Speed is the reason STC exists, so every release is timed against the one before it. This is version 0.6 beside Sublime Text 4 (build 4215) on the same 2012 laptop, a Core i7-3635QM. Times are 95th percentiles in milliseconds, so lower is better:
+
+| | STC | Sublime Text |
+| --- | ---: | ---: |
+| Launch to the first typed character | **168** | 457 |
+| Open a 10 MiB Python file and type | **147** | 4682 |
+| Open a 10 MiB LaTeX file and type | **138** | 2464 |
+| Narrow a search over 50,000 file names | **12.5** | 24.8 |
+| Switch tabs | **16.5** | 25.8 |
+| Type a character in Python | **17.9** | 19.0 |
+| Memory when idle, editor process | **24 MiB** | 73 MiB |
+
+Both ran with clean profiles on a virtual X display, without third-party plugins or language servers. Sublime's launch, open, file search and memory figures were taken a day before STC's; the others in the same session. STC draws the visible part of a large file first and styles the rest later. It does not win everywhere: with every processor busy, Sublime's file search is faster. The [full report](bench/MILESTONE6.md) has the method, the loaded runs and the exceptions, and the [harness](bench/RUN.md) is here to repeat them.
+
+## Install
+
+STC is built from source. On Ubuntu 24.04 and its relatives:
+
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config libgtk-3-dev curl patch
+git clone https://github.com/Gabriel-p/STC.git
+cd STC
+./install.sh
+```
+
+This downloads Scintilla and Lexilla, checks their checksums, builds STC and installs it into `~/.local` with a menu entry. No root access is needed after the first line. To try it without installing, run `./build.sh` and then `./stc`.
+
+```sh
+~/.local/lib/stc/current/install.sh --rollback   # Return to the version before
+~/.local/lib/stc/current/install.sh --uninstall  # Remove it, keeping your settings
+```
+
+STC works without any of these, and picks them up when they are there:
+
+| For | Install |
+| --- | --- |
+| Python types, linting and formatting | ty and Ruff: run "Python: Install ty and Ruff…" in STC, or `uv tool install ty` and `uv tool install ruff` |
+| Building LaTeX | TeX Live with `latexmk` |
+| Jumping between source and PDF | Okular or zathura |
+| Spellchecking | Enchant 2 and a Hunspell dictionary, such as `hunspell-en-us` |
+
+Other distributions with GTK 3, CMake 3.20 and a C++20 compiler should work, but only Ubuntu 24.04-based x86-64 systems have been tested.
+
+## Getting started
+
+```sh
+stc ~/project                 # Open a folder
+stc notes.tex:40:3            # Open a file at line 40, column 3
+stc examples/orbit.py         # Try the examples, then press F5
+```
+
+Everything is set in one file, `~/.config/stc/settings.ini`, which the gear button opens with each option explained. Saving it applies the changes.
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+Shift+P | Command palette |
+| Ctrl+P | Go to a file, `@symbol` or `:line` |
+| Ctrl+D / Alt+F3 | Select the next match / all matches |
+| Ctrl+Shift+L | One cursor on each selected line |
+| Ctrl+Shift+F, then F6 | Find in files, then step through the results |
+| Ctrl+K, then Ctrl+arrow | New pane on that side |
+| F12 / Shift+F12 | Go to definition / find references |
+| F8 / Ctrl+. | List the problems / quick fix |
+| F5 / F4 | Run the Python file / open a Python prompt |
+| Ctrl+B / Ctrl+Alt+J | Build the LaTeX document / show this line in the PDF |
+
+Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more.
+
+## Documentation
+
+- [Guide](docs/GUIDE.md): how each part of STC behaves
+- [Configuration](docs/CONFIGURATION.md): every setting, command and file location
+- [Changelog](CHANGELOG.md)
+- [Development](docs/DEVELOPMENT.md): building, testing and the source layout
+- [Design](docs/DESIGN.md): how it works inside, and why
+
+## Status
+
+STC is a young project in beta. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 128 MiB and text that is not UTF-8 do not open.
+
+Bug reports are welcome. "STC: About" shows the version, and crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
+
+## Credits
+
+STC builds on [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It includes the [JetBrains Mono](https://www.jetbrains.com/lp/mono/) font, icons from [FileIcons](https://github.com/braver/FileIcons) and Markdown colours from [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing). Their licenses are in [THIRD_PARTY.txt](THIRD_PARTY.txt).
+
+STC is an independent project. It is not affiliated with or endorsed by Sublime HQ, and contains none of Sublime Text's code. Sublime Text is a trademark of its owner.
+
+## License
+
+[MIT](LICENSE)

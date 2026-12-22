@@ -1,0 +1,72 @@
+# Changelog
+
+Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
+
+## 0.6.9 · 22 December 2026
+
+- Saving a Python file also sorts its imports (`sort_imports_on_save`).
+- Formatting on save, F4 for a Python prompt, F6 to step through results and Ctrl+Shift+Y for a new Python file are defaults. The "Apply Personal Preset" command is gone.
+- Find in Files has Find, Where and Replace rows, and its results have a minimap.
+- The side bar follows the file being edited (`follow_file`) and has its own `font_size`.
+- Markdown is highlighted, on a light page.
+- Moving through the list of problems moves the text to each one.
+- Fixed: blurred text in the find fields under some desktop themes, a current match too pale to read, and a missing icon in About.
+
+## 0.6.8 · 22 December 2026
+
+- Several folders in one project.
+- Marks beside lines that differ from git.
+- File icons, and the computer's processor and memory use, in the side bar.
+- A save that could not format says why, and STC can install ty and Ruff.
+
+## 0.6.7 · 22 December 2026
+
+- Files dropped from a file manager open in the pane under the pointer.
+- The other occurrences of a double-clicked word are marked.
+- The horizontal scrollbar ends at the widest line.
+- Hidden files can be left out of the side bar.
+
+## 0.6.6 · 21 December 2026
+
+- The Mariana colours.
+- Settings and keys in one file, `settings.ini`.
+- A card with the definition and documentation of the name under the pointer.
+- Find in Files searches folders outside the project and shows lines of context.
+
+## 0.6.5 · 21 December 2026
+
+- Python runs and prompts open in editor tabs instead of a terminal panel.
+- `python_venv_path`, and a search for the nearest `.venv` above the file.
+
+## 0.6.4 · 21 December 2026
+
+- Tabs can be dragged within and between panes, and unsaved ones are underlined.
+- Fixed: a crash on clicking after quick pane changes with the ibus input method.
+
+## 0.6.3 · 21 December 2026
+
+- Panes as in the Origami package, a side bar that browses the disk and has a right-click menu, and an About dialog.
+
+## 0.6.2 · 21 December 2026
+
+- The minimap marks the selection, search matches and problems.
+
+## 0.6.1 · 21 December 2026
+
+- A menu bar, a gear button, a minimap, and JetBrains Mono as the editor font.
+
+## 0.6 · 21 December 2026
+
+- An installer with rollback, restart into a new build without losing unsaved text, crash reports, and documented configuration.
+
+## 0.5 · 21 December 2026
+
+- LaTeX: main document detection, latexmk builds, SyncTeX, completion, snippets and spellchecking.
+
+## 0.4 · 20 December 2026
+
+- Python: ty, Pyright and Ruff, interpreter selection, and runs with clickable tracebacks.
+
+## Before 0.4 · 20 December 2026
+
+- The engine, everyday editing, safe saves, crash recovery, sessions, project navigation and Find in Files.

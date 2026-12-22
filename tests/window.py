@@ -1,0 +1,1349 @@
+"""STC 0.6.1 to 0.6.9 window: menu bar, settings button, side bar, minimap and its marks, panes, tabs and font.
+
+Run with `python3 tests/window.py [test ...]`. Each test starts STC in a private
+X server and home, drives it with XTest and reads its STC_TRACE lines.
+"""
+
+import re
+import shutil
+import subprocess as sp
+import sys
+from pathlib import Path
+
+from editor import CTRL, desktop, sleep, wait_for
+from project import command, latencies, p95
+from python import FAKE, python_settings
+from workflow import ALT, SHIFT, configure, start, type_text
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+import display  # noqa: E402
+
+LONG = "".join(f"value_{i} = {i}  # line {i} of a file long enough to scroll\n" for i in range(600))
+
+
+def geometry(v, title):
+    """The window's width and height."""
+    window = display.wait_window(v, title)
+    out = sp.check_output(["xwininfo", "-id", str(window)], env=v.env, text=True)
+    width = int(re.search(r"Width: (\d+)", out).group(1))
+    height = int(re.search(r"Height: (\d+)", out).group(1))
+    return width, height
+
+
+def first_line(app):
+    found = re.findall(r"minimap group=0 first=(\d+) top=(\d+)", app.text())
+    return int(found[-1][0]) if found else 0
+
+
+def defaults(v, home):
+    """A fresh start shows the menu, the side bar on the left and a minimap, in JetBrains Mono."""
+    configure(home)
+    (home / "long.py").write_text(LONG)
+    with start(v, home, [home / "long.py"], "long.py", fresh=True) as app:
+        app.wait("fonts added=3")
+        app.wait("editor font JetBrains Mono")
+        app.wait("sidebar shown")
+        app.wait("sidebar side=left")
+        app.wait("menus filled")
+        assert "menu names an unknown command" not in app.text(), app.text()
+        assert "menu hidden" not in app.text()
+        app.wait("minimap group=0 long.py at")
+        x, y, w, h = map(int, re.findall(r"minimap group=0 long\.py at x=(\d+) y=(\d+) w=(\d+) h=(\d+)", app.text())[-1])
+        assert w == 110 and h > 300, (w, h)
+        # A click low in the overview brings that part of the file into view.
+        v.click(x + w // 2, y + h - 20)
+        wait_for(lambda: first_line(app) > 100, lambda: f"no scroll:\n{app.text()[-2000:]}")
+        clicked = first_line(app)
+        # Dragging the shade up scrolls back toward the top.
+        shade = [int(n) for n in re.findall(r"minimap group=0 first=\d+ top=\d+ shade=(\d+)\+", app.text())][-1]
+        v.move(x + w // 2, y + shade + 4)
+        display.button(v.d, 1, 1, 0)
+        for step in range(1, 11):
+            v.move(x + w // 2, y + shade + 4 - step * 15)
+            sleep(0.03)
+        display.button(v.d, 1, 0, 0)
+        display.sync(v.d, 0)
+        wait_for(lambda: first_line(app) < clicked - 20, lambda: f"no drag:\n{app.text()[-2000:]}")
+        dragged = first_line(app)
+        # The wheel over the overview scrolls the text.
+        v.move(x + w // 2, y + 40)
+        for _ in range(3):
+            v.click(x + w // 2, y + 40, which=5)
+            sleep(0.05)
+        wait_for(lambda: first_line(app) >= dragged + 3, lambda: f"no wheel scroll:\n{app.text()[-2000:]}")
+        # The scrollbar is right of the overview, at the window's edge, and scrolls the text.
+        width, _ = geometry(v, "long.py")
+        assert x + w <= width - 6, (x, w, width)
+        v.click(width - 4, y + h - 8)
+        wait_for(lambda: first_line(app) > 450, lambda: f"no scrollbar scroll:\n{app.text()[-2000:]}")
+        v.click(width - 4, y + 4)
+        wait_for(lambda: first_line(app) < 50, lambda: f"no scrollbar scroll up:\n{app.text()[-2000:]}")
+        # Typing with the overview shown.
+        v.key(CTRL, "End")
+        sleep(0.3)
+        since = len(app.text())
+        for ch in "typed_with_minimap = 1\n" * 3:
+            type_text(v, ch)  # One key at a time, so each is its own frame.
+        sleep(0.4)
+        times = latencies(app.text(), since)
+        print(f"defaults: click to line {clicked}, drag to {dragged}, scrollbar right of the overview; typing p95 {p95(times):.1f} ms over {len(times)} keys")
+
+
+def empty_group(v, home):
+    """Typing or pasting after closing the last tab starts a new file, as in Sublime."""
+    configure(home)
+    (home / "a.py").write_text("print('a')\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")  # The overview is made once typing pauses.
+        v.key(CTRL, "w")
+        app.wait("minimap group=0 (none)")
+        sleep(0.3)
+        type_text(v, "hello")
+        app.wait("typed into empty group 0")
+        assert app.text().count("typed into empty group") == 1, app.text()
+        assert app.clipboard() == b"hello", app.clipboard()
+    print("empty_group: typing into an empty group made an untitled tab with the text")
+
+
+def panes(v, home):
+    """New panes follow Origami: they split the focused pane, start with an empty tab and keep the focus."""
+    configure(home, "hot_exit=true\n")
+    (home / "a.py").write_text("print('a')\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        v.key(CTRL, "k")
+        v.key(CTRL, "Right")
+        app.wait("pane created group=1 right of group=0")
+        app.wait("new file group=1 tabs=1")
+        app.wait("layout h0.500(g0,g1) groups=2")
+        sleep(0.3)
+        display.wait_window(v, "a.py")  # The focus stays.
+        v.key(CTRL, "k")
+        v.key("Right")  # Go to the pane on the right, which exists.
+        display.wait_window(v, "untitled")
+        v.key(CTRL, "k")
+        v.key("Left")
+        display.wait_window(v, "a.py")
+        v.key(CTRL, "k")
+        v.key(CTRL, "Down")
+        app.wait("pane created group=2 down of group=0")
+        app.wait("layout h0.500(v0.500(g0,g2),g1) groups=3")
+        sleep(0.3)
+        v.key(CTRL, "k")
+        v.key("Down")
+        display.wait_window(v, "untitled")
+        v.key(CTRL, "k")
+        v.key("Up")
+        display.wait_window(v, "a.py")
+        assert app.text().count("pane created") == 2, app.text()
+        # Close the pane below: the right one is still there.
+        v.key(CTRL, "k")
+        v.key(CTRL, SHIFT, "Down")
+        app.wait("layout h0.500(g0,g1) groups=2", count=2)
+        command(v, "layout close pane")
+        app.wait("layout g0 groups=1")
+        # The tabs joined the remaining pane; no file was carried into the new ones.
+        assert app.text().count("new file group=") == 2, app.text()
+        sleep(0.3)
+        display.wait_window(v, "a.py")
+        # Right-click a tab: Move to New Pane Right puts the file in a new pane.
+        # The panes merged into the right one, so a.py is its second tab.
+        v.click(400, 45, which=3)
+        app.wait("tab menu group=0 tab=1")
+        for key in ("Down", "Down", "Down", "Return"):
+            v.key(key)
+            sleep(0.1)
+        app.wait("pane created group=1 right of group=0", count=2)
+        app.wait("layout h0.500(g0,g1) groups=2", count=3)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="a.py") as app:
+        app.wait("layout h0.500(g0,g1) groups=2")
+        app.wait("session restored=")
+        sleep(0.8)
+        # The left pane had only an untitled tab without text: it stays empty.
+        assert "new file" not in app.text(), app.text()
+        v.key(CTRL, "w")  # Now both are.
+        display.wait_window(v, "STC")
+        sleep(0.8)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home) as app:
+        app.wait("layout h0.500(g0,g1) groups=2")
+        app.wait("session restored=")
+        sleep(0.8)
+        assert "new file" not in app.text(), app.text()
+        v.click(500, 400)
+        sleep(0.2)
+        type_text(v, "hi")
+        app.wait("typed into empty group 0")
+    print("panes: Origami new, go to and close pane, empty new tabs, tab menu and session restore, empty panes stay empty")
+
+
+def presets(v, home):
+    """Groups added by Ctrl+number or the Alt+Shift layout keys start with an empty tab too."""
+    configure(home)
+    (home / "a.py").write_text("print('a')\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        v.key(CTRL, "3")
+        app.wait("new file group=1 tabs=1")
+        app.wait("new file group=2 tabs=1")
+        app.wait("groups=3")
+        display.wait_window(v, "untitled")
+        v.key(ALT, SHIFT, "1")
+        app.wait("layout g0 groups=1")
+        v.key(ALT, SHIFT, "3")
+        app.wait("layout h0.333(g0,h0.500(g1,g2)) groups=3")
+        app.wait("new file group=1 tabs=1", count=2)
+        app.wait("new file group=2 tabs=1", count=2)
+    print("presets: Ctrl+3 and three columns add groups with empty tabs")
+
+
+def tab_bar(v, home):
+    """The + button and a double click on the empty tab bar open new tabs; a double click on a tab does not."""
+    configure(home)
+    (home / "a.py").write_text("print('a')\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        width, _ = geometry(v, "a.py")
+        v.click(width - 19, 45)
+        app.wait("new file group=0 tabs=2")
+        display.wait_window(v, "untitled")
+        v.click(width - 120, 45)
+        v.click(width - 120, 45)  # A double click on the empty bar.
+        app.wait("new file group=0 tabs=3")
+        v.click(290, 45)
+        v.click(290, 45)  # A double click on a tab keeps it; it opens nothing.
+        sleep(0.5)
+        assert app.text().count("new file group=") == 2, app.text()
+        # Each pane has its own button.
+        v.key(CTRL, "k")
+        v.key(CTRL, "Right")
+        app.wait("new file group=1 tabs=1")
+        sleep(0.4)
+        v.click(width - 19, 45)
+        app.wait("new file group=1 tabs=2")
+    print("tab_bar: + button and double click open tabs in their pane")
+
+
+def folder_tree(v, home):
+    """Right-clicking the side bar shows a menu and previews nothing; the side bar browses the disk."""
+    configure(home)
+    proj = home / "proj"
+    (proj / "sub").mkdir(parents=True)
+    (proj / "a.py").write_text("print('a')\n")
+    (proj / "sub/b.py").write_text("print('b')\n")
+    with start(v, home, [proj, proj / "a.py"], "a.py (proj)", fresh=True) as app:
+        app.wait("menus filled")
+        app.wait(f"tree root={proj} project=1")
+        sleep(0.3)
+        since = len(app.text())
+        v.click(80, 110, which=3)  # a.py
+        app.wait("tree menu file a.py")
+        sleep(0.3)
+        v.key("Escape")
+        sleep(0.3)
+        v.click(60, 88, which=3)  # sub
+        app.wait("tree menu folder sub")
+        v.key("Escape")
+        sleep(0.3)
+        assert "preview" not in app.text()[since:], app.text()[since:]
+        # Rename the open file: its tab follows.
+        v.click(80, 110, which=3)
+        app.wait("tree menu file a.py", count=2)
+        for _ in range(5):  # Open, Open in New Pane Right, New File, New Folder, Rename.
+            v.key("Down")
+            sleep(0.05)
+        v.key("Return")
+        app.wait("prompt Rename")
+        sleep(0.3)
+        type_text(v, "c")  # Replaces the selected "a" of a.py.
+        v.key("Return")
+        app.wait("tree renamed a.py to c.py")
+        assert (proj / "c.py").exists() and not (proj / "a.py").exists()
+        display.wait_window(v, "c.py (proj)")
+        # New File in a folder.
+        v.click(60, 88, which=3)
+        app.wait("tree menu folder sub", count=2)
+        v.key("Down")
+        v.key("Return")
+        app.wait("prompt New File")
+        sleep(0.3)
+        type_text(v, "n.py")
+        v.key("Return")
+        display.wait_window(v, "n.py (proj)")
+        assert (proj / "sub/n.py").exists()
+        # Up to the parent folder, then back to the project.
+        v.click(198, 41)
+        app.wait(f"tree root={home} project=0")
+        sleep(0.3)
+        v.click(172, 41)
+        app.wait(f"tree root={proj} project=1", count=2)
+        v.click(198, 41)
+        app.wait(f"tree root={home} project=0", count=2)
+        sleep(0.3)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="n.py (proj)") as app:
+        app.wait(f"tree root={home} project=0")
+        # Reveal in Side Bar finds the file in the folder shown.
+        command(v, "reveal in side bar")
+        app.wait("tree fill rel=proj/sub")
+        v.click(172, 41)  # Back to the project.
+        app.wait(f"tree root={proj} project=1")
+    print("folder_tree: menu without preview, rename, new file, up, back and restore")
+
+
+def dialog_shown(v):
+    """The About dialog is light, over the dark editor in the middle of the window."""
+    return sum(luminance(c) > 200 for c in overview_row(v, 300, 440, 200)) > 150
+
+
+def about(v, home):
+    """About opens a dialog from the palette, the Help menu and the settings button."""
+    configure(home)
+    (home / "a.py").write_text("print('a')\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("menus filled")
+        assert not dialog_shown(v)
+        command(v, "stc about")
+        app.wait("about shown version=")
+        assert re.search(r"about picture=/\S+io\.github\.stc\.Editor\.svg", app.text()), app.text()
+        wait_for(lambda: dialog_shown(v), "no About dialog")
+        v.key("Escape")
+        wait_for(lambda: not dialog_shown(v), "the About dialog did not close")
+        v.key("F10")
+        sleep(0.3)
+        v.key("Left")  # Help, the last menu.
+        sleep(0.2)
+        v.key("Down")
+        v.key("Return")
+        app.wait("about shown", count=2)
+        wait_for(lambda: dialog_shown(v), "no About dialog from the Help menu")
+        v.key("Escape")
+        wait_for(lambda: not dialog_shown(v), "the About dialog did not close")
+        width, height = geometry(v, "a.py")
+        v.click(17, height - 13)
+        app.wait("gear menu")
+        sleep(0.2)
+        v.key("Up")  # About STC is the last item.
+        v.key("Return")
+        app.wait("about shown", count=3)
+        wait_for(lambda: dialog_shown(v), "no About dialog from the settings button")
+    print("about: the dialog opens from the palette, the Help menu and the settings button")
+
+
+def drag(v, x0, y0, x1, y1):
+    """Drags with the first button in small steps, as a hand would."""
+    v.move(x0, y0)
+    display.button(v.d, 1, 1, 0)
+    display.sync(v.d, 0)
+    sleep(0.1)
+    for i in range(1, 21):
+        v.move(x0 + (x1 - x0) * i // 20, y0 + (y1 - y0) * i // 20)
+        sleep(0.03)
+    sleep(0.2)
+    display.button(v.d, 1, 0, 0)
+    display.sync(v.d, 0)
+
+
+def tab_drag(v, home):
+    """Tabs are dragged within a bar, to another pane's bar and onto another pane's text."""
+    configure(home)
+    for name in ("a", "b"):
+        (home / f"{name}.py").write_text(f"print('{name}')\n")
+    with start(v, home, [home / "a.py", home / "b.py"], "b.py", fresh=True) as app:
+        app.wait("minimap group=0 b.py at")
+        sleep(0.3)
+        drag(v, 350, 45, 250, 45)  # b.py before a.py.
+        app.wait("tab dropped group=0 index=0 from group=0")
+        v.key(CTRL, "k")
+        v.key(CTRL, "Right")
+        app.wait("pane created group=1 right of group=0")
+        sleep(0.5)
+        drag(v, 277, 45, 700, 45)  # b.py, now first, to the right pane's bar.
+        app.wait("tab dropped group=1 index=1 from group=0")
+        display.wait_window(v, "b.py")
+        sleep(0.3)
+        drag(v, 277, 45, 650, 300)  # a.py onto the right pane's text: it goes last there.
+        app.wait("tab dropped group=1 index=2 from group=0")
+        display.wait_window(v, "a.py")
+        assert "print('a')" not in (home / "b.py").read_text()  # Not dropped as text.
+    print("tab_drag: reorder within a bar, move to another pane's bar and onto its text")
+
+
+def tab_slot(v, home):
+    """A tab dragged over a bar slides the others apart where it would land; elsewhere the space closes."""
+    configure(home)
+    for name in ("a", "b", "c"):
+        (home / f"{name}.py").write_text(f"print('{name}')\n")
+    accent = (0x3A, 0x90, 0x86)
+
+    def hold(x0, points):
+        v.move(x0, 45)
+        display.button(v.d, 1, 1, 0)
+        display.sync(v.d, 0)
+        sleep(0.1)
+        for x, y in points:
+            v.move(x, y)
+            sleep(0.03)
+
+    def release():
+        display.button(v.d, 1, 0, 0)
+        display.sync(v.d, 0)
+
+    with start(v, home, [home / f"{n}.py" for n in "abc"], "c.py", fresh=True) as app:
+        app.wait("minimap group=0 c.py at")
+        v.key(CTRL, "k")
+        v.key(CTRL, "Right")
+        app.wait("pane created group=1 right of group=0")
+        sleep(0.5)
+        # a.py over the right pane's bar, left of its tab: a slot opens there, sliding.
+        hold(270, [(280 + 14 * i, 45) for i in range(17)] + [(530, 45)])
+        app.wait("tab slot group=1 at=0")
+        app.wait("tab slot open group=1 at=0")
+        # Over the text of that pane the slot moves to the end of its bar.
+        v.move(620, 300)
+        v.move(624, 304)
+        app.wait("tab slot open group=1 at=1")
+        # Over the side bar there is nowhere to drop: the slot closes, and letting go leaves the tab where it was.
+        v.move(100, 300)
+        v.move(104, 304)
+        app.wait("tab slot closing")
+        release()
+        sleep(1)
+        assert "tab dropped" not in app.text(), app.text()[-1000:]
+        assert any(near(c, accent, 14) or near(c, (0x5F, 0x67, 0x6F), 14) for c in overview_row(v, 245, 30, 200))
+        # In its own bar, the first tab goes last, and the tab order is right after it.
+        hold(270, [(280 + 10 * i, 45) for i in range(20)])
+        release()
+        app.wait("tab dropped group=0 index=2 from group=0")
+        v.key(ALT, "1")
+        display.wait_window(v, "b.py")
+        v.key(ALT, "3")
+        display.wait_window(v, "a.py")
+    print("tab_slot: opens where the tab would land, follows the pointer, closes elsewhere")
+
+
+def quick_quit(v, home):
+    """Quitting right after the first frame, before the work put off until then, ends cleanly."""
+    configure(home)
+    (home / "a.py").write_text("def f():\n    return None\n")
+    for wait in (0, *(n / 100 for n in range(5, 17)), 0.3):  # Some put-off work is due while the window closes.
+        with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+            app.wait("frame ")
+            sleep(wait)
+            app.process.terminate()
+            assert app.process.wait(timeout=10) == 0, (wait, app.process.returncode, app.text()[-800:])
+    print("quick_quit: clean exits up to 300 ms after the first frame")
+
+
+def dirty_tab(v, home):
+    """A tab with unsaved changes is underlined in orange, selected or not."""
+    configure(home)
+    for name in ("a", "b"):
+        (home / f"{name}.py").write_text(f"print('{name}')\n")
+    orange = (0xF9, 0xAE, 0x58)
+
+    def underlined(x0, x1):
+        return any(sum(near(c, orange, 20) for c in overview_row(v, x0, y, x1 - x0)) > 20 for y in range(55, 70))
+
+    with start(v, home, [home / "a.py", home / "b.py"], "b.py", fresh=True) as app:
+        app.wait("minimap group=0 b.py at")
+        sleep(0.3)
+        assert not underlined(241, 400)
+        type_text(v, "x")
+        wait_for(lambda: underlined(320, 380), "no underline on the selected dirty tab")
+        assert not underlined(245, 305)
+        v.key(ALT, "1")
+        display.wait_window(v, "a.py")
+        sleep(0.3)
+        wait_for(lambda: underlined(320, 380), "no underline on the unselected dirty tab")
+        assert not underlined(245, 305)
+    print("dirty_tab: orange underline on the dirty tab, selected or not")
+
+
+def escape_panel(v, home):
+    """Escape hides the build panel, from the editor and from the panel."""
+    configure(home)
+    failing = home / "bin/failing-latexmk"
+    failing.parent.mkdir(exist_ok=True)
+    failing.write_text("#!/bin/sh\necho broken\nexit 1\n")
+    failing.chmod(0o755)
+    (home / ".config/stc/settings.ini").write_text(f"[editor]\n[LaTeX]\nlatexmk_command={failing}\nview_after_build=false\n")
+    (home / "a.tex").write_text("\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n")
+    with start(v, home, [home / "a.tex"], "a.tex", fresh=True) as app:
+        app.wait("minimap group=0 a.tex at")
+        v.key(CTRL, "b")
+        app.wait("latex panel shown focus=0", timeout=10)
+        app.wait("latex panel at x=")
+        sleep(0.3)
+        # Extra carets go first, then the panel.
+        v.key(CTRL, "a")
+        v.key(CTRL, SHIFT, "l")
+        v.key("Escape")
+        sleep(0.2)
+        assert "panel hidden" not in app.text(), app.text()
+        v.key("Escape")
+        app.wait("panel hidden")
+        v.key(CTRL, "b")
+        app.wait("latex panel shown focus=0", count=2, timeout=10)
+        sleep(0.3)
+        x, y, line = map(int, re.findall(r"latex panel at x=(\d+) y=(\d+) line=(\d+)", app.text())[-1])
+        v.click(x + 40, y + line // 2)  # The keyboard moves to the panel.
+        sleep(0.2)
+        v.key("Escape")
+        app.wait("panel hidden", count=2)
+    print("escape_panel: Escape hides the build panel from the editor and the panel")
+
+
+def ibus_click(v, home):
+    """Clicks after quick pane splits survive the ibus input method.
+
+    Each split re-adds every view, so Scintilla drops its input method context
+    and makes a new one. ibus 1.5.29 creates its context over D-Bus and hooks the
+    view's button presses. When a context was dropped before that call returned,
+    unpatched Scintilla left the hook on a freed context and the next click
+    crashed (0.6.3).
+    """
+    if not shutil.which("ibus-daemon"):
+        print("ibus_click: skipped, no ibus-daemon")
+        return
+    v.env.update(GTK_IM_MODULE="ibus")
+    daemon = sp.Popen(
+        ["ibus-daemon", "--panel=disable", "--emoji-extension=disable", "--xim=false", "--replace"],
+        env=v.env, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+    )
+    try:
+        def address():
+            out = sp.run(["ibus", "address"], env=v.env, capture_output=True, text=True).stdout.strip()
+            return out not in ("", "(null)")
+        wait_for(address, "ibus-daemon did not start", 10)
+        configure(home)
+        (home / "a.py").write_text("print('a')\n")
+        with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+            app.wait("minimap group=0 a.py at")
+            sleep(0.5)
+            for _ in range(3):
+                for _ in range(3):
+                    v.key(CTRL, "k")
+                    v.key(CTRL, "Right")
+                sleep(0.05)
+                for x in range(80, 1280, 120):
+                    v.click(x, 300)
+                    sleep(0.02)
+                sleep(0.3)
+                assert app.process.poll() is None, f"crashed with {app.process.returncode}"
+    finally:
+        daemon.terminate()
+        daemon.wait(timeout=10)
+    print("ibus_click: clicks after quick splits survive ibus")
+
+
+def luminance(c):
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def menu_contrast(v, home):
+    """Menu labels are light on the dark menu, and separators thin and dark, in the default and an elementary theme."""
+    configure(home)
+    (home / "a.py").write_text("print('a')\n")
+    themes = [None]
+    if Path("/usr/share/themes/io.elementary.stylesheet.blueberry").is_dir():
+        themes.append("io.elementary.stylesheet.blueberry")
+    for theme in themes:
+        if theme:
+            v.env["GTK_THEME"] = theme
+        with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+            app.wait("menus filled")
+            sleep(0.3)
+            v.key("F10")
+            sleep(0.3)
+            v.key("Right")  # Edit
+            sleep(0.5)
+            # The menu spans x 50 to 380 below the menu bar; its labels start near x 80.
+            rows = [overview_row(v, 60, y, 300) for y in range(36, 200)]
+            # Label text: many light pixels where the item names are.
+            bright = sum(luminance(c) > 150 for row in rows for c in row[20:120])
+            dark = sum(luminance(c) < 60 for row in rows for c in row) / sum(len(r) for r in rows)
+            white_rows = [36 + i for i, row in enumerate(rows) if sum(luminance(c) > 200 for c in row) > 200]
+            assert bright > 300, (theme, bright)
+            assert dark > 0.6, (theme, dark)
+            assert not white_rows, (theme, white_rows)
+            v.key("Escape")
+            v.key("Escape")
+            sleep(0.3)
+            # View > Layout: only the hovered item of a submenu is highlighted (0.6.3 boxed every label).
+            v.key("F10")
+            sleep(0.3)
+            for _ in range(4):
+                v.key("Right")
+                sleep(0.1)
+            for _ in range(8):
+                v.key("Down")
+                sleep(0.05)
+            v.key("Right")
+            sleep(0.6)
+            hover = (0x4F, 0x56, 0x5E)
+            boxed = [y for y in range(200, 700) if sum(near(c, hover, 6) for c in overview_row(v, 450, y, 300)) > 40]
+            assert 15 < len(boxed) < 70, (theme, len(boxed))
+            for _ in range(3):
+                v.key("Escape")
+        v.env.pop("GTK_THEME", None)
+        print(f"menu_contrast: {theme or 'default'} theme, {bright} light label pixels")
+
+
+def sidebar_and_menu(v, home):
+    """The side bar and menu toggles and the side bar's side are remembered; the settings button opens."""
+    configure(home)
+    (home / "a.py").write_text("print('a')\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        v.key(CTRL, "k")
+        v.key(CTRL, "b")
+        app.wait("sidebar hidden")
+        v.key(CTRL, "k")
+        v.key(CTRL, "b")
+        app.wait("sidebar shown", count=2)
+        command(v, "side bar on the right")
+        app.wait("sidebar side=right")
+        command(v, "toggle minimap")
+        app.wait("minimap hidden group=0")
+        # The settings button at the bottom left.
+        width, height = geometry(v, "a.py")
+        v.click(17, height - 13)
+        app.wait("gear menu")
+        v.key("Escape")
+        sleep(0.2)
+        # F10 opens the menu bar; the View menu's first item toggles the side bar.
+        v.key("F10")
+        sleep(0.3)
+        for _ in range(4):
+            v.key("Right")
+            sleep(0.1)
+        v.key("Down")
+        v.key("Return")
+        app.wait("sidebar hidden", count=2)
+        command(v, "toggle menu")
+        app.wait("menu hidden")
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="STC") as app:
+        app.wait("menu hidden")
+        sleep(1)
+        text = app.text()
+        assert "sidebar shown" not in text, text
+        assert re.search(r"minimap group=0 \S+ at", text) is None, text
+        command(v, "toggle side bar")
+        app.wait("sidebar side=right")
+    print("sidebar_and_menu: toggles, side, settings button and F10 menu; restored after a restart")
+
+
+def overview_row(v, x, y, width=100):
+    """One pixel row of the screen as (r, g, b) tuples."""
+    data = v.pixels((x, y, width, 1))
+    return [(data[i + 2], data[i + 1], data[i]) for i in range(0, len(data), 4)]
+
+
+def near(colour, target, slack=40):
+    return all(abs(a - b) <= slack for a, b in zip(colour, target))
+
+
+def marks(v, home):
+    """The minimap shows the selection, find highlights and diagnostics."""
+    python_settings(home, type_checker="pyright", pyright_command=FAKE, ruff="false")
+    # 120 lines, so the overview does not scroll and line n is at row 3n.
+    lines = [f"value_{i} = compute({i})  # {'TODO' if i % 7 == 5 else 'note'}" for i in range(120)]
+    (home / "m.py").write_text("\n".join(lines) + "\n")
+    selection, amber = (0x6F, 0x8A, 0xA3), (0xF9, 0xAE, 0x58)
+    with start(v, home, [home / "m.py"], "m.py", fresh=True) as app:
+        app.wait("diagnostics m.py server=0", timeout=10)
+        app.wait("minimap group=0 m.py at")
+        x, y = map(int, re.findall(r"minimap group=0 m\.py at x=(\d+) y=(\d+)", app.text())[-1])
+        sleep(0.5)
+        # Warnings mark their lines at the left edge: line 5 has a TODO, line 6 none.
+        wait_for(lambda: any(near(c, amber, 12) for c in overview_row(v, x, y + 5 * 3 + 1, 6)),
+                 lambda: f"no warning mark on line 5: {overview_row(v, x, y + 5 * 3 + 1, 6)}")
+        assert not any(near(c, amber, 12) for c in overview_row(v, x, y + 6 * 3 + 1, 6))
+        # The selection fills the gaps between its lines' bars, under the shade of the visible lines.
+        gap = y + 4 * 3 + 2
+        assert not any(near(c, selection, 14) for c in overview_row(v, x, gap))
+        for _ in range(3):
+            v.key("Down")
+        for _ in range(4):
+            v.key(SHIFT, "Down")
+        app.wait("minimap selection group=0 lines=3-7")
+        wait_for(lambda: any(near(c, selection, 14) for c in overview_row(v, x, gap)), "selection not drawn")
+        v.key("Down")
+        app.wait("minimap selection group=0 lines=-1--1")
+        wait_for(lambda: not any(near(c, selection, 14) for c in overview_row(v, x, gap)), "selection not cleared")
+        # Find highlights cover "compute(1" on lines 1 and 10 to 19, not on line 2. Line 13 has no warning.
+        v.key(CTRL, "f")
+        sleep(0.3)
+        type_text(v, "compute(1")
+        found = lambda n: sum(near(c, amber) for c in overview_row(v, x + 6, y + n * 3))  # noqa: E731
+        wait_for(lambda: found(13) >= 6, lambda: f"no highlight on line 13: {overview_row(v, x + 6, y + 39)}")
+        assert found(1) >= 6 and found(2) < 3, (found(1), found(2))
+        v.key("Escape")
+        wait_for(lambda: found(13) < 3, "highlight not cleared")
+    print("marks: selection, find highlights and warnings drawn and cleared")
+
+
+def carry(v, points, start):
+    """Drags with the first button along the points and drops at the last."""
+    v.move(*start)
+    display.button(v.d, 1, 1, 0)
+    display.sync(v.d, 0)
+    sleep(0.1)
+    x0, y0 = start
+    for x, y in points:
+        for i in range(1, 21):
+            v.move(x0 + (x - x0) * i // 20, y0 + (y - y0) * i // 20)
+            sleep(0.02)
+        x0, y0 = x, y
+    sleep(0.2)
+    display.button(v.d, 1, 0, 0)
+    display.sync(v.d, 0)
+
+
+def file_drop(v, home):
+    """Files dropped from a file manager open in the pane they are dropped on; a folder joins the project."""
+    configure(home)
+    proj = home / "proj"
+    proj.mkdir()
+    (home / "other").mkdir()
+    for name in ("a.py", "b.py", "c.py"):
+        (proj / name).write_text(f"name = '{name}'\n")
+    (home / "far away.tex").write_text("far\n")  # Its URI has an escape.
+    with start(v, home, [proj, proj / "b.py", proj / "a.py"], "a.py (proj)", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        v.key(CTRL, "k")
+        v.key(CTRL, "Right")
+        app.wait("minimap hidden group=1 narrow")
+        sleep(0.4)
+        width, _ = geometry(v, "STC")
+        spot = (1200, 720)
+        assert width < spot[0] - 20, width
+        log = home / "source"
+
+        def dropped(files, *points):
+            count = app.text().count("files dropped")
+            with log.open("w") as out:
+                source = sp.Popen([sys.executable, Path(__file__).with_name("dragsource.py"), "1180", "700", *files],
+                                  env=v.env, stdout=out)
+                try:
+                    wait_for(lambda: "ready" in log.read_text(), "no drag source", 10)
+                    sleep(0.5)
+                    carry(v, points, spot)
+                    app.wait("files dropped", count=count + 1)
+                    wait_for(lambda: "ended" in log.read_text(), "the drag did not end")
+                finally:
+                    source.terminate()
+                    source.wait()
+            # A move would let the file manager delete the files.
+            assert "delete asked" not in log.read_text() and "'copy'" in log.read_text(), log.read_text()
+            return re.findall(r"files dropped group=(\d+) opened=(\d+) folder=(.*)", app.text())[-1]
+
+        # On the left pane's text while the right one has the focus.
+        assert dropped([home / "far away.tex", proj / "c.py"], (330, 300)) == ("0", "2", "")
+        display.wait_window(v, "c.py (proj)")
+        assert app.clipboard() == b"name = 'c.py'\n", app.clipboard()
+        # On the right pane, a file that is open in the left one.
+        assert dropped([proj / "b.py"], (width - 200, 300)) == ("1", "1", "")
+        display.wait_window(v, "b.py (proj)")
+        assert app.clipboard() == b"name = 'b.py'\n", app.clipboard()
+        # On the left tab bar.
+        assert dropped([proj / "a.py"], (330, 300), (300, 45)) == ("0", "1", "")
+        display.wait_window(v, "a.py (proj)")
+        # A folder.
+        assert dropped([home / "other"], (330, 300)) == ("0", "0", str(home / "other"))
+        app.wait(f"folder added {home / 'other'}")
+    for name in ("a.py", "b.py", "c.py"):
+        assert (proj / name).read_text() == f"name = '{name}'\n"
+    print("file_drop: files open on the text and the bar of either pane, folders join the project; nothing moved or typed")
+
+
+def scroll_end(v, home):
+    """The horizontal bar ends at the widest line, keeps its place, and goes with that line."""
+    configure(home)
+    (home / "a.py").write_text("a = 1\n" * 8 + "b = '" + "x" * 200 + "#" * 30 + "\n" + "c = 2\n" * 8)
+    (home / "z.py").write_text("z = 1\n" * 17)
+    with start(v, home, [home / "z.py", home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        app.wait("hscroll group=0 shown")
+        app.wait("widest line 9 columns=235")
+        right, top = map(int, re.findall(r"minimap group=0 a\.py at x=(\d+) y=(\d+)", app.text())[-1])
+        row = top + 8 * 24 + 12
+        text = (330, top, right - 332, 17 * 24)
+        v.move(500, row)
+        sleep(0.3)
+        plain = v.pixels(text)
+
+        def wheel(which, count):
+            for _ in range(count):
+                v.click(500, row, which=which)
+                sleep(0.01)
+            sleep(0.3)
+            return v.pixels(text)
+
+        end = wheel(7, 60)
+        assert end != plain, "the wheel does not scroll"
+        assert wheel(7, 40) == end, "it scrolls past the widest line"
+        # The end of the line is just left of the overview: nothing hidden, no empty space.
+        ink = [x for y in range(-7, 8) for x, c in enumerate(overview_row(v, right - 200, row + y, 198)) if luminance(c) > 110]
+        assert 198 - 40 < max(ink) < 196, max(ink)
+        # The place is kept by a tab switch and by a restart.
+        v.key(CTRL, "Prior")
+        display.wait_window(v, "z.py")
+        sleep(0.3)
+        v.key(CTRL, "Next")
+        display.wait_window(v, "a.py")
+        v.move(500, row)
+        sleep(0.5)
+        assert v.pixels(text) == end, "a tab switch lost the place"
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="a.py") as app:
+        app.wait("widest line 9 columns=235")
+        app.wait("minimap group=0 a.py at")
+        v.move(500, row)
+        sleep(0.8)
+        assert v.pixels(text) == end, "a restart lost the place"
+        assert "hscroll group=0 hidden" not in app.text(), app.text()
+        v.click(500, row)
+        v.key("End")
+        v.key(CTRL, SHIFT, "k")  # Deletes the line.
+        app.wait("hscroll group=0 hidden")
+        v.move(500, row)
+        sleep(0.3)
+        assert overview_row(v, 320, top + 12, 60) != overview_row(v, 320, top + 17 * 24 + 60, 60), "the text is still scrolled away"
+    print("scroll_end: stops at the widest line, kept by a tab switch and a restart, gone with the line")
+
+
+def word_marks(v, home):
+    """A double click marks the word's occurrences in the text and the minimap; a search goes first."""
+    configure(home)
+    lines = [f"other_{i} = {i}" for i in range(100)]
+    for i in (2, 20, 60):
+        lines[i] = "value = value + 1"
+    lines[40] = "values = revalue"  # Not the word.
+    (home / "w.py").write_text("\n".join(lines) + "\n")
+    word, amber = (0xF2, 0xF5, 0xF9), (0xF9, 0xAE, 0x58)
+    with start(v, home, [home / "w.py"], "w.py", fresh=True) as app:
+        app.wait("minimap group=0 w.py at")
+        app.wait("italics on")
+        sleep(0.4)
+        x, y = map(int, re.findall(r"minimap group=0 w\.py at x=(\d+) y=(\d+)", app.text())[-1])
+        row = y + 2 * 24 + 12
+        count = lambda n, colour: sum(near(c, colour, 40 if colour == amber else 14) for c in overview_row(v, x + 4, y + n * 3))  # noqa: E731
+        second = (326 + 8 * 9, y + 20 * 24 + 3, 45, 18)  # The second "value" of line 21.
+        before = v.pixels(second)
+        assert count(60, word) == 0
+        v.click(330, row)
+        v.click(330, row)
+        app.wait("word marks value: 6")
+        wait_for(lambda: count(60, word) >= 8, lambda: f"not in the minimap: {overview_row(v, x + 4, y + 180)}")
+        assert count(40, word) == 0, "part of a longer word is marked"
+        assert v.pixels(second) != before, "not in the text"
+        # The search shows its own matches instead, and the word's return after it.
+        v.key(CTRL, "f")
+        sleep(0.3)
+        type_text(v, "other_7")
+        wait_for(lambda: count(70, amber) >= 5, lambda: f"no search highlight: {overview_row(v, x + 4, y + 210)}")
+        assert count(60, word) == 0, "the word is still marked during a search"
+        v.key("Escape")
+        wait_for(lambda: count(70, amber) == 0, "search highlight not cleared")
+        # Nothing selected, nothing marked.
+        v.click(330, row)
+        v.key("Down")
+        wait_for(lambda: count(60, word) == 0 and v.pixels(second) == before, "marks not cleared")
+    print("word_marks: whole words marked in the text and the minimap; a search replaces them")
+
+
+def tree_rows(v, home):
+    """The row under the pointer is lit; hidden files can be left out, also after a restart."""
+    configure(home)
+    proj = home / "proj"
+    (proj / ".secret").mkdir(parents=True)
+    (proj / ".env").write_text("A=1\n")
+    for name in ("a.py", "b.py", "c.py"):
+        (proj / name).write_text("print(1)\n")
+    with start(v, home, [proj, proj / "a.py"], "a.py (proj)", fresh=True) as app:
+        app.wait("tree fill rel= rows=5")
+        app.wait("minimap group=0 a.py at")
+        v.move(600, 400)
+        sleep(0.4)
+        # Rows: .secret, .env, a.py, b.py, c.py from y=88, 22 px each.
+        blank = lambda row: overview_row(v, 150, 88 + 22 * row, 40)  # noqa: E731
+        ground = blank(4)
+        v.move(100, 88 + 22 * 4)
+        app.wait("row glow 0:4")
+        wait_for(lambda: blank(4) != ground, "the row is not lit")
+        sleep(0.3)  # It fades in.
+        lit = luminance(blank(4)[0]) - luminance(ground[0])
+        assert 4 < lit < 60, lit
+        v.move(600, 400)
+        wait_for(lambda: blank(4) == ground, "the row stays lit")
+        command(v, "toggle hidden files")
+        app.wait("hidden files hidden")
+        app.wait("tree refresh rel= rows=3")
+        (proj / ".more").write_text("")
+        (proj / "d.py").write_text("")
+        app.wait("tree refresh rel= rows=4")
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="a.py (proj)") as app:
+        app.wait("tree fill rel= rows=4")
+        command(v, "toggle hidden files")
+        app.wait("tree refresh rel= rows=7")
+    print(f"tree_rows: the row under the pointer is lit by {lit:.0f} levels; hidden files left out, also after a restart")
+
+
+def added_folders(v, home):
+    """Add Folder to Project: more trees in the side bar, also for Go to File and Find in Files."""
+    configure(home, "hot_exit=true\n")
+    for name, files in {"one": ("a.py", "skip.txt"), "two": ("sub/b.py", "skip.txt"), "one/inner": ("c.py",)}.items():
+        for file in files:
+            path = home / name / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"needle = '{name}/{file}'\n")
+    (home / "two/.gitignore").write_text("*.txt\n")
+
+    def choose(app, path):
+        count = app.text().count("dialog folder Add Folder to Project")
+        command(v, "add folder to project")
+        app.wait("dialog folder Add Folder to Project", count=count + 1)
+        title = ["xwininfo", "-name", "Add Folder to Project"]
+        wait_for(lambda: "IsViewable" in sp.run(title, env=v.env, capture_output=True, text=True).stdout, "no folder dialog")
+        display.wait_window(v, "Add Folder to Project")
+        sleep(0.5)
+        v.key(CTRL, "l")  # The box for a path.
+        sleep(0.5)
+        v.key(CTRL, "a")
+        type_text(v, str(path))
+        sleep(0.5)
+        v.key("Delete")  # What the box completed.
+        v.key("Return")
+
+    def search(app, results):
+        count = app.text().count("search done")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.4)
+        v.key(CTRL, "a")
+        type_text(v, "needle")
+        v.key("Return")
+        app.wait("search done", count=count + 1)
+        sleep(0.3)
+        assert f"files={results} matches={results} " in app.text().split("search done")[-1], app.text()[-1500:]
+        v.key("Escape")
+
+    (home / "z.py").write_text("z = 1\n")
+    with start(v, home, [home / "z.py"], "z.py", fresh=True) as app:
+        choose(app, home / "one")  # The first one opens, as in Sublime.
+        app.wait(f"tree root={home / 'one'} project=1")
+        app.wait("index files=3 ms=")
+        choose(app, home / "two")
+        app.wait(f"folder added {home / 'two'}")
+        app.wait(f"index folder={home / 'two'} files=2")  # .gitignore and b.py
+        app.wait(f"tree fill rel={home / 'two'} rows=")
+        choose(app, home / "two")  # Again.
+        sleep(0.6)
+        assert app.text().count("folder added") == 1, app.text()
+        choose(app, home / "one/inner")  # Listed by the first one already.
+        app.wait(f"index folder={home / 'one/inner'} files=0")
+        v.key(CTRL, "p")
+        sleep(0.3)
+        type_text(v, "two/b")
+        sleep(0.4)
+        v.key("Return")
+        display.wait_window(v, "b.py")
+        assert app.clipboard() == b"needle = 'two/sub/b.py'\n"
+        command(v, "reveal in side bar")
+        app.wait(f"tree fill rel={home / 'two/sub'} rows=1")
+        search(app, 4)  # a.py, skip.txt, inner/c.py and b.py, but not what two/.gitignore leaves out.
+        (home / "two/new.py").write_text("needle\n")
+        app.wait(f"tree refresh rel={home / 'two'} rows=")
+        app.wait(f"index folder={home / 'two'} files=3")
+        search(app, 5)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home) as app:
+        for name in ("two", "one/inner"):
+            app.wait(f"folder added {home / name}")
+        app.wait(f"index folder={home / 'two'} files=3")
+        v.shot("/tmp/folders.png")
+        # Find in one added folder, from its menu.
+        app.wait(f"index folder={home / 'one/inner'} files=0")
+        v.click(60, 154, which=3)
+        app.wait(f"tree menu folder {home / 'two'}")
+        for _ in range(6):
+            v.key("Up")
+            sleep(0.05)
+        v.key("Return")
+        sleep(0.4)
+        type_text(v, "needle")
+        v.key("Return")
+        app.wait("search done files=2 matches=2 ")
+        v.key("Escape")
+        # Remove the first folder: the next one takes its place.
+        v.click(60, 66, which=3)
+        app.wait("tree menu folder ")
+        for _ in range(3):  # Over Hidden Files and Refresh.
+            v.key("Up")
+            sleep(0.1)
+        v.key("Return")
+        app.wait(f"tree root={home / 'two'} project=1")
+        app.wait(f"index folder={home / 'one/inner'} files=1")
+        search(app, 3)
+    print("added_folders: chosen, listed, found, searched, watched, restored and removed")
+
+
+def marks_beside(v, lines):
+    """What the margin left of the line numbers shows for each line: + added, ~ modified, ^ or _ removed."""
+    out = ""
+    for i in range(lines):
+        rows = [v.pixels((241, 62 + 24 * i + dy, 1, 1))[:3][::-1] for dy in (1, 12, 22)]
+        kind = [next((k for k, c in (("+", (0x99, 0xC7, 0x94)), ("~", (0xF9, 0xAE, 0x58)), ("-", (0xEC, 0x5F, 0x66)))
+                      if near(row, c, 12)), " ") for row in rows]
+        out += kind[1] if kind[1] != " " else "^" if kind[0] == "-" else "_" if kind[2] == "-" else "."
+    return out
+
+
+def changes(v, home):
+    """Added, modified and removed lines are marked against git's index, or the disk for a file git does not know."""
+    configure(home)
+    proj = home / "proj"
+    proj.mkdir()
+    file, other = proj / "a.txt", proj / "new.txt"
+    file.write_text("".join(f"line {i}\n" for i in range(10)))
+    env = {**v.env, "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+    def git(*args):
+        sp.run(["git", *args], cwd=proj, env=env, check=True)
+
+    def shown(expected):
+        wait_for(lambda: marks_beside(v, len(expected)) == expected,
+                 lambda: f"marks {marks_beside(v, len(expected))!r}, not {expected!r}\n{app.text()[-1500:]}")
+
+    git("init", "-q")
+    git("add", "a.txt")
+    other.write_text("one\ntwo\n")
+    file.write_text(file.read_text().replace("line 3\n", ""))
+    with start(v, home, [proj, file], "a.txt", fresh=True) as app:
+        app.wait("changes a.txt against=git added=0 modified=0 removed=1")
+        shown(".._^........")
+        v.key(CTRL, "Home")
+        type_text(v, "x")
+        shown("~._^........")
+        v.key(CTRL, "End")
+        type_text(v, "end\n")
+        shown("~._^.....+..")
+        v.key(CTRL, "Home")
+        v.key("Return")  # Marks move along with their lines.
+        shown("~~._^.....+.")
+        app.save()
+        shown("~~._^.....+.")  # Saving is not committing.
+        git("add", "a.txt")
+        app.save()
+        app.wait("changes a.txt against=git added=0 modified=0 removed=0")
+        shown("." * 12)
+        # Not in git: compared with the disk.
+        v.click(100, 66 + 22 * 2)
+        display.wait_window(v, "new.txt")
+        v.click(500, 300)
+        app.wait("changes new.txt against=disk added=0 modified=0 removed=0")
+        v.key(CTRL, "Home")
+        type_text(v, "x")
+        shown("~..")
+        app.save()
+        shown("...")
+        type_text(v, "y")
+        shown("~..")
+        v.key(CTRL, "z")
+        shown("...")
+        # The setting turns them off.
+        (home / ".config/stc/settings.ini").write_text("[editor]\nmini_diff=false\n")
+        type_text(v, "y")
+        shown("~..")
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="new.txt") as app:
+        sleep(1)
+        assert marks_beside(v, 3) == "..." and "changes" not in app.text(), app.text()
+    # A large text is compared later, so that its first key does not wait.
+    (home / ".config/stc/settings.ini").unlink()
+    configure(home)
+    big = proj / "big.txt"
+    big.write_text("".join(f"line {i} of a text over one mebibyte\n" for i in range(60000)))
+    git("add", "big.txt")
+    big.write_text(big.read_text().replace("line 1 of", "Line 1 of", 1))
+    with start(v, home, [big], "big.txt", fresh=True) as app:
+        app.wait("changes big.txt against=git added=0 modified=1 removed=0")
+        shown(".~..")
+        v.key(CTRL, "Home")
+        type_text(v, "x")
+        shown("~~..")
+    print("changes: added, modified and removed lines against git and the disk, through edits, saves and git add")
+
+
+def side_bar_icons(v, home):
+    """Files have an icon by type, folders an open or closed one; processor and memory use show below."""
+    configure(home)
+    proj = home / "proj"
+    (proj / "sub").mkdir(parents=True)
+    for name in ("a.py", "b.tex", "c.unknown", "sub/d.py"):
+        (proj / name).write_text("x\n")
+    with start(v, home, [proj, proj / "a.py"], "a.py (proj)", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        v.move(600, 400)
+        sleep(0.4)
+
+        def icon(row):
+            """Its colour, as the most saturated pixel, and how many pixels are drawn."""
+            data = v.pixels((42, 58 + 22 * row, 18, 18))
+            pixels = [data[i:i + 3][::-1] for i in range(0, len(data), 4)]
+            return max(pixels, key=lambda p: max(p) - min(p)), sum(luminance(p) > 70 for p in pixels), data
+
+        python, tex, plain, folder = icon(2), icon(3), icon(4), icon(1)
+        assert near(python[0], (249, 160, 60), 40), python[:2]
+        assert tex[0][2] > tex[0][0] + 40, tex[:2]
+        assert all(i[1] > 15 for i in (python, tex, plain, folder)), [i[1] for i in (python, tex, plain, folder)]
+        v.click(30, 88)  # Opens sub, whose row gets the open folder.
+        app.wait("tree fill rel=sub")
+        v.move(600, 400)
+        wait_for(lambda: icon(1)[2] != folder[2], "the folder looks the same when open")
+        # The monitor: two rows at the foot of the side bar.
+        _, height = geometry(v, "a.py")
+        app.wait("usage cpu=")
+        wait_for(lambda: re.search(r"usage cpu=\d+ memory=\d+[.,]\d of \d+[.,]\d", app.text()), "no processor reading")
+        sleep(0.3)
+        foot = (12, height - 27 - 50, 216, 48)
+        drawn = v.pixels(foot)
+        assert sum(luminance(drawn[i:i + 3][::-1]) > 90 for i in range(0, len(drawn), 4)) > 150
+        command(v, "toggle cpu and memory")
+        app.wait("monitor hidden")
+        sleep(0.3)
+        hidden = v.pixels(foot)
+        assert sum(luminance(hidden[i:i + 3][::-1]) > 90 for i in range(0, len(hidden), 4)) == 0
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="a.py (proj)") as app:
+        sleep(1.5)
+        assert "usage cpu" not in app.text(), app.text()
+        command(v, "toggle cpu and memory")
+        app.wait("usage cpu=")
+    print("side_bar_icons: Python, TeX, plain and folder icons; processor and memory shown, hidden and remembered")
+
+
+def find_field(v, home):
+    """A word taken into a find field is plain: no shadow behind its letters, whatever the desktop's theme."""
+    configure(home)
+    (home / "a.py").write_text("turnoff_point = 1\n")
+    if not Path("/usr/share/themes/io.elementary.stylesheet.blueberry").is_dir():
+        print("find_field: skipped, no elementary theme")
+        return
+    v.env["GTK_THEME"] = "io.elementary.stylesheet.blueberry"
+    try:
+        with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+            app.wait("minimap group=0 a.py at")
+            _, height = geometry(v, "a.py")
+            v.key(CTRL, "d")
+            # The rows of the field's letters, selected and then not: the same shapes twice.
+            for keys, y in (((CTRL, "f"), height - 27 - 25), ((CTRL, SHIFT, "f"), height - 27 - 106)):
+                x = 120 if len(keys) == 2 else 208
+                v.key(*keys)
+                sleep(0.5)
+
+                def light():
+                    data = v.pixels((x, y - 6, 62, 12))
+                    pixels = [data[i:i + 3][::-1] for i in range(0, len(data), 4)]
+                    back = max(set(pixels), key=pixels.count)
+                    # A shadow is darker than the field around it.
+                    return sum(luminance(p) > 150 for p in pixels), sum(luminance(p) < luminance(back) - 12 for p in pixels)
+
+                selected = light()
+                v.key("End")
+                sleep(0.3)
+                plain = light()
+                assert plain[0] > 60, (keys, plain)
+                assert selected[1] < 10 and abs(selected[0] - plain[0]) < plain[0] * 0.5, (keys, selected, plain)
+                v.key("Escape")
+    finally:
+        v.env.pop("GTK_THEME", None)
+    print("find_field: selected text in both find fields has clean letters")
+
+
+def results_overview(v, home):
+    """Find Results have a minimap, whose clicks scroll them."""
+    configure(home)
+    proj = home / "proj"
+    proj.mkdir()
+    (proj / "a.py").write_text("needle = 1\n" * 400)
+    with start(v, home, [proj, proj / "a.py"], "a.py (proj)", fresh=True) as app:
+        app.wait("index files=")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        type_text(v, "needle")
+        v.key("Return")
+        app.wait("search done")
+        app.wait("minimap group=0 Find Results at")
+        x, y, w, h = map(int, re.findall(r"minimap group=0 Find Results at x=(\d+) y=(\d+) w=(\d+) h=(\d+)", app.text())[-1])
+        sleep(0.4)
+        drawn = [c for row in range(y + 20, y + 60, 2) for c in overview_row(v, x + 5, row, 60)]
+        assert sum(luminance(c) > 90 for c in drawn) > 40, "nothing drawn"
+        v.key("Escape")
+        v.click(x + w // 2, y + h - 60)
+        wait_for(lambda: first_line(app) > 60, lambda: f"no scroll:\n{app.text()[-1500:]}")
+    print("results_overview: Find Results are drawn in the minimap and scroll from it")
+
+
+def follow_file(v, home):
+    """The side bar selects the file being edited, opening its folders, for the project's files only."""
+    proj, other = home / "proj", home / "elsewhere"
+    (proj / "deep/er").mkdir(parents=True)
+    other.mkdir()
+    for path in (proj / "a.py", proj / "deep/er/b.py", other / "c.py"):
+        path.write_text("x = 1\n")
+    files = [proj, proj / "a.py", proj / "deep/er/b.py", other / "c.py"]
+    configure(home)
+    with start(v, home, files, "c.py", fresh=True) as app:
+        sleep(1)
+        assert "revealed" not in app.text(), app.text()
+        v.key(ALT, "2")
+        app.wait("revealed deep/er/b.py")
+        v.key(ALT, "1")
+        app.wait("revealed a.py")
+        v.key(ALT, "3")
+        sleep(0.6)
+        assert len(re.findall(r"^revealed ", app.text(), re.M)) == 2, app.text()
+        assert "message The file is not in the project" not in app.text()
+        # It keeps the keyboard in the text.
+        v.key(ALT, "2")
+        app.wait("revealed deep/er/b.py", count=2)
+        type_text(v, "typed")
+        app.save()
+        assert (proj / "deep/er/b.py").read_text().startswith("typed"), (proj / "deep/er/b.py").read_text()
+    configure(home, "[sidebar]\nfollow_file=false\n")
+    with start(v, home, files, "c.py", fresh=True) as app:
+        v.key(ALT, "2")
+        sleep(1.2)
+        assert "revealed" not in app.text(), app.text()
+    print("follow_file: project files are shown in the side bar, others leave it; off by its setting")
+
+
+def sidebar_font(v, home):
+    """[sidebar] font_size changes the side bar's text while STC runs."""
+    configure(home, "[sidebar]\nfont_size=0\n")
+    proj = home / "proj"
+    proj.mkdir()
+    for name in ("a.py", "b.py", "c.py"):
+        (proj / name).write_text("x = 1\n")
+    ini = home / ".config/stc/settings.ini"
+    with start(v, home, [proj, proj / "a.py", ini], "settings.ini", fresh=True) as app:
+        app.wait("minimap group=0 settings.ini at")
+        v.move(600, 400)
+        sleep(1)
+
+        def choose(size):
+            v.key(CTRL, "Home")
+            v.key("Down")
+            v.key("Down")
+            v.key(SHIFT, "End")
+            type_text(v, f"font_size={size}")
+            app.save()
+            app.wait(f"side bar font={size}")
+
+        def height():
+            """How far down the list of three files reaches."""
+            rows = [y for y in range(50, 300) if sum(luminance(c) > 110 for c in overview_row(v, 66, y, 60)) > 1]
+            return rows[-1]
+
+        before = height()
+        choose(20)
+        wait_for(lambda: height() > before + 20, lambda: f"rows end at {height()}, before at {before}")
+        assert int(re.findall(r"side bar font=20 row=(\d+)", app.text())[-1]) > 20
+        choose(0)
+        wait_for(lambda: height() == before, lambda: f"rows end at {height()}, before at {before}")
+    print("sidebar_font: the rows and their text follow the setting")
+
+
+def problem_list(v, home):
+    """Moving through the list of problems goes to each; Escape goes back and Return stays."""
+    python_settings(home, type_checker="none", ruff_command=FAKE)
+    lines = [f"v{i} = {i}" for i in range(300)]
+    for i in (40, 150, 260):
+        lines[i - 1] += "  # TODO"
+    path = home / "p.py"
+    path.write_text("\n".join(lines) + "\n")
+    with start(v, home, [path], "p.py", fresh=True) as app:
+        wait_for(lambda: re.search(r"diagnostics p\.py server=1 count=3", app.text()), lambda: app.text()[-1500:], 10)
+
+        def shown():
+            return [int(n) for n in re.findall(r"problem shown line=(\d+)", app.text())]
+
+        command(v, "show problems in file")
+        wait_for(lambda: shown()[-1:] == [40], shown)
+        v.key("Down")
+        wait_for(lambda: shown()[-1:] == [150], shown)
+        v.key("Down")
+        wait_for(lambda: shown()[-1:] == [260], shown)
+        v.key("Escape")
+        sleep(0.3)
+        type_text(v, "first")
+        command(v, "show problems in file")
+        v.key("Down")
+        wait_for(lambda: shown()[-1:] == [150], shown)
+        v.key("Return")
+        sleep(0.3)
+        v.key("Home")
+        type_text(v, "second")
+        python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="false")
+        sleep(0.5)
+        app.save()
+        text = path.read_text().split("\n")
+        assert text[0].startswith("first") and text[149].startswith("second"), (text[0], text[149])
+    print("problem_list: the text follows the selected problem; Escape goes back")
+
+
+def markdown_page(v, home):
+    """Markdown has the light page of the MarkdownEditing package, beside dark tabs, and keeps it over a restart."""
+    configure(home)
+    (home / "n.md").write_text("# Title\n\nSome **bold** text and `code`.\n" * 20)
+    (home / "a.py").write_text("x = 1\n" * 60)
+
+    def page():
+        data = v.pixels((420, 300, 200, 60))
+        pixels = [data[i:i + 3][::-1] for i in range(0, len(data), 4)]
+        return tuple(max(set(pixels), key=pixels.count))
+
+    with start(v, home, [home / "a.py", home / "n.md"], "n.md", fresh=True) as app:
+        app.wait("minimap group=0 n.md at")
+        wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+        v.key(ALT, "1")
+        wait_for(lambda: luminance(page()) < 70, page)
+        v.key(ALT, "2")
+        wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="n.md") as app:
+        wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+    print("markdown_page: a light page for Markdown only, also after a restart")
+
+
+TESTS = [find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
+
+
+def run():
+    wanted = set(sys.argv[1:])
+    for test in TESTS:
+        if wanted and test.__name__ not in wanted:
+            continue
+        with desktop() as (v, home):
+            v.env.update(STC_TRACE="1")
+            print(test.__name__, flush=True)
+            test(v, home)
+    print("Window tests passed")
+
+
+if __name__ == "__main__":
+    run()

@@ -1,0 +1,96 @@
+#pragma once
+
+#include "disk.hpp"
+#include "worker.hpp"
+
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace stc {
+
+// Describes one unsaved buffer. The text is the base snapshot of generation
+// `gen` followed by the edits in that generation's log.
+struct JournalMeta {
+    std::string id;
+    fs::path path;
+    int untitled = 0;
+    bool bom = false;
+    int eol = 0;
+    Stamp disk;  // Disk version the unsaved text started from.
+    uint64_t gen = 0;
+    uint64_t base_size = 0, base_hash = 0;
+};
+
+void record_insert(std::string &out, uint64_t pos, const char *text, uint64_t length);
+void record_delete(std::string &out, uint64_t pos, uint64_t length);
+
+// Rebuilds text from a base snapshot and an edit log. Stops at the first
+// damaged or incomplete record and reports how many log bytes were valid.
+bool replay(std::string base, std::string_view log, std::string &text, size_t &valid);
+
+// Owns this process's private recovery folder. All disk work runs on one
+// ordered worker thread, so checkpoints, appends and removals never reorder.
+class Journal {
+public:
+    explicit Journal(fs::path root);
+    ~Journal();
+    Journal(const Journal &) = delete;
+
+    bool ok() const { return lock_fd >= 0; }
+    const fs::path &dir() const { return own; }
+
+    struct Orphan {
+        JournalMeta meta;
+        bool crashed = false;
+    };
+    // Moves unsaved buffers left by exited instances into this folder.
+    // Buffers it cannot read stay in their folders, listed in kept_folders.
+    std::vector<Orphan> adopt();
+    std::vector<fs::path> kept_folders;
+    size_t kept_buffers = 0;
+
+    void checkpoint(JournalMeta meta, std::string text);
+    void append(const std::string &id, uint64_t gen, std::string records);
+    void remove(const std::string &id);
+    // Replays a journal into a loader on the worker and reopens its log.
+    void recover(const JournalMeta &meta, Scintilla::ILoader *loader,
+                 std::function<void(std::string error)> done);
+    // Replaces a small file atomically, ordered after earlier journal work.
+    void write_file(fs::path path, std::string data);
+    // Removes a small file, ordered after earlier journal work.
+    void remove_file(fs::path path);
+    void mark_closed();
+    // Writes that failed since the last call, such as on a full disk.
+    struct Failure {
+        std::string id, error;
+    };
+    std::vector<Failure> take_failures();
+    // Runs done on the main thread once earlier journal writes are durable.
+    void then(Task done) { worker.post([] {}, std::move(done)); }
+    void drain() { worker.drain(); }
+
+    static std::string new_id();
+
+private:
+    fs::path root, own;
+    int lock_fd = -1;
+    struct Log {
+        uint64_t gen = 0;
+        int fd = -1;
+        uint64_t synced = 0;
+    };
+    std::map<std::string, Log> logs;  // Journal thread only.
+    Serial worker;  // Declared last: joins before the members above are destroyed.
+
+    void close_log(const std::string &id);
+    void fail(const std::string &id, int error);
+    std::mutex failures_mutex;
+    std::vector<Failure> failures;
+};
+
+bool read_meta(const fs::path &file, JournalMeta &meta);
+
+}  // namespace stc

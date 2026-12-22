@@ -1,0 +1,948 @@
+#pragma once
+
+#include "app/keymap.hpp"
+#include "app/latex.hpp"
+#include "app/python.hpp"
+#include "app/repl.hpp"
+#include "app/settings.hpp"
+#include "editor/editor.hpp"
+#include "io/disk.hpp"
+#include "io/journal.hpp"
+#include "project/fuzzy.hpp"
+#include "project/index.hpp"
+#include "project/search.hpp"
+#include "tools/pydef.hpp"
+#include "tools/spell.hpp"
+
+#include <array>
+#include <atomic>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace stc {
+
+struct ViewState {
+    sptr_t anchor = 0, caret = 0, line = 0, x = 0;
+};
+
+// One editable text, shared by every tab that shows it.
+struct Buffer {
+    uint64_t serial = 0;
+    std::string id;       // Journal name.
+    fs::path path;        // Empty for untitled or read-only copies.
+    int untitled = 0;
+    std::string label;    // Display name override.
+    sptr_t doc = 0;       // Owned Scintilla document, 0 until loaded.
+    fs::path origin;      // File to read when path is empty (disk copies).
+    bool loading = false, ready = false, setup_done = false, from_journal = false, failed = false;
+    bool wide = false;  // Its widest line did not fit the view that last showed it.
+    // The widest line, found by measure_lines, and the revision it is from.
+    size_t measured = SIZE_MAX;
+    sptr_t widest_line = 0, widest_columns = 0;
+    int widest_px = 1;  // As last measured in a view.
+    bool crashed = false, close_when_saved = false;
+    bool bom = false, reduced = false, preview = false, wrap = false;
+    int eol = SC_EOL_LF;
+    Indentation indent;
+    Language lang = Language::Plain;
+    Stamp disk;           // Disk version the text is based on.
+    bool dirty = false, saving = false, save_again = false, conflict = false;
+    size_t revision = 0;
+    // Lines of the version its change marks compare with, or null (changes.cpp).
+    std::shared_ptr<const std::vector<uint64_t>> base;
+    bool base_stale = true, diff_busy = false;
+    gint64 changes_after = 0;  // When a large text just shown may be compared.
+    size_t diffed = SIZE_MAX;  // The revision marked.
+    std::optional<std::pair<sptr_t, sptr_t>> jump;  // Line and column after loading.
+    sptr_t jump_select = 0;  // Bytes to select from the jump target.
+    std::vector<std::function<void()>> when_ready;  // Run once the text is loaded.
+    std::vector<std::function<void(bool ok)>> after_save;  // Run once the next save ends.
+    std::string save_note;  // Added to the message of the next save.
+    bool results = false;  // The Find Results buffer.
+    // Python language services (python.cpp).
+    PythonWorkspace *workspace = nullptr;  // Set while the servers track this buffer.
+    int lsp_version = 0;
+    std::vector<TextChange> lsp_changes;   // Not yet sent.
+    bool lsp_reset = false;                // Send the whole text instead.
+    std::vector<Diagnostic> diagnostics;
+    bool utf8_warned = false;
+    // LaTeX (latex.cpp).
+    fs::path latex_root;  // Main document, when found.
+    bool latex_root_known = false;
+    std::vector<SnippetField> fields;  // Snippet fields still to visit; the last is the exit.
+    size_t field = 0;
+    std::vector<uint64_t> spell_lines;  // Per line: a hash of the text as last checked, 0 if not.
+    uint64_t spell_generation = 0;
+    std::unique_ptr<Repl> repl;  // Set for a REPL tab (repl.cpp).
+    // Recovery journal state.
+    JournalMeta meta;     // For buffers restored from a journal.
+    uint64_t gen = 0;     // 0: nothing on disk.
+    bool need_base = false;
+    std::string pending;
+    uint64_t logged = 0;
+
+    ~Buffer();
+    std::string name() const;
+    bool modified() const { return dirty; }
+};
+using BufferPtr = std::shared_ptr<Buffer>;
+
+struct Tab {
+    BufferPtr buf;
+    ViewState state;
+    bool placed = false;
+    bool transient = false;  // A preview, replaced by the next one until kept.
+    GtkWidget *box = nullptr, *label = nullptr, *close = nullptr;
+};
+
+struct Window;
+
+struct Group;
+
+// One Scintilla view with its own line layouts, caret and style state. A group
+// keeps a few of them so switching back to a recent tab shows an already laid
+// out view instead of re-laying out a swapped document.
+struct View {
+    Editor edit;
+    Group *group = nullptr;
+    Buffer *buf = nullptr;  // Attached buffer, or null for the blank document.
+    sptr_t doc = 0;         // The document attached when buf was bound.
+    bool styled = false;
+    bool hscroll = false;  // Horizontal scrollbar shown: only for wide lines.
+    // Width of the widest line in this view, and what it was measured for.
+    int content = -1;
+    std::array<size_t, 4> content_for{};
+    Language style_lang = Language::Plain;
+    unsigned look_version = 0;
+    guint tick = 0;
+    gint64 last_edit = 0;
+    uint64_t used = 0;  // Last time shown, for reuse.
+};
+
+// A small overview of the shown buffer beside the text: a second Scintilla
+// view of the same document with a tiny font, and a shade over the part the
+// editor shows (minimap.cpp).
+struct Minimap {
+    GtkWidget *frame = nullptr, *area = nullptr;
+    Buffer *buf = nullptr;  // Buffer drawn, or null for an empty overview.
+    bool waiting = false;   // Attach the shown buffer after the next frame.
+    guint idle = 0;         // Attaches it in the idle time after that frame.
+    sptr_t top = -1;        // First document line drawn.
+    double shade_y = 0, shade_h = 0;
+    bool hover = false, dragging = false;
+    bool narrow = false;    // The group is too narrow for an overview.
+    guint narrow_idle = 0;
+    double drag_y = 0;
+    sptr_t drag_line = 0;   // Editor's first document line when the drag began.
+    double wheel = 0;       // Unused smooth-scroll distance.
+    // Colours of the editor's styles, read again when the language or look changes.
+    Language lang = Language::Plain;
+    unsigned look_version = 0;
+    bool inked = false;
+    bool styling = false;   // The overview is styling lines it is about to draw.
+    std::array<uint32_t, 256> ink{};
+    // Selection, find highlight and diagnostic colours, read with the styles.
+    uint32_t match = 0, info = 0, warning = 0, error = 0;
+    sptr_t selected_first = -1, selected_last = -1;  // Lines with selected text, as drawn.
+    // Reused between draws: one line's styled text and the marks of each style.
+    std::vector<char> styled;
+    std::array<std::vector<std::array<float, 3>>, 256> marks;  // x, y and width of each run.
+};
+
+struct Group {
+    Window *win = nullptr;
+    int index = 0;
+    std::vector<std::unique_ptr<View>> views;
+    View *view = nullptr;  // The visible view.
+    GtkWidget *box = nullptr, *strip = nullptr, *scroller = nullptr, *stack = nullptr;
+    GtkWidget *bar = nullptr;       // Tab bar: the scrolled tabs and the + button.
+    GtkWidget *vbar = nullptr;      // Vertical scrollbar, right of the minimap.
+    GtkAdjustment *vadj = nullptr;
+    bool vbar_busy = false;         // The scrollbar is following the editor.
+    std::unique_ptr<Minimap> map;
+    std::vector<Tab> tabs;
+    int active = -1;
+    Buffer *shown = nullptr;
+    std::vector<Buffer *> recent;  // Most recently selected first.
+};
+
+// A node of the layout tree: a group, or a divider with two parts. Each new
+// pane splits the cell of the group it comes from, as Origami does in Sublime.
+struct Pane {
+    Group *group = nullptr;   // Set for a leaf.
+    bool vertical = false;    // A divider with its parts above and below.
+    double ratio = 0.5;       // The first part's share.
+    std::unique_ptr<Pane> first, second;
+    Pane *parent = nullptr;
+    GtkWidget *paned = nullptr;
+};
+
+enum class Direction { Left, Right, Up, Down };
+
+struct Command {
+    std::string id, title;
+    bool text = false;  // Edits text: leave the key to a focused entry.
+    std::function<void()> run;
+};
+
+struct PaletteItem {
+    std::string title, hint;
+    std::function<void()> run;
+    sptr_t line = -1;  // Symbols: the line to preview.
+    sptr_t at = -1;    // Problems: the position to go to while the list is open.
+};
+
+// One cached Go to File ranking, for refining and for Backspace.
+struct GotoCache {
+    std::string query;
+    uint64_t version = 0;
+    size_t extras = 0;
+    std::vector<RankedFile> top;
+    std::vector<uint64_t> matched;
+};
+
+// A line of the Find Results buffer and where it leads.
+struct ResultRef {
+    int file = -1;  // Index into result_files, -1 for other lines.
+    uint32_t line = 0, column = 0, length = 0;
+    bool header = false, context = false;
+};
+
+struct Window {
+    explicit Window(GtkApplication *app, bool with_files, bool new_instance);
+    ~Window();
+
+    GtkApplication *app;
+    GtkWidget *window = nullptr, *overlay = nullptr;
+    // Editor groups, laid out by a tree of dividers (layout.cpp).
+    enum class Layout { Columns, Rows, Grid };  // Presets that build a tree.
+    static constexpr int kMaxGroups = 8;
+    std::unique_ptr<Pane> panes;
+    GtkWidget *groups_area = nullptr;  // Holds the group boxes and the dividers between them.
+    bool ratios_pending = false;       // Apply the dividers' ratios at the next allocation.
+    bool layout_building = false;
+    gint64 layout_settle_us = 0;  // Until then panes may be at passing sizes.
+    GtkWidget *mode = nullptr, *status = nullptr, *indent_label = nullptr, *position = nullptr,
+              *encoding = nullptr, *eol_label = nullptr;
+    Settings settings;
+    Keymap keymap;
+    std::vector<Command> commands;
+    std::map<std::string, size_t> command_index;
+    fs::path config_dir, state_dir;
+    std::unique_ptr<Journal> journal;
+    std::vector<std::unique_ptr<Group>> groups;
+    std::vector<BufferPtr> buffers;
+    Editor util;
+    sptr_t blank = 0;
+    int focus = 0, columns = 1;  // columns: the number of groups shown, whatever the layout.
+    uint64_t serial = 0;
+    int untitled_count = 0;
+    unsigned look_version = 1;
+    int zoom = 0;             // Shared by every view.
+    uint64_t view_clock = 0;  // Orders views by last use.
+    std::deque<fs::path> recent_files, closed_files;
+    guint journal_timer = 0, session_timer = 0;
+    bool quitting = false, quit_requested = false, quit_signal = false, closed = false;
+    bool session_enabled = true, dialog_open = false;
+    bool force_plain = false, force_wrap = false;  // STC_PLAIN / STC_WRAP benchmark modes.
+    // Trace hooks for the benchmark harness.
+    bool trace = false;
+    gint64 key_time = 0, loaded_time = 0, frame_start = 0;
+    bool changed = false, painted = false;
+    size_t revision = 0;
+
+    // Layout and tabs (window.cpp).
+    Group &current() { return *groups[focus]; }
+    Group &ensure_group(int index);
+    void set_columns(int count) { set_layout(Layout::Columns, count); }
+    void set_layout(Layout kind, int count, bool quiet = false);
+    void build_layout();
+    void apply_ratios();
+    void layout_changed(bool quiet);
+    Pane *pane_of(Group &g);
+    Group *neighbour(Group &g, Direction d);
+    Group *create_pane(Group &from, Direction d, bool with_tab);  // Null at the group limit.
+    void merge_group(Group &from, Group &into);  // Its tabs join another group; it leaves the layout.
+    void destroy_pane(Direction d);
+    void travel_to_pane(Direction d);
+    void carry_file_to_pane(Direction d, bool clone);
+    void create_pane_with_file(Direction d);
+    void zoom_pane(double fraction);
+    void even_out_panes();
+    std::string layout_spec() const;
+    bool restore_layout(const std::string &spec);
+    void ensure_groups(int count, bool with_tabs = false);  // Shows at least count groups, adding panes to the right.
+    void close_group(int index);    // Its tabs join the neighbour that takes its space.
+    std::vector<Group *> shown_groups(Group *first = nullptr);
+    std::vector<Group *> ordered_groups();  // As on the screen: left to right, top to bottom.
+    void focus_group(int index);
+    bool attach(Group &g, Buffer *b);  // True when the view was newly bound.
+    View &add_view(Group &g);
+    void release_views(Group &g, Buffer *b);  // Null releases every hidden view.
+    void update_hscroll(Group &g);
+    // Finds the widest line of a buffer in the idle time, a part per pass.
+    struct LineScan {
+        uint64_t serial = 0;  // Buffer being read, 0 for none.
+        size_t revision = 0;
+        sptr_t at = 0, line = 0, columns = 0, best_line = 0, best = 0;
+    } line_scan;
+    guint line_scan_timer = 0;
+    gint64 line_scan_after = 0;
+    void measure_lines(Buffer *b);
+    bool measure_part();
+    void sync_vbar(Group &g);  // Matches the scrollbar to the editor's scroll.
+    void show(Group &g, int index);
+    void select(Group &g, int index);
+    void save_state(Group &g);
+    void restore_state(Group &g, Tab &t);
+    int add_tab(Group &g, BufferPtr b, int at = -1);
+    void update_tab(Group &g, int index);
+    void update_tabs(Buffer *b);
+    void scroll_to_tab(Group &g);
+    void close_tab(Group &g, int index);
+    void drop_tab(Group &g, int index);
+    void move_tab(int from_group, int index, int to_group);
+    // Dragging tabs between and within panes (window.cpp).
+    Group *drag_group = nullptr;  // Group of the tab being dragged.
+    Buffer *drag_buffer = nullptr;
+    bool slanted = false;  // Italics are loaded after the first frame.
+    guint slant_timer = 0;
+    int drag_width = 0;
+    bool drop_pending = false;
+    // The space that opens in a tab bar where the dragged tab would land.
+    struct TabSlot {
+        Group *group = nullptr;
+        int at = 0;  // Before this tab.
+        GtkWidget *box = nullptr;
+        double from = 0, to = 0, width = 0;
+        gint64 start = 0;
+    };
+    std::vector<TabSlot> tab_slots;  // One open, and those sliding shut.
+    guint slot_tick = 0, slot_leave = 0;
+    bool drag_files = false;  // Files from another program are over the window.
+    void file_drop_target(GtkWidget *widget);  // Anywhere else in the window.
+    Group &group_at(GtkWidget *widget, int x, int y);
+    void drop_files(Group &g, int at, const std::vector<std::string> &uris);
+    GtkWidget *drag_over = nullptr;  // The bar or editor that last took a drag motion. Only compared.
+    void open_tab_slot(Group &g, int at, bool slide);
+    void close_tab_slots(bool slide);
+    void clear_tab_slots();
+    bool slide_tab_slots();
+    void tab_drag_source(GtkWidget *tab);
+    void tab_drop_target(GtkWidget *widget, Group &g, bool editor);
+    int drop_index(Group &g, GtkWidget *widget, int x);
+    void place_tab(Group *from, Buffer *b, Group &to, int at);  // Moves a dropped tab there.
+    void reorder_tab(Group &g, int from, int to);
+    void cycle_tab(int step);
+    void title();
+    void refresh();
+    void message(const std::string &text);
+    Buffer *active_buffer();
+    Group *group_showing(Buffer *b);
+    bool key(GdkEventKey *event);
+    void notify(Group &g, View &v, SCNotification *n);
+    void after_paint();
+    void apply_look(Group &g, bool force);
+    void set_margins(Group &g);
+    void apply_settings();
+    void set_dirty(Buffer *b, bool dirty);
+    template <typename F> void with_doc(Buffer *b, F &&f) {
+        if (Group *g = group_showing(b)) {
+            f(g->view->edit);
+            return;
+        }
+        Buffer *outer = util_buffer;
+        util_buffer = b;  // Changes made through util reach the language servers.
+        util.send(SCI_SETDOCPOINTER, 0, b->doc);
+        f(util);
+        util.send(SCI_SETDOCPOINTER, 0, outer ? outer->doc : blank);
+        util_buffer = outer;
+    }
+    Buffer *util_buffer = nullptr;
+
+    // Marks on changed lines (changes.cpp).
+    guint changes_timer = 0;
+    bool shows_changes(const Buffer *b) const;
+    void schedule_changes(bool stale);
+    void update_changes(Buffer *b);
+    bool draw_changes(Buffer *b, const std::vector<std::pair<sptr_t, int>> &marks);  // Lines and marker bits.
+
+    // Buffers and files (files.cpp).
+    BufferPtr make_buffer();
+    BufferPtr find_buffer(const fs::path &path);
+    void open_path(fs::path path, sptr_t line = 0, sptr_t column = 0, int group = -1);
+    void new_file(Group *into = nullptr);  // An untitled tab in that group, or the current one.
+    void load(const BufferPtr &b);
+    void loaded(const BufferPtr &b);
+    void setup(Editor &e, Buffer *b);
+    void forget(Buffer *b);
+    void save(const BufferPtr &b, bool as = false);
+    // text: save these bytes (a snapshot of an earlier revision) instead of the current text.
+    void start_save(const BufferPtr &b, fs::path target, bool overwrite, bool break_links,
+                    const std::string *text = nullptr, size_t text_revision = 0);
+    void save_all();
+    void revert(const BufferPtr &b);
+    void compare_with_disk(const BufferPtr &b);
+    void check_disk();
+    bool confirm_close(const BufferPtr &b);
+    std::optional<fs::path> choose_path(bool saving, const Buffer *b);
+    int ask(const std::string &title, const std::string &detail,
+            std::initializer_list<std::pair<const char *, int>> buttons, int fallback);
+    void request_quit(bool signal);
+    void finish_quit();
+    void remember_recent(const fs::path &path);
+
+    // Recovery journal (files.cpp).
+    void journal_record(Buffer *b, const SCNotification *n);
+    void schedule_flush();
+    void flush_journal();
+    void checkpoint(Buffer *b);
+    void journal_clean(Buffer *b);
+    JournalMeta meta_for(Buffer *b);
+
+    // Session (session.cpp).
+    void schedule_session();
+    std::string session_data(bool final);
+    void restore_session(std::vector<Journal::Orphan> orphans, bool with_files);
+    bool left_empty = false;  // The last session ended without any tab in its first pane.
+    std::vector<std::string> startup_notes;  // Shown together once the window opens.
+    void journal_failures();  // Reports failed journal writes and retries them.
+
+    // Restarts, other builds, crash reports and the start guard (lifecycle.cpp).
+    void build_notice(const std::string &build);
+    void restart();
+    void start_guard(std::vector<std::string> &notes);
+    void start_guard_done();
+    void crash_reports(std::vector<std::string> &notes);
+    std::string restart_target;  // Launch path of the build named by the last notice.
+    guint start_guard_timer = 0;
+    int start_attempts = 0, start_settled = 0;
+
+    // Commands (commands.cpp).
+    void register_commands();
+    void add_command(const std::string &id, const std::string &title, std::function<void()> run, bool text = false);
+    bool run_command(const std::string &id);
+
+    // Find bar (find.cpp).
+    GtkWidget *find_bar = nullptr, *find_entry = nullptr, *replace_entry = nullptr,
+              *replace_row = nullptr, *find_count = nullptr, *case_toggle = nullptr,
+              *regex_toggle = nullptr, *word_toggle = nullptr;
+    sptr_t find_origin = 0;
+    guint highlight_timer = 0;
+    GtkWidget *body_box = nullptr;
+    void build_find_bar();
+    void show_find(bool replace);
+    void hide_find();
+    int search_flags();
+    bool find_step(bool forward, bool from_selection_start = false);
+    void find_incremental();
+    void highlight_matches();
+    void clear_highlights(Group &g);
+    void replace_one();
+    void replace_all();
+    void find_all();
+    void find_under();
+    // The other places where the selected word appears.
+    struct WordMarks {
+        uint64_t serial = 0;  // Buffer marked, 0 for none.
+        size_t revision = 0;
+        std::string word;
+        sptr_t at = 0, count = 0;
+    } word_marks;
+    guint word_idle = 0;
+    bool find_showing() const;
+    void mark_words(Group &g);
+    void clear_words();
+
+    // Palette (palette.cpp).
+    enum class PaletteMode { Commands, Goto, Line, Items };
+    GtkWidget *palette = nullptr, *palette_entry = nullptr, *palette_list = nullptr, *palette_events = nullptr;
+    PaletteMode palette_mode = PaletteMode::Commands;
+    std::vector<PaletteItem> palette_items;
+    std::vector<size_t> palette_shown;
+    ViewState palette_saved;
+    bool palette_accepted = false;
+    void build_palette();
+    void ensure_find() { if (!find_bar) build_find_bar(); }
+    void show_palette(PaletteMode mode, const std::string &initial = {});
+    void hide_palette(bool accept);
+    void filter_palette();
+    void show_item_place();
+    bool palette_moved = false;  // The list of problems moved the caret.
+    void move_palette(int step);
+    void activate_palette();
+    void preview_line();
+    // Go to File over the project index.
+    std::vector<FileExtra> goto_extras;
+    std::vector<fs::path> goto_paths;  // Absolute path of each extra.
+    std::vector<RankedFile> goto_shown;
+    std::deque<GotoCache> goto_cache;
+    std::shared_ptr<std::atomic<uint64_t>> goto_generation = std::make_shared<std::atomic<uint64_t>>(0);
+    std::string goto_pending;  // Query being ranked in the background.
+    // The palette list is drawn directly: only the visible rows are laid out.
+    std::vector<std::pair<std::string, std::string>> palette_markup;  // Title and hint per row.
+    int palette_selected = -1, palette_top = 0, palette_row_height = 0;
+    double palette_scroll = 0;  // Unused smooth-scroll distance.
+    void draw_palette_list(cairo_t *cr);
+    View *palette_kept = nullptr;   // Editor that keeps its focused look under the palette.
+    bool palette_grabbing = false;  // Focus is moving into the palette.
+    bool palette_native = false;
+    bool palette_clipped = false;  // Its window, on X11, clips the shadow.
+    // A shadow is drawn outside its widget's window, where GTK neither clears
+    // it nor draws it again when the widget moves or goes. See shadow_moved.
+    GdkRectangle palette_shadow{}, hover_shadow{};
+    void shadow_moved(GdkRectangle &last, const GdkRectangle &now);
+    GtkWidget *palette_holder = nullptr;
+    void scroll_palette_to(int index);
+    Group *palette_group = nullptr;
+    Buffer *palette_origin = nullptr;  // Active buffer when Go to File opened.
+    Buffer *palette_preview = nullptr;  // Transient preview made by this palette.
+    guint preview_timer = 0;
+    bool palette_changed = false;
+    bool palette_hiding = false;
+    size_t palette_visible_rows = 0;
+    gint64 palette_key = 0;  // Key time of the query being shown, for the trace.  // Hiding moves focus, which must not hide again.
+    std::string palette_query;
+    std::vector<PaletteItem> symbol_items;
+    enum class GotoKind { Files, Symbols, Line } goto_kind = GotoKind::Files;
+    void set_rows(size_t count, const std::function<void(size_t, std::string &, std::string &)> &fill);
+    void filter_goto();
+    void show_goto(const GotoCache &result);
+    void collect_extras();
+    void schedule_goto_preview(int delay_ms);
+    void goto_preview();
+    void build_symbols();
+    void filter_symbols(const std::string &query);
+    fs::path goto_target(size_t row) const;
+
+    // Project folder, sidebar and index (project.cpp).
+    fs::path project_root;
+    fs::path tree_root;  // Folder shown in the side bar: the project, or one browsed to.
+    GtkWidget *tree_box = nullptr, *tree_where = nullptr, *tree_up = nullptr, *tree_home = nullptr,
+              *tree_back = nullptr;
+    std::unique_ptr<ProjectIndex> index;
+    SnapshotPtr files;       // Of every folder in the project.
+    SnapshotPtr main_files;  // Of project_root alone.
+    // Folders added beside the first. In the side bar's tree their rows are
+    // keyed by absolute path, which `tree_root / key` leaves as it is.
+    struct MoreFolder {
+        fs::path path;
+        std::unique_ptr<ProjectIndex> index;
+        std::shared_ptr<const FileChunk> files;  // Once listed; paths start with the folder's name.
+    };
+    std::vector<std::unique_ptr<MoreFolder>> more_folders;
+    uint64_t merges = 0;
+    void add_folder(const fs::path &dir);
+    void remove_folder(const fs::path &dir);
+    void add_folder_row(const fs::path &dir);
+    size_t folder_key_size(const std::string &rel) const;  // Of the added folder's path and a slash, 0 in the first.
+    void more_files(MoreFolder &folder, const SnapshotPtr &snap);
+    void merge_files();
+    void files_changed();
+    fs::path project_folder(const fs::path &path) const;  // The project's folder that holds path, or empty.
+    std::vector<fs::path> choose_folders(const char *title, const char *accept, bool several);
+    std::deque<fs::path> recent_folders;
+    GtkWidget *side_paned = nullptr, *sidebar = nullptr, *tree = nullptr;
+    GtkWidget *tree_scroller = nullptr, *sidebar_empty = nullptr;  // Folder tree, or what shows without a folder.
+    bool sidebar_right = false, sidebar_place_pending = false;
+    void build_sidebar_frame();
+    void place_sidebar();           // Puts the side bar on its side at its width.
+    void fill_sidebar_empty();
+    GtkTreeStore *tree_store = nullptr;
+    std::map<std::string, GFileMonitor *> monitors;  // Expanded folders.
+    std::set<std::string> tree_dirty;
+    std::map<std::string, IgnoreChain> tree_rules;
+    std::map<std::string, unsigned> tree_refresh_serial;  // Newest refresh per folder.
+    guint tree_timer = 0, rescan_timer = 0;
+    bool sidebar_hidden = false, tree_selecting = false;
+    // Icons in the tree and the usage monitor below it (sidebar.cpp).
+    std::map<std::string, std::shared_ptr<cairo_surface_t>> icons;  // By name, look and scale. Null when missing.
+    cairo_surface_t *tree_icon(const std::string &name, bool dir, bool open, bool faded);
+    struct Usage {
+        long busy = 0, total = 0;  // Processor time so far.
+        int cpu = -1;              // Percent, or -1 before the second reading.
+        double memory = 0, memory_total = 0;  // GiB in use and installed.
+    } usage;
+    GtkWidget *monitor = nullptr;
+    guint monitor_timer = 0;
+    int monitor_row = 19;
+    bool monitor_visible = true;
+    void build_monitor();
+    void show_monitor(bool visible);
+    void start_monitor();
+    bool read_usage();  // False when what is shown stays the same.
+    void draw_monitor(cairo_t *cr);
+    bool hidden_files = true;  // Names starting with a dot are listed in the side bar.
+    void show_hidden_files(bool visible);
+    // The row under the pointer lights up, and fades once the pointer leaves.
+    struct RowGlow {
+        std::string row;  // A tree path.
+        double level = 0;
+        bool on = false;
+    };
+    std::vector<RowGlow> row_glows;
+    guint glow_tick = 0;
+    gint64 glow_time = 0;
+    void glow_row(int x, int y);  // In the tree's own coordinates; off with x < 0.
+    bool fade_rows();
+    void draw_glows(cairo_t *cr);
+    int sidebar_width = 240;
+    ProjectFilter filter;
+    void open_folder(const fs::path &dir);
+    void show_pending();  // After a folder-only request: show the restored tab.
+    void close_folder();
+    void build_sidebar();
+    void show_sidebar(bool visible);
+    void fill_dir(GtkTreeIter *parent, const std::string &rel, bool ignored);
+    void refresh_dir(const std::string &rel);
+    bool find_row(const std::string &rel, GtkTreeIter *out);
+    void watch_dir(const std::string &rel);
+    void unwatch_below(const std::string &rel);
+    IgnoreChain rules_for(const std::string &dir);
+    // follow: only selects the row, in a side bar that shows the project.
+    void reveal(const fs::path &path, bool follow = false);
+    void follow_file();      // Selects the active file soon.
+    fs::path followed;       // The file last selected.
+    guint follow_timer = 0;
+    void apply_sidebar_font();
+    GtkCssProvider *side_font = nullptr;
+    int side_font_shown = 0;
+    void show_tree(const fs::path &root);
+    void browse_folder(const fs::path &dir);
+    bool tree_in_project() const;
+    void tree_menu(GtkTreePath *path, const GdkEvent *event);
+    std::optional<std::string> ask_text(const std::string &title, const std::string &prompt,
+                                        const std::string &initial, int select_to = -1);
+    bool confirm(const std::string &title, const std::string &detail, const char *action);
+    void moved_on_disk(const fs::path &from, const fs::path &to);
+    void schedule_rescan(int delay_ms);
+    void index_updated(const SnapshotPtr &snap);
+    void note_saved(const fs::path &path);
+    void maybe_rescan();
+    static std::string home_path(const fs::path &path);  // ~/… in the home folder.
+    std::string display_path(const fs::path &path) const;  // Project-relative or ~/…
+    std::optional<std::string> project_relative(const fs::path &path) const;
+    void preview_file(const fs::path &path);
+    void keep_tab(Buffer *b);  // Ends the transient state of b's tabs.
+    void close_preview(Group &g, Buffer *b);
+    BufferPtr open_hidden(const fs::path &path);  // Loads without showing.
+
+    // Find in Files (search_panel.cpp).
+    GtkWidget *search_bar = nullptr, *search_entry = nullptr, *where_entry = nullptr, *search_go = nullptr,
+              *search_replace = nullptr, *search_case = nullptr, *search_regex = nullptr,
+              *search_word = nullptr, *search_context = nullptr, *search_status = nullptr;
+    std::vector<std::unique_ptr<ProjectIndex>> search_places;  // Folders outside the project, for the next search.
+    uint64_t search_from = 0;  // Serial of the file shown when the bar opened.
+    const Buffer *searched_from() const;
+    void add_where(const std::string &item);
+    void add_where_folders();
+    void where_menu();
+    std::string where_text(const fs::path &folder) const;
+    bool list_places(const std::vector<fs::path> &places);
+    std::unique_ptr<TextSearch> file_search;
+    SearchOptions search_options;
+    std::string search_where;
+    BufferPtr results;
+    std::vector<std::string> result_files;
+    std::vector<ResultRef> result_refs;  // By results line.
+    std::vector<SearchFile> search_found;  // Kept for Replace.
+    guint search_timer = 0;
+    // Results are written a few hundred files at a time, so typing and
+    // painting continue while they stream in; this continues a large batch.
+    guint search_idle = 0;
+    gint64 search_started = 0;
+    size_t search_files = 0, search_matches = 0;
+    bool search_waiting = false, search_replace_after = false, search_done = false;
+    void build_search_bar();
+    void show_search();
+    void hide_search();
+    void start_search(bool then_replace);
+    void poll_search();
+    void finish_search();
+    void show_search_going(bool going);
+    void cancel_search(const char *why);
+    void append_results(const std::string &text, const std::vector<std::tuple<sptr_t, sptr_t, int>> &marks);
+    void jump_to_result(sptr_t line);
+    void replace_in_files();
+    void step_result(int direction);
+    size_t result_cursor = 0;
+    void apply_replacements(const BufferPtr &b, const SearchFile &file, int &done, int &skipped);
+
+    // Python language services (python.cpp).
+    std::vector<std::unique_ptr<PythonWorkspace>> workspaces;
+    GtkWidget *python_label = nullptr;
+    Buffer *status_shown = nullptr;  // Buffer the Python status describes.
+    guint lsp_flush_timer = 0, completion_timer = 0, status_idle = 0;
+    gint64 lsp_pending_since = 0;  // When the oldest unsent change was made.
+    gint64 last_edit_us = 0;       // Last edit to a buffer with language servers.
+    guint diagnostics_timer = 0;
+    std::set<uint64_t> diagnostics_pending;  // Buffer serials with marks to redraw.
+    bool python_state_loaded = false;
+    std::map<std::string, std::string> python_choices;  // "<root>|interpreter", "|checker" and "|trusted".
+    // Completion: the request in flight and the list shown.
+    int64_t completion_id = 0;
+    LspClient *completion_server = nullptr;
+    sptr_t completion_start = -1;
+    Buffer *completion_buffer = nullptr;
+    std::vector<json::Value> completion_items;
+    std::vector<size_t> completion_shown;
+    int64_t hover_id = 0;
+    LspClient *hover_server = nullptr;
+    void python_track(Buffer *b);  // Starts tracking after the first frame has painted.
+    void python_track_now(Buffer *b);
+    std::vector<uint64_t> track_queue;  // Buffer serials waiting for python_track_now.
+    guint track_idle = 0;
+    bool first_paint = false;
+    gint64 first_paint_us = 0;
+    void python_untrack(Buffer *b);
+    void python_replaced(Buffer *b);  // The document object changed (revert).
+    fs::path python_root(const fs::path &file) const;
+    PythonWorkspace &python_workspace(const fs::path &root);
+    // The interpreter for files in a folder; search_path replaces STC's own PATH.
+    PythonEnv resolve_python(const fs::path &folder, const std::string &search_path = {});
+    std::string python_choice(const fs::path &root, const std::string &name) const;
+    void load_python_state();
+    void save_python_choice(const fs::path &root, const std::string &key, const std::string &value);
+    fs::path find_tool(const std::string &name, PythonWorkspace &ws, const std::string &setting) const;
+    bool python_trusted(const fs::path &root) const;
+    void start_python_servers(PythonWorkspace &ws);
+    void restart_python_servers(PythonWorkspace &ws);
+    void open_in_server(PythonWorkspace &ws, int which, Buffer *b);
+    void lsp_record(Buffer *b, Editor &e, const SCNotification *n);
+    void schedule_lsp_flush();
+    void lsp_flush(Buffer *b);
+    void lsp_flush_all();
+    json::Value lsp_position(Editor &e, sptr_t pos, bool utf8);
+    sptr_t lsp_offset(Editor &e, const json::Value &position, bool utf8);
+    void defer_diagnostics(Buffer *b);
+    void show_pending_diagnostics();
+    void publish_diagnostics(PythonWorkspace &ws, int which, const json::Value &params);
+    void clear_diagnostics(PythonWorkspace &ws, int which);
+    void draw_diagnostics(Buffer *b);
+    void python_status();
+    void schedule_python_status();
+    Buffer *python_buffer(LspClient **server = nullptr, bool want_types = true);
+    // Features.
+    void complete(bool asked);
+    void completion_typed(Group &g, const SCNotification *n);
+    void completion_selected(Group &g, const SCNotification *n);
+    void show_hover(Group &g, sptr_t pos, bool from_mouse);
+    // The card over a name, and definitions found without a server (hover.cpp).
+    struct HoverCard {
+        std::string problems, code, docs, note;
+        std::function<void()> definition, references;
+        std::vector<std::pair<std::string, std::function<void()>>> places;  // When a name has several.
+    };
+    struct Found {
+        fs::path path;        // Empty for an untitled file.
+        uint64_t serial = 0;  // Of its buffer, when open.
+        pydef::Definition at;
+    };
+    void stop_name_search();
+    struct NameSearch;
+    std::shared_ptr<NameSearch> name_search;
+    guint name_timer = 0;
+    GtkWidget *hover_card = nullptr;
+    GdkRectangle hover_name{}, hover_place{};  // The name the card is about, in the overlay.
+    guint hover_watch = 0;
+    int hover_misses = 0;
+    sptr_t hover_target = -1;  // The name a card's link acts on, instead of the caret's.
+    void show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool from_mouse);
+    void hide_hover();
+    bool pointer_on_hover();
+    void hover_by_name(Group &g, sptr_t pos, const std::string &problems, bool from_mouse);
+    void find_by_name(const std::string &name, Buffer *from, bool project, std::function<void(std::vector<Found>)> done);
+    void open_found(const Found &f);
+    std::string name_at(Editor &e, sptr_t pos);
+    static bool names_itself(Editor &e, sptr_t pos);  // The name in `def name` or `class name`.
+    std::string python_markup(const std::string &code);
+    void goto_definition();
+    void find_references();
+    void show_diagnostic_list();
+    void next_diagnostic(int direction);
+    void diagnostic_at_caret();
+    // Puts the import statements in order. late: the text changed meanwhile or
+    // Ruff did not answer in time.
+    void sort_imports(const BufferPtr &b, std::function<void(bool sorted, bool late)> done);
+    void format_python(const BufferPtr &b, std::function<void(bool formatted, bool late)> done);
+    bool apply_text_edits(Buffer *b, const json::Value &edits, bool utf8);
+    // With an origin, the edit is refused if that buffer changed since `revision`.
+    bool apply_workspace_edit(const json::Value &edit, bool utf8, const Buffer *origin = nullptr, size_t revision = 0);
+    void quick_fix();
+    void organize_imports();
+    void choose_interpreter();
+    void choose_checker();
+    void show_python_log();
+    // Ruff may still be starting when a file is saved.
+    struct RuffWait {
+        std::weak_ptr<Buffer> buf;
+        gint64 until = 0;
+        std::function<void()> then;
+    };
+    std::vector<RuffWait> ruff_waits;
+    guint ruff_timer = 0;
+    void when_ruff_ready(const BufferPtr &b, std::function<void()> then);
+    bool formats_on_save(const Buffer *b, const fs::path &target) const;
+    std::string unformatted_reason(const Buffer *b) const;  // Why a save cannot format, if it cannot.
+    // ty and Ruff, installed with uv or pipx for this user (python.cpp).
+    std::unique_ptr<Process> tool_install;
+    std::string tool_install_output;
+    void install_python_tools();
+    void run_tool_install(std::vector<std::vector<std::string>> steps, size_t step, std::string names);
+    void save_with_format(const BufferPtr &b, fs::path target, bool overwrite);
+
+    // LaTeX (latex.cpp).
+    std::vector<std::unique_ptr<LatexRoot>> latex_roots;
+    LatexRoot *last_latex_root = nullptr;
+    std::map<std::string, std::string> latex_choices;  // "<file>|root", "<main>|engine", "<folder>|trusted".
+    bool latex_state_loaded = false;
+    GtkWidget *latex_label = nullptr;
+    guint latex_idle = 0, inverse_timer = 0, spell_timer = 0, latex_settle_timer = 0;
+    std::map<fs::path, std::pair<std::string, std::vector<tex::BibEntry>>> bib_cache;  // By file, with a version stamp.
+    bool completion_native = false;  // The completion list came from the LaTeX index.
+    // Bottom panel, for the build output.
+    GtkWidget *body_paned = nullptr;
+    GtkWidget *panel_stack = nullptr, *build_box = nullptr, *build_title = nullptr;
+    std::unique_ptr<Editor> build_view;
+    LatexRoot *build_shown = nullptr;
+    std::vector<BuildLine> build_lines;
+    size_t build_cursor = 0;
+    bool step_build = false;  // "Next result" steps through build problems instead of Find Results.
+    GFileMonitor *inverse_monitor = nullptr;
+    std::map<std::string, std::unique_ptr<Speller>> spellers;  // By language; null if unavailable.
+    uint64_t spell_generation = 1;  // Changes when the accepted words change.
+    SpellTarget spell_target;
+    std::vector<std::string> spell_choices;
+    gint64 last_typed_us = 0;
+    gint64 last_key_us = 0;  // Any key press in the window.
+    // Deferred work such as the first overview and menu filling waits for a pause.
+    bool typing_recently() const { return g_get_monotonic_time() - last_key_us < 200000; }
+    bool latex_fresh_shown = false;  // The status shows a build whose PDF matches the text.
+    void load_latex_state();
+    void save_latex_choice(const fs::path &file, const std::string &name, const std::string &value);
+    std::string latex_choice(const fs::path &file, const std::string &name);
+    std::optional<std::string> latex_read(const fs::path &path);  // Open buffer text, else the file.
+    std::optional<tex::FileFacts> latex_head_facts(const fs::path &path);  // Root comment and \documentclass.
+    LatexLookup latex_lookup(const fs::path &file);
+    LatexRoot &latex_root_object(const fs::path &main);
+    // Runs `then` with the main document of b; with ask, asks when several fit.
+    void latex_with_root(Buffer *b, bool ask, std::function<void(LatexRoot &)> then);
+    void latex_choose_root();
+    void latex_choose_engine();
+    void latex_trust();
+    std::vector<fs::path> latex_participants(const LatexRoot &r, tex::FileFacts *merged, std::vector<std::string> *missing);
+    void latex_build();
+    void latex_request_build(LatexRoot &r);
+    void latex_start(LatexRoot &r);
+    void latex_cancel();
+    void latex_finished(LatexRoot &r);
+    void latex_show_results(LatexRoot &r, bool failed);
+    void latex_mark(Buffer *b);
+    bool latex_stale(const LatexRoot &r) const;
+    void latex_status();
+    void ensure_panel();
+    bool panel_showing(GtkWidget *child) const;
+    void show_panel(GtkWidget *child, bool visible);
+    void ensure_build_panel();
+    void show_build_panel(bool visible, bool focus);
+    void toggle_build_panel();
+    void build_set_text(const std::string &text);
+    void build_append(const std::string &chunk);
+    void build_fill(LatexRoot &r);
+    void build_jump_line(sptr_t line);
+    void latex_jump(LatexRoot &r, int index);
+    void latex_step_problem(int direction);
+    std::string latex_viewer_kind() const;
+    void latex_forward_search(bool after_build);
+    fs::path inverse_file() const;
+    void latex_inverse_setup();
+    void start_inverse_watch();
+    void inverse_requests();
+    LatexIndex latex_index(const LatexRoot &r);
+    void latex_goto_definition();
+    void latex_char_added(Group &g, int ch);
+    void latex_complete(bool asked);
+    void latex_completion_selected(Group &g);
+    void insert_snippet(Editor &e, Buffer *b, sptr_t start, sptr_t end, const std::string &snippet);
+    bool next_field(int direction);
+    void shift_positions(Buffer *b, const SCNotification *n);
+    Speller *speller_for(Buffer *b);
+    void schedule_spell(guint delay_ms);
+    void spell_visible();
+    void spell_suggest();
+    void spell_selected(Group &g, const SCNotification *n);
+    void latex_loaded(Buffer *b);
+    void latex_saved(Buffer *b);
+
+    // Minimap (minimap.cpp).
+    bool minimap_visible = true, minimap_waiting = false;
+    void minimap_after_paint();
+    void build_minimap(Group &g);
+    void minimap_follow(Group &g);  // Shows g's buffer once the editor has painted.
+    void minimap_attach(Group &g);
+    void minimap_sync(Group &g, bool redraw = false);
+    void minimap_changed(Group &g, const SCNotification &n);
+    void minimap_selection(Group &g);
+    void minimap_rows(Group &g, sptr_t first, sptr_t last);  // Scrolls the minimap and moves its shade.
+    void minimap_scroll_to(Group &g, double y, bool center);
+    void show_minimaps(bool visible);
+
+    // Menu bar and the settings button (menu.cpp).
+    GtkWidget *menubar = nullptr, *gear = nullptr;
+    bool menu_visible = true;
+    void build_menu();
+    std::vector<std::pair<GtkWidget *, std::function<void()>>> menu_fills;  // Menus still to fill.
+    guint menu_fill_idle = 0;
+    gint64 menu_fill_after = 0;
+    void fill_menus(size_t most);
+    void schedule_menu_fill();
+    void show_menu(bool visible);
+    void popup_gear();
+    void show_about();
+    void tab_menu(Group &g, int index, GdkEventButton *event);
+    void update_menu_checks();
+    std::vector<std::pair<GtkWidget *, std::function<bool()>>> menu_checks;  // Check items and their state.
+    std::vector<std::pair<GtkWidget *, std::string>> menu_keys;  // Key labels and their commands.
+    void refresh_menu_keys();
+    bool menu_updating = false;
+
+    // Python runs and prompts in tabs (repl.cpp).
+    std::weak_ptr<Buffer> last_repl;
+    void python_run(bool interactive);
+    int repl_group(int from);
+    void open_repl(bool interactive, const fs::path &file, int from);
+    void start_repl(const BufferPtr &b, const fs::path &file, const fs::path &folder, std::vector<std::string> base);
+    void repl_write(Buffer *b, const std::string &text);
+    void repl_output(Buffer *b, const ReplText::Edit &edit);
+    void repl_ended(Buffer *b);
+    void repl_scroll(View &v);
+    void repl_guard(Buffer *b);  // Locks the text while the caret is in the output.
+    std::string repl_input(Buffer *b);
+    void repl_set_input(const std::string &text);
+    void repl_enter();
+    bool repl_key(guint key, unsigned mods);  // True when it was handled.
+    bool repl_escape();
+    BufferPtr command_repl();
+    void repl_clear();
+    void python_interrupt();
+    void python_kill();
+    bool repl_open_location(Buffer *b, const std::string &text, bool own_code);
+    void repl_traceback();
+    void repl_menu(GdkEventButton *event);  // Right click in the text (menu.cpp).
+};
+
+Window *instance(GtkApplication *app, bool with_files);
+void fonts_ready();  // Waits until the bundled fonts are registered (main.cpp).
+
+// Converts a captureless lambda to a GLib callback.
+template <typename F> GCallback callback(F f) {
+    return reinterpret_cast<GCallback>(+f);
+}
+
+}  // namespace stc

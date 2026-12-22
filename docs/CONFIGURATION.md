@@ -1,0 +1,357 @@
+# Configuring and running STC
+
+This page covers installing, updating and removing STC, every setting and command, and where STC keeps its files. The [README](../README.md) describes the features. [BETA.md](BETA.md) is the checklist for the first week of use.
+
+## Install, update and roll back
+
+`./install.sh` builds STC, runs the unit checks and installs the build for the current user. It needs no root access and changes nothing outside the prefix (default `~/.local`):
+
+| Path | Contents |
+| --- | --- |
+| `~/.local/lib/stc/versions/<version>-<id>/` | One folder per installed build: `stc`, a copy of `install.sh`, the icon, the desktop entry template, the JetBrains Mono font files and these documents |
+| `~/.local/lib/stc/current`, `previous` | Links to the active build and the one before it |
+| `~/.local/bin/stc` | Link to `current/stc`. Put `~/.local/bin` on `PATH` if it is not already. |
+| `~/.local/share/applications/io.github.stc.Editor.desktop` | Menu entry, "Open With" for Python, TeX, BibTeX and text files, and a "New Window" action |
+| `~/.local/share/icons/hicolor/scalable/apps/io.github.stc.Editor.svg` | Icon |
+
+| Command | Effect |
+| --- | --- |
+| `./install.sh` | Build, check and install, then make the new build current. The old current build becomes `previous`. |
+| `./install.sh --binary build/stc` | Install an existing executable without building. |
+| `./install.sh --prefix DIR` | Install under another prefix. Every other command takes it too. |
+| `./install.sh --keep N` | Keep the N newest builds (default 3, minimum 2) besides `current` and `previous`. A build that a running STC uses is never removed. |
+| `~/.local/lib/stc/current/install.sh --status` | Show the installed builds and which is current. |
+| `~/.local/lib/stc/current/install.sh --rollback` | Swap `current` and `previous`. Running it again swaps them back. |
+| `~/.local/lib/stc/current/install.sh --uninstall` | Remove the builds, links, menu entry and icon. Settings, the session and unsaved buffers stay in `~/.config/stc` and `~/.local/state/stc`. Delete those folders yourself to remove everything. |
+
+The installer refuses to replace a `~/.local/bin/stc` it did not create.
+
+**Updating while STC runs.** Installing a build does not touch the running process. When you next run `stc file.tex` and a different build is installed, the running window opens the file as usual and says that another build was started. Run "STC: Restart" to switch: STC saves the session, keeps unsaved buffers through hot exit and starts the new build in the same process. Restart is refused when the window was started with `--new-instance`, or when `hot_exit=false` and a buffer is unsaved. After a restart the window says which versions it switched between, for example "STC restarted: 0.6 → 0.7." "STC: About" shows the running version, its executable and the configuration and state folders.
+
+**Unsaved text across versions.** The recovery journal carries a format number. A build that finds journal files from a newer format, or files it cannot read, leaves them in `~/.local/state/stc/recovery/` and says how many buffers it kept. Rolling forward again recovers them. Builds older than 0.6 do not have this check, so roll back only after saving or after closing STC with no unsaved buffers you care about. Format 1 is written by 0.6 and read by 0.5, as the update test in `tests/beta.py` checks.
+
+## Files STC uses
+
+| Path | Written by | Contents |
+| --- | --- | --- |
+| `~/.config/stc/settings.ini` | You | Settings and key bindings, below. "Preferences: Settings" and "Preferences: Key Bindings" open it, creating it with every default. If the file comes from an older version, they first add the settings it lacks, with their defaults and explanations, and say how many. Your lines stay as they are. It is the only file here to edit by hand. |
+| `~/.config/stc/keymap.ini.bak` | The first start of 0.6.6 | The key bindings file of earlier versions, kept after its lines moved to `[keys]` in `settings.ini` |
+| `~/.config/stc/dictionary.txt` | "Add to the dictionary" | Personal word list, one word per line |
+| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files, the minimap and the menu bar are shown |
+| `~/.local/state/stc/recovery/` | Typing | Journals of unsaved text, removed after a save or a discard |
+| `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices |
+| `~/.local/state/stc/latex.ini` | LaTeX commands | Per-file main document, engine and trust choices |
+| `~/.local/state/stc/inverse-search` | PDF viewer | Short-lived requests from the viewer's Shift+click |
+| `~/.local/state/stc/starting` | Startup | Present only while a start is in progress, see below |
+| `~/.local/state/stc/stc.log` | Warnings | GTK and STC warnings and errors with times. Rotated to `stc.log.1` at 1 MiB. |
+| `~/.local/state/stc/crashes/crash-*.txt` | Crashes | Version, executable, signal and stack of each crash, with source lines added at the next start. The 20 newest are kept. |
+
+`STC_CONFIG_DIR` and `STC_STATE_DIR` replace the two folders, for example to try a build with a throwaway configuration: `STC_CONFIG_DIR=/tmp/c STC_STATE_DIR=/tmp/s stc --new-instance notes.py`.
+
+**Start guard.** STC writes `starting` before restoring the session and removes it once the first frame is painted and the restored tabs have loaded. If a start is interrupted, the next one moves `session.ini` to `session-skipped.ini` and opens an empty window, with a note. If that start is interrupted too, the following one also leaves the recovery journals alone, so a damaged journal cannot stop STC from starting. The journals are recovered at the next normal start. Neither step deletes anything.
+
+**Crash reports.** After a crash, the next start says where the report is. Reports name only the executable, the signal and code addresses, never file contents or names. The log records warnings, not your text, but it can contain file paths.
+
+**From keymap.ini.** Until 0.6.5 key bindings had a file of their own. When STC starts and finds `keymap.ini`, it copies your lines and comments to `[keys]` in `settings.ini`, renames the old file to `keymap.ini.bak` and says so. A command that `[keys]` already lists keeps that line. If you roll back to 0.6.5 or older, rename `keymap.ini.bak` to `keymap.ini` to have your keys there.
+
+**Damaged files.** A settings file that cannot be read, an unknown `type_checker`, `engine` or `viewer`, and a key name STC does not know are reported at startup. Unknown settings and values out of range are ignored, and the defaults apply to them. A `[keys]` line with no valid key keeps that command's previous keys. A damaged `session.ini`, `python.ini` or `latex.ini` is ignored.
+
+## Settings
+
+Save `settings.ini` to apply it. `[editor]` holds defaults. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| **[editor]** | | |
+| `font_face` | `JetBrains Mono` | Per language. Editor font. STC brings JetBrains Mono with it, for its own windows only; any installed font name works. |
+| `font_size` | `11` | Per language. Points, 6–72. |
+| `ruler` | `88` | Per language. Column of the vertical guide, 0 for none. |
+| `tab_size` | `4` | Per language. 1–16. |
+| `translate_tabs_to_spaces` | `true` | Per language. Tab inserts spaces. |
+| `detect_indentation` | `true` | Per language. Use the indentation the file already has. |
+| `auto_indent` | `true` | Per language. New lines keep the indentation. |
+| `word_wrap` | `false` | Per language. Soft wrap. Alt+Z toggles it for one tab. |
+| `highlight_line` | `true` | Per language. Shade the caret's line. |
+| `indent_guides` | `true` | Per language. |
+| `line_numbers` | `true` | Per language. |
+| `scroll_past_end` | `true` | Per language. |
+| `trim_trailing_white_space_on_save` | `false` | Per language. |
+| `ensure_newline_at_eof_on_save` | `false` | Per language. |
+| `hot_exit` | `true` | Keep unsaved buffers when the window closes, without asking. With `false`, closing asks what to do with unsaved buffers. |
+| `remember_session` | `true` | Reopen the previous tabs and layout at startup. |
+| `mini_diff` | `true` | Mark changed lines left of the line numbers: green for added, orange for modified, a red wedge where lines were removed. In a git repository they are compared with git's index, so `git add` or a commit clears them; any other file is compared with its saved version. |
+| **[files]** | | |
+| `exclude_patterns` | empty | More paths to hide from the side bar, Go to File and Find in Files. `.gitignore` syntax, separated by semicolons. |
+| `binary_patterns` | empty | More paths to show in the side bar but skip in Go to File and Find in Files. |
+| `gitignore` | `true` | Skip what `.gitignore` and `.git/info/exclude` ignore. |
+| **[sidebar]** | | |
+| `font_size` | `0` | Points, 6–32. 0 is the size the desktop uses for its own text. The processor and memory rows follow it. |
+| `follow_file` | `true` | Select the file being edited in the side bar, opening the folders it is in. Only for files in the project's folders; others leave the side bar as it is. |
+| **[Python]** | | |
+| `type_checker` | `ty` | `ty`, `pyright` or `none`. "Python: Choose Type Checker" overrides it for one project. |
+| `ruff` | `true` | Lint, quick fixes, import sorting and formatting. |
+| `format_on_save` | `true` | Format Python files with Ruff before each save. Needs Ruff: "Python: Install ty and Ruff…" installs it. When a save could not format, its message says why. |
+| `sort_imports_on_save` | `true` | With `format_on_save`, also put the import statements in order. Ruff treats this as a fix, separate from formatting, and sorts as the project's own Ruff settings say. |
+| `format_timeout_ms` | `1000` | Save unformatted if Ruff takes longer, 50–60000. |
+| `auto_complete` | `true` | Open completion while typing. |
+| `ty_command`, `ruff_command`, `pyright_command` | empty | Full paths, when a tool is not on PATH or in the interpreter's environment. |
+| `venv_tools` | `ask` | Whether ty, Ruff and Pyright copies inside a project's folder, such as `.venv/bin/ruff`, may run. `ask`: after you allow that project, from the Python status or "Python: Select Interpreter". `always`: in every project, including ones you have just downloaded. Tools on PATH, in `~/.local/bin` or named above always run. |
+| `python_venv_path` | empty | A virtual environment, for every file: its folder, such as `~/work/.venv`, or the `python` in it. ty and Ruff installed in it run without asking, because you named it. Empty: the nearest `.venv` in the file's folder or above it, then `python3` on PATH. "Python: Select Interpreter" overrides both for one project. |
+| `open_repl_in_group` | `true` | Where F5 and Ctrl+F4 open their tab: `true` for the next pane, if there is one, `false` for the current one, or a pane's number counted from 0. |
+| `view_auto_close` | `false` | Close a REPL tab as soon as its process ends. |
+| `history_arrows` | `true` | Up and Down step through a REPL's history. With `false`, Alt+P and Alt+N do. |
+| **[LaTeX]** | | |
+| `engine` | `pdflatex` | `pdflatex`, `xelatex` or `lualatex`. A `% !TEX program =` line or "LaTeX: Choose Engine" overrides it. |
+| `latexmk_command` | empty | Full path, when latexmk is not on PATH. |
+| `viewer` | `auto` | `auto`, `okular`, `okular-flatpak`, `zathura`, `default` (desktop PDF application, no SyncTeX) or `command`. |
+| `viewer_command` | empty | With `viewer=command`. `{pdf}`, `{line}`, `{column}` and `{tex}` are filled in. |
+| `view_after_build` | `true` | Show the caret's place in the PDF after a successful build. |
+| `build_panel` | `errors` | Open the build output `always`, on `errors` or `never`. |
+| `spellcheck` | `true` | |
+| `spell_language` | `en_US` | A Hunspell or Enchant dictionary name. `% !TEX spellcheck = es_ES` overrides it per file. |
+| `auto_complete` | `true` | Lists after `\cite{`, `\ref{` and `\begin{`. |
+
+## The window
+
+The menu bar lists the commands below by topic, each with its keys. The gear button at the bottom left opens the settings, the key bindings, the view toggles, the pane commands and About. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings.ini`:
+
+| Choice | Default | Commands |
+| --- | --- | --- |
+| Side bar | Shown. Without a folder it offers "Add Folder…" and recent folders. Files have icons by type, from the FileIcons package for Sublime Text. | `toggle_sidebar` (Ctrl+K Ctrl+B), `sidebar_left`, `sidebar_right`, `sidebar_switch_side` |
+| Side bar folder | The project folder. The buttons above the tree go up a folder, to the home folder and back to the project; a folder's right-click menu can browse into it. Browsing changes neither the project nor its index. | `reveal_in_sidebar` |
+| Project folders | "Project: Add Folder to Project…" puts more folders in the side bar, as in Sublime Text; dropping a folder on the window does the same. Go to File and Find in Files cover all of them, and their files are listed under the folder's name. Right-click an added folder to take it out, which leaves the disk as it is. "File: Open Folder…" starts over with one folder. | `add_folder`, `open_folder`, `close_folder` |
+| Processor and memory use | Shown at the foot of the side bar for the whole computer, read every two seconds. The bars turn orange at 80% and red at 95%. | `toggle_monitor` |
+| Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
+| Minimap | Shown, beside the text of each group at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results have one since 0.6.9; large files have none. | `toggle_minimap` |
+| Menu bar | Shown. | `toggle_menu`; F10 opens the menu bar while it is shown. |
+| Panes | One. Up to eight, as in Sublime's Origami package: a new pane splits the focused one in half on the chosen side and starts with an empty tab, and the focus stays. Going to, moving or cloning a file to a side with no pane makes one. Closing a pane moves its tabs into its neighbour. A pane left without tabs is still empty after a restart. The dividers' positions are remembered. | `create_pane_left`/`right`/`up`/`down` (Ctrl+K Ctrl+arrow), `travel_to_pane_*` (Ctrl+K arrow), `carry_file_to_pane_*` (Ctrl+K Shift+arrow), `clone_file_to_pane_*` (Ctrl+K Alt+arrow), `create_pane_with_file_*` (Ctrl+K Ctrl+Alt+arrow), `destroy_pane_*` (Ctrl+K Ctrl+Shift+arrow), `close_group`, `zoom_pane`, `unzoom_pane`. The presets `layout_single` … `layout_grid` remain on Alt+Shift+1–5, 8 and 9 and in the palette. |
+
+Typing or pasting into a group that has no tabs starts a new untitled file there, as in Sublime Text. The + at the right of each tab bar, or a double click on its empty part, opens a new tab in that pane.
+
+Drop files from a file manager on a pane's text or tab bar to open them there, even when another pane already shows them. On a tab bar they go where the tabs slide apart. A folder joins the project. The files are never moved or changed by the drop.
+
+## Find in Files
+
+The Where field takes any number of these, separated by commas:
+
+| Where | Searches |
+| --- | --- |
+| empty, `<open folders>` or `<project>` | The files of every project folder; the open files when no folder is open |
+| `src/`, `/src` | That folder of the project |
+| `~/data`, `/etc/fonts`, `~/notes.txt` | Any folder or file on the disk |
+| `<open files>`, `<current file>` | Those files |
+| `*.py`, `test_*` | Of the places above, only files whose name, or a folder on their path, matches |
+| `-build/`, `-*.csv` | Leaves these out |
+
+Places add up and patterns narrow them: `src/, ~/data, *.py, -old/` searches the Python files of both folders, except those in folders named `old`. Folders outside the project follow the same `exclude_patterns`, `binary_patterns` and `gitignore` settings as the project. A folder that does not exist is reported instead of searched. The "…" button adds folders, files and patterns, or clears the field. The ≡ button shows two lines around each match, which is off at first.
+
+## Key bindings
+
+Each line under `[keys]` in `settings.ini` gives a command its keys and replaces its defaults:
+
+```ini
+[keys]
+save = ctrl+s, ctrl+k ctrl+s     # Two alternatives; the second is a two-chord sequence.
+toggle_wrap =                    # No keys.
+```
+
+Modifiers are `ctrl`, `shift`, `alt` and `super`. Keys are letters, digits, punctuation (`ctrl+/`, `ctrl+]`, `ctrl+=`), `f1`–`f12`, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `page_up`, `page_down`, the arrows (`up`, `down`, `left`, `right`), `plus`, `minus`, `comma`, `period`, `kp_add`, `kp_subtract`, `break` and `pause`, or any GDK key name. The command palette shows each command's current keys.
+
+The defaults follow the Sublime Text setup STC was designed around: F4 and Ctrl+F4 open a Python prompt, F5 and Ctrl+F5 run the file, F6 and Shift+F6 step through results, F8 and Shift+F8 list and step through problems, Ctrl+Shift+Y makes a Python file, Ctrl+Shift+B inserts `breakpoint()`, Ctrl+4 and Ctrl+Shift+4 comment, and Super+Shift+W wraps. Up to 0.6.8 some of these needed "Preferences: Apply Personal Preset…", which is gone. Keys already in your `[keys]` section stay as they are.
+
+### Commands
+
+Commands without keys run from the palette (Ctrl+Shift+P) or after you give them keys.
+
+<!-- commands: generated by python3 tests/docs.py --write -->
+| Command | Palette title | Default keys |
+| --- | --- | --- |
+| `new_file` | File: New File | `ctrl+n` |
+| `new_python_file` | File: New Python File | `ctrl+shift+y` |
+| `open_file` | File: Open… | `ctrl+o` |
+| `save` | File: Save | `ctrl+s` |
+| `save_as` | File: Save As… | `ctrl+shift+s` |
+| `save_all` | File: Save All |  |
+| `revert` | File: Revert to Disk Version |  |
+| `compare_with_disk` | File: Compare With Disk Version |  |
+| `close_tab` | File: Close Tab | `ctrl+w` |
+| `close_all` | File: Close All Tabs |  |
+| `close_other_tabs` | File: Close Other Tabs |  |
+| `copy_path` | File: Copy Path |  |
+| `reopen_closed` | File: Reopen Closed Tab | `ctrl+shift+t` |
+| `open_folder` | File: Open Folder… |  |
+| `add_folder` | Project: Add Folder to Project… |  |
+| `open_recent_folder` | File: Open Recent Folder… |  |
+| `close_folder` | File: Close Folder |  |
+| `quit` | File: Quit | `ctrl+q` |
+| `restart` | STC: Restart |  |
+| `about` | STC: About |  |
+| `next_tab` | Tabs: Next | `ctrl+tab`, `ctrl+page_down` |
+| `previous_tab` | Tabs: Previous | `ctrl+shift+tab`, `ctrl+page_up` |
+| `move_tab_left` | Tabs: Move Left | `ctrl+shift+page_up` |
+| `move_tab_right` | Tabs: Move Right | `ctrl+shift+page_down` |
+| `layout_single` | Layout: Single | `alt+shift+1` |
+| `layout_columns` | Layout: Columns: 2 | `alt+shift+2` |
+| `layout_columns_3` | Layout: Columns: 3 | `alt+shift+3` |
+| `layout_columns_4` | Layout: Columns: 4 | `alt+shift+4` |
+| `layout_rows` | Layout: Rows: 2 | `alt+shift+8` |
+| `layout_rows_3` | Layout: Rows: 3 | `alt+shift+9` |
+| `layout_grid` | Layout: Grid: 4 | `alt+shift+5` |
+| `create_pane_left` | Layout: New Pane Left | `ctrl+k ctrl+left` |
+| `create_pane_right` | Layout: New Pane Right | `ctrl+k ctrl+right` |
+| `create_pane_up` | Layout: New Pane Above | `ctrl+k ctrl+up` |
+| `create_pane_down` | Layout: New Pane Below | `ctrl+k ctrl+down` |
+| `create_pane_with_file_left` | Layout: Move File to New Pane Left | `ctrl+k ctrl+alt+left` |
+| `create_pane_with_file_right` | Layout: Move File to New Pane Right | `ctrl+k ctrl+alt+right` |
+| `create_pane_with_file_up` | Layout: Move File to New Pane Above | `ctrl+k ctrl+alt+up` |
+| `create_pane_with_file_down` | Layout: Move File to New Pane Below | `ctrl+k ctrl+alt+down` |
+| `travel_to_pane_left` | Layout: Go to Pane Left | `ctrl+k left` |
+| `travel_to_pane_right` | Layout: Go to Pane Right | `ctrl+k right` |
+| `travel_to_pane_up` | Layout: Go to Pane Above | `ctrl+k up` |
+| `travel_to_pane_down` | Layout: Go to Pane Below | `ctrl+k down` |
+| `carry_file_to_pane_left` | Layout: Move File to Pane Left | `ctrl+k shift+left` |
+| `carry_file_to_pane_right` | Layout: Move File to Pane Right | `ctrl+k shift+right` |
+| `carry_file_to_pane_up` | Layout: Move File to Pane Above | `ctrl+k shift+up` |
+| `carry_file_to_pane_down` | Layout: Move File to Pane Below | `ctrl+k shift+down` |
+| `clone_file_to_pane_left` | Layout: Clone File to Pane Left | `ctrl+k alt+left` |
+| `clone_file_to_pane_right` | Layout: Clone File to Pane Right | `ctrl+k alt+right` |
+| `clone_file_to_pane_up` | Layout: Clone File to Pane Above | `ctrl+k alt+up` |
+| `clone_file_to_pane_down` | Layout: Clone File to Pane Below | `ctrl+k alt+down` |
+| `destroy_pane_left` | Layout: Remove Pane to the Left | `ctrl+k ctrl+shift+left` |
+| `destroy_pane_right` | Layout: Remove Pane to the Right | `ctrl+k ctrl+shift+right` |
+| `destroy_pane_up` | Layout: Remove Pane Above | `ctrl+k ctrl+shift+up` |
+| `destroy_pane_down` | Layout: Remove Pane Below | `ctrl+k ctrl+shift+down` |
+| `zoom_pane` | Layout: Zoom Pane |  |
+| `unzoom_pane` | Layout: Even Out Panes |  |
+| `close_group` | Layout: Close Pane |  |
+| `focus_group_1` | Layout: Focus Group 1 | `ctrl+1` |
+| `focus_group_2` | Layout: Focus Group 2 | `ctrl+2` |
+| `focus_group_3` | Layout: Focus Group 3 | `ctrl+3` |
+| `focus_group_4` | Layout: Focus Group 4 |  |
+| `move_to_group_1` | Layout: Move Tab to Group 1 | `ctrl+shift+1` |
+| `move_to_group_2` | Layout: Move Tab to Group 2 | `ctrl+shift+2` |
+| `move_to_group_3` | Layout: Move Tab to Group 3 | `ctrl+shift+3` |
+| `move_to_group_4` | Layout: Move Tab to Group 4 |  |
+| `clone_view` | Layout: New View into File (Other Group) |  |
+| `undo` | Edit: Undo | `ctrl+z` |
+| `redo` | Edit: Redo | `ctrl+shift+z`, `ctrl+y` |
+| `cut` | Edit: Cut |  |
+| `copy` | Edit: Copy |  |
+| `paste` | Edit: Paste |  |
+| `select_all` | Selection: Select All |  |
+| `escape` | Edit: Single Selection / Close Panel | `escape` |
+| `newline` | Edit: Insert Newline | `enter` |
+| `insert_line_after` | Edit: Insert Line After | `ctrl+enter` |
+| `insert_line_before` | Edit: Insert Line Before | `ctrl+shift+enter` |
+| `select_next` | Selection: Add Next Occurrence | `ctrl+d` |
+| `skip_next` | Selection: Skip to Next Occurrence | `ctrl+k ctrl+d` |
+| `select_all_matches` | Selection: Select All Occurrences | `alt+f3` |
+| `split_selection` | Selection: Split into Lines | `ctrl+shift+l` |
+| `add_caret_above` | Selection: Add Caret Above | `ctrl+alt+up`, `alt+shift+up` |
+| `add_caret_below` | Selection: Add Caret Below | `ctrl+alt+down`, `alt+shift+down` |
+| `select_line` | Selection: Expand to Line | `ctrl+l` |
+| `toggle_comment` | Edit: Toggle Comment | `ctrl+/`, `ctrl+4` |
+| `toggle_block_comment` | Edit: Toggle Block Comment | `ctrl+shift+/`, `ctrl+shift+4` |
+| `duplicate` | Edit: Duplicate Line or Selection | `ctrl+shift+d` |
+| `delete_line` | Edit: Delete Line | `ctrl+shift+k` |
+| `move_line_up` | Edit: Move Line Up | `ctrl+shift+up` |
+| `move_line_down` | Edit: Move Line Down | `ctrl+shift+down` |
+| `join_lines` | Edit: Join Lines | `ctrl+j` |
+| `indent` | Edit: Indent | `ctrl+]` |
+| `unindent` | Edit: Unindent | `ctrl+[` |
+| `upper_case` | Edit: Convert to Upper Case | `ctrl+k ctrl+u` |
+| `lower_case` | Edit: Convert to Lower Case | `ctrl+k ctrl+l` |
+| `insert_breakpoint` | Python: Insert breakpoint() | `ctrl+shift+b` |
+| `trim_whitespace` | Edit: Trim Trailing White Space |  |
+| `find` | Find: Find… | `ctrl+f` |
+| `replace` | Find: Replace… | `ctrl+h` |
+| `find_next` | Find: Next | `f3` |
+| `find_previous` | Find: Previous | `shift+f3` |
+| `find_under` | Find: Find Selected Text | `ctrl+f3` |
+| `find_all` | Find: Select All Matches |  |
+| `replace_all` | Find: Replace All |  |
+| `goto_line` | Go to Line… | `ctrl+g` |
+| `goto_anything` | Go to File… | `ctrl+p` |
+| `goto_symbol` | Go to Symbol… | `ctrl+r` |
+| `find_in_files` | Find: Find in Files… | `ctrl+shift+f` |
+| `cancel_search` | Find: Cancel Find in Files |  |
+| `next_result` | Find: Next Result | `f6` |
+| `previous_result` | Find: Previous Result | `shift+f6` |
+| `command_palette` | Command Palette | `ctrl+shift+p` |
+| `toggle_sidebar` | View: Toggle Side Bar | `ctrl+k ctrl+b` |
+| `sidebar_left` | View: Side Bar on the Left |  |
+| `sidebar_right` | View: Side Bar on the Right |  |
+| `sidebar_switch_side` | View: Move Side Bar to the Other Side |  |
+| `focus_sidebar` | View: Focus Side Bar |  |
+| `toggle_hidden_files` | View: Toggle Hidden Files |  |
+| `toggle_monitor` | View: Toggle CPU and Memory |  |
+| `toggle_minimap` | View: Toggle Minimap |  |
+| `toggle_menu` | View: Toggle Menu |  |
+| `reveal_in_sidebar` | File: Reveal in Side Bar |  |
+| `refresh_folders` | Project: Refresh Folders |  |
+| `toggle_wrap` | View: Toggle Word Wrap | `alt+z`, `super+shift+w` |
+| `zoom_in` | View: Zoom In | `ctrl+=`, `ctrl+plus`, `ctrl+kp_add` |
+| `zoom_out` | View: Zoom Out | `ctrl+minus`, `ctrl+kp_subtract` |
+| `zoom_reset` | View: Reset Zoom | `ctrl+0` |
+| `indent_spaces` | Indentation: Indent Using Spaces |  |
+| `indent_tabs` | Indentation: Indent Using Tabs |  |
+| `tab_width_2` | Indentation: Tab Width 2 |  |
+| `tab_width_4` | Indentation: Tab Width 4 |  |
+| `tab_width_8` | Indentation: Tab Width 8 |  |
+| `line_endings_lf` | Line Endings: Unix (LF) |  |
+| `line_endings_crlf` | Line Endings: Windows (CRLF) |  |
+| `python_run` | Python: Run File | `f5`, `ctrl+f5` |
+| `python_repl` | Python: New REPL | `f4`, `ctrl+f4` |
+| `python_interrupt` | Python: Interrupt REPL |  |
+| `python_kill` | Python: Kill REPL |  |
+| `repl_clear` | Python: Clear REPL Output |  |
+| `traceback_location` | Python: Go to Traceback Location |  |
+| `complete` | Complete | `ctrl+space` |
+| `show_hover` | Python: Show Type and Documentation | `ctrl+k ctrl+i` |
+| `goto_definition` | Go to Definition | `f12` |
+| `find_references` | Python: Find References | `shift+f12` |
+| `show_problems` | Show Problems in File | `f8` |
+| `next_problem` | Next Problem in File | `shift+f8` |
+| `previous_problem` | Previous Problem in File |  |
+| `quick_fix` | Quick Fix or Spelling Suggestions | `ctrl+.` |
+| `organize_imports` | Python: Organize Imports |  |
+| `format_file` | Python: Format File | `ctrl+k ctrl+f` |
+| `select_interpreter` | Python: Select Interpreter |  |
+| `choose_type_checker` | Python: Choose Type Checker |  |
+| `install_python_tools` | Python: Install ty and Ruff… |  |
+| `restart_language_servers` | Python: Restart Language Servers |  |
+| `language_server_log` | Python: Show Language Server Log |  |
+| `build` | LaTeX: Build | `ctrl+b`, `f7` |
+| `cancel_build` | LaTeX: Cancel Build | `ctrl+break`, `ctrl+pause`, `ctrl+alt+c` |
+| `toggle_build_output` | View: Toggle Build Output |  |
+| `next_build_problem` | LaTeX: Next Build Problem |  |
+| `previous_build_problem` | LaTeX: Previous Build Problem |  |
+| `forward_search` | LaTeX: Show in PDF (SyncTeX) | `ctrl+alt+j` |
+| `view_pdf` | LaTeX: Open PDF |  |
+| `inverse_search_setup` | LaTeX: Set Up Inverse Search (PDF to Source) |  |
+| `set_main_document` | LaTeX: Set Main Document |  |
+| `choose_engine` | LaTeX: Choose Engine |  |
+| `trust_latex_project` | LaTeX: Trust Project Build Configuration |  |
+| `open_build_log` | LaTeX: Open TeX Log |  |
+| `spelling_toggle` | LaTeX: Toggle Spellcheck |  |
+| `open_settings` | Preferences: Settings |  |
+| `open_keymap` | Preferences: Key Bindings |  |
+| `select_tab_1` | (not in the palette) Tab 1 | `alt+1` |
+| `select_tab_2` | (not in the palette) Tab 2 | `alt+2` |
+| `select_tab_3` | (not in the palette) Tab 3 | `alt+3` |
+| `select_tab_4` | (not in the palette) Tab 4 | `alt+4` |
+| `select_tab_5` | (not in the palette) Tab 5 | `alt+5` |
+| `select_tab_6` | (not in the palette) Tab 6 | `alt+6` |
+| `select_tab_7` | (not in the palette) Tab 7 | `alt+7` |
+| `select_tab_8` | (not in the palette) Tab 8 | `alt+8` |
+| `select_tab_9` | (not in the palette) Last tab | `alt+9` |
+<!-- /commands -->
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `STC_CONFIG_DIR`, `STC_STATE_DIR` | Replace `~/.config/stc` and `~/.local/state/stc`. |
+| `STC_TRACE=1` | Print timing and event traces to stderr, as the tests and benchmarks use. |
+| `STC_PLAIN=1`, `STC_WRAP=1` | Turn off highlighting, or turn on wrap, for every file. Used by the benchmarks to isolate costs. |
+| `VIRTUAL_ENV` | An active virtual environment is offered first in "Python: Select Interpreter". |

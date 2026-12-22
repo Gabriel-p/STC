@@ -1,0 +1,165 @@
+--- a/gtk/PlatGTK.cxx	2026-09-27 19:55:56.000000000 -0300
++++ b/gtk/PlatGTK.cxx	2026-12-20 17:23:33.954746883 -0300
+@@ -15,6 +15,7 @@
+ #include <string_view>
+ #include <vector>
+ #include <map>
++#include <unordered_map>
+ #include <optional>
+ #include <algorithm>
+ #include <memory>
+@@ -112,6 +113,104 @@
+ 	~FontHandle() override = default;
+ };
+ 
++// STC patch: each paint creates a new PangoContext and sets every run of text
++// on one PangoLayout, so Pango itemizes and shapes all visible text again on
++// every paint. Keep shaped layouts for recent (font, text) pairs in a context
++// that copies the painting context's settings, including the screen's font
++// options. The context is not updated from each cairo target: targets with
++// different surface options made Pango lay out every cached run again.
++// STC_NO_SHAPED_CACHE=1 restores the upstream path, for comparing pixels.
++class ShapedText {
++public:
++	static constexpr size_t longest = 256;	// Longer runs are not kept.
++	static bool Enabled() noexcept {
++		static const bool enabled = !g_getenv("STC_NO_SHAPED_CACHE");
++		return enabled;
++	}
++	// The returned line is valid until the next call on this thread.
++	PangoLayoutLine *Line(PangoContext *source, const PangoFontDescription *fd, std::string_view text) {
++		Sync(source);
++		const guint hash = pango_font_description_hash(fd);
++		key.assign(reinterpret_cast<const char *>(&hash), sizeof(hash));
++		key.append(text);
++		auto it = entries.find(key);
++		if (it != entries.end() && !pango_font_description_equal(it->second.fd.get(), fd)) {
++			entries.erase(it);
++			it = entries.end();
++		}
++		if (it == entries.end()) {
++			if (entries.size() >= capacity)
++				Evict();
++			Entry entry;
++			entry.layout.reset(pango_layout_new(context.get()));
++			entry.fd.reset(pango_font_description_copy(fd));
++			pango_layout_set_font_description(entry.layout.get(), entry.fd.get());
++			LayoutSetText(entry.layout.get(), text);
++			it = entries.emplace(key, std::move(entry)).first;
++		}
++		it->second.used = ++clock;
++		return pango_layout_get_line_readonly(it->second.layout.get(), 0);
++	}
++	~ShapedText() {
++		if (options)
++			cairo_font_options_destroy(options);
++	}
++private:
++	static constexpr size_t capacity = 2048;
++	struct Entry {
++		UniquePangoLayout layout;
++		UniquePangoFontDescription fd;
++		uint64_t used = 0;
++	};
++	UniquePangoContext context;
++	PangoFontMap *fontMap = nullptr;
++	double resolution = 0;
++	PangoDirection direction = PANGO_DIRECTION_LTR;
++	PangoLanguage *language = nullptr;
++	cairo_font_options_t *options = nullptr;
++	std::unordered_map<std::string, Entry> entries;
++	std::string key;
++	uint64_t clock = 0;
++
++	void Sync(PangoContext *source) {
++		PangoFontMap *map = pango_context_get_font_map(source);
++		const double r = pango_cairo_context_get_resolution(source);
++		const PangoDirection d = pango_context_get_base_dir(source);
++		PangoLanguage *l = pango_context_get_language(source);
++		const cairo_font_options_t *o = pango_cairo_context_get_font_options(source);
++		const bool sameOptions = (!o && !options) || (o && options && cairo_font_options_equal(o, options));
++		if (context && map == fontMap && r == resolution && d == direction && l == language && sameOptions)
++			return;
++		entries.clear();
++		context.reset(pango_font_map_create_context(map));
++		SetFractionalPositions(context.get());
++		pango_cairo_context_set_resolution(context.get(), r);
++		pango_context_set_base_dir(context.get(), d);
++		pango_context_set_language(context.get(), l);
++		if (options)
++			cairo_font_options_destroy(options);
++		options = o ? cairo_font_options_copy(o) : nullptr;
++		pango_cairo_context_set_font_options(context.get(), options);
++		fontMap = map;
++		resolution = r;
++		direction = d;
++		language = l;
++	}
++	// Drop the least recently used half.
++	void Evict() {
++		std::vector<uint64_t> ages;
++		ages.reserve(entries.size());
++		for (const auto &e : entries)
++			ages.push_back(e.second.used);
++		std::nth_element(ages.begin(), ages.begin() + ages.size() / 2, ages.end());
++		const uint64_t cut = ages[ages.size() / 2];
++		for (auto e = entries.begin(); e != entries.end();)
++			e = e->second.used < cut ? entries.erase(e) : std::next(e);
++	}
++};
++
++thread_local ShapedText shaped;
++
+ // X has a 16 bit coordinate space, so stop drawing here to avoid wrapping
+ constexpr int maxCoordinate = 32000;
+ 
+@@ -785,6 +884,12 @@
+ 		PenColourAlpha(fore);
+ 		const XYPOSITION xText = rc.left;
+ 		if (PFont(font_)->fd) {
++			if (ShapedText::Enabled() && pcontext && et == EncodingType::utf8 && text.length() <= ShapedText::longest) {
++				PangoLayoutLine *pll = shaped.Line(pcontext.get(), PFont(font_)->fd.get(), text);
++				cairo_move_to(context, xText, ybase);
++				pango_cairo_show_layout_line(context, pll);
++				return;
++			}
+ 			if (et == EncodingType::utf8) {
+ 				LayoutSetText(layout.get(), text);
+ 			} else {
+@@ -1016,6 +1121,11 @@
+ }
+ 
+ XYPOSITION SurfaceImpl::WidthText(const Font *font_, std::string_view text) {
++	if (ShapedText::Enabled() && pcontext && PFont(font_)->fd && et == EncodingType::utf8 && text.length() <= ShapedText::longest) {
++		PangoRectangle pos {};
++		pango_layout_line_get_extents(shaped.Line(pcontext.get(), PFont(font_)->fd.get(), text), nullptr, &pos);
++		return pango_units_to_double(pos.width);
++	}
+ 	if (PFont(font_)->fd) {
+ 		pango_layout_set_font_description(layout.get(), PFont(font_)->fd.get());
+ 		if (et == EncodingType::utf8) {
+@@ -1042,6 +1152,12 @@
+ 		PenColourAlpha(fore);
+ 		const XYPOSITION xText = rc.left;
+ 		if (PFont(font_)->fd) {
++			if (ShapedText::Enabled() && pcontext && text.length() <= ShapedText::longest) {
++				PangoLayoutLine *pll = shaped.Line(pcontext.get(), PFont(font_)->fd.get(), text);
++				cairo_move_to(context, xText, ybase);
++				pango_cairo_show_layout_line(context, pll);
++				return;
++			}
+ 			LayoutSetText(layout.get(), text);
+ 			pango_layout_set_font_description(layout.get(), PFont(font_)->fd.get());
+ 			pango_cairo_update_layout(context, layout.get());
+@@ -1134,6 +1250,11 @@
+ }
+ 
+ XYPOSITION SurfaceImpl::WidthTextUTF8(const Font *font_, std::string_view text) {
++	if (ShapedText::Enabled() && pcontext && PFont(font_)->fd && text.length() <= ShapedText::longest) {
++		PangoRectangle pos {};
++		pango_layout_line_get_extents(shaped.Line(pcontext.get(), PFont(font_)->fd.get(), text), nullptr, &pos);
++		return pango_units_to_double(pos.width);
++	}
+ 	if (PFont(font_)->fd) {
+ 		pango_layout_set_font_description(layout.get(), PFont(font_)->fd.get());
+ 		LayoutSetText(layout.get(), text);

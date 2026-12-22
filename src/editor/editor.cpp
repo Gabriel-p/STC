@@ -1,0 +1,641 @@
+#include "editor.hpp"
+#include "highlight.hpp"
+#include "../theme.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <ILexer.h>
+#include <LexerModule.h>
+#include <SciLexer.h>
+
+extern const Lexilla::LexerModule lmPython, lmLatex, lmBibTeX, lmProps;
+
+namespace stc {
+namespace {
+constexpr unsigned rgb(unsigned c) {
+    return (c & 255) << 16 | (c & 0xff00) | (c >> 16);
+}
+
+std::string lower(std::string s) {
+    for (auto &ch : s) ch = g_ascii_tolower(ch);
+    return s;
+}
+
+const char *comment_prefix(Language language) {
+    switch (language) {
+    case Language::Python:
+    case Language::Ini: return "#";
+    case Language::LaTeX:
+    case Language::BibTeX: return "%";
+    default: return nullptr;
+    }
+}
+
+// Python statement text without a trailing comment, ignoring '#' in strings.
+std::string code_part(const std::string &line) {
+    char quote = 0;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char c = line[i];
+        if (quote) {
+            if (c == '\\') ++i;
+            else if (c == quote) quote = 0;
+        } else if (c == '\'' || c == '"') {
+            quote = c;
+        } else if (c == '#') {
+            return line.substr(0, i);
+        }
+    }
+    return line;
+}
+}  // namespace
+
+const char *language_name(Language language) {
+    switch (language) {
+    case Language::Python: return "Python";
+    case Language::LaTeX: return "LaTeX";
+    case Language::BibTeX: return "BibTeX";
+    case Language::Ini: return "INI";
+    case Language::Markdown: return "Markdown";
+    default: return "Plain text";
+    }
+}
+
+Language language_for(const std::filesystem::path &path) {
+    const auto ext = lower(path.extension().string());
+    if (ext == ".py" || ext == ".pyi" || ext == ".pyw") return Language::Python;
+    if (ext == ".tex" || ext == ".ltx" || ext == ".sty" || ext == ".cls") return Language::LaTeX;
+    if (ext == ".bib") return Language::BibTeX;
+    if (ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd" || ext == ".mdx" || ext == ".rmd" || ext == ".qmd")
+        return Language::Markdown;
+    if (ext == ".ini" || ext == ".cfg" || ext == ".conf" || ext == ".toml" || ext == ".desktop" ||
+        ext == ".properties")
+        return Language::Ini;
+    if (path.filename() == ".editorconfig" || path.filename() == ".gitconfig") return Language::Ini;
+    return Language::Plain;
+}
+
+void Editor::configure(const Look &look, Language language) {
+    const theme::Page &page = page_for(language);
+    send(SCI_STYLESETFONT, STYLE_DEFAULT, look.font.c_str());
+    send(SCI_STYLESETSIZE, STYLE_DEFAULT, look.size);
+    send(SCI_STYLESETBACK, STYLE_DEFAULT, rgb(page.back));
+    send(SCI_STYLESETFORE, STYLE_DEFAULT, rgb(page.text));
+    send(SCI_SETEXTRAASCENT, 2);
+    send(SCI_SETEXTRADESCENT, 2);
+    send(SCI_SETMARGINTYPEN, change_margin, SC_MARGIN_SYMBOL);
+    send(SCI_SETMARGINMASKN, change_margin,
+         1 << added_marker | 1 << modified_marker | 1 << removed_marker | 1 << removed_end_marker);
+    send(SCI_SETMARGINTYPEN, number_margin, SC_MARGIN_NUMBER);
+    send(SCI_SETMARGINMASKN, number_margin, 0);
+    show_numbers(look.numbers, true);
+    send(SCI_SETMARGINWIDTHN, symbol_margin, 0);
+    send(SCI_SETMARGINLEFT, 0, 12);
+    send(SCI_SETMARGINRIGHT, 0, 10);
+    send(SCI_SETCARETFORE, rgb(page.caret));
+    send(SCI_SETCARETWIDTH, 2);
+    send(SCI_SETCARETPERIOD, 0);
+    send(SCI_SETADDITIONALCARETFORE, rgb(page.caret));
+    send(SCI_SETADDITIONALCARETSBLINK, 0);
+    send(SCI_SETCARETLINEVISIBLE, look.caret_line);
+    send(SCI_SETCARETLINEVISIBLEALWAYS, 1);
+    send(SCI_SETCARETLINEBACK, rgb(page.caret_line));
+    send(SCI_SETSELBACK, 1, rgb(page.selected));
+    send(SCI_SETADDITIONALSELBACK, rgb(page.selected));
+    // The same while the find bar has the focus: Scintilla's own grey hides the text.
+    for (int part : {SC_ELEMENT_SELECTION_INACTIVE_BACK, SC_ELEMENT_SELECTION_INACTIVE_ADDITIONAL_BACK})
+        send(SCI_SETELEMENTCOLOUR, part, 0xff000000 | rgb(page.selected));
+    send(SCI_SETMULTIPLESELECTION, 1);
+    send(SCI_SETADDITIONALSELECTIONTYPING, 1);
+    send(SCI_SETMULTIPASTE, SC_MULTIPASTE_EACH);
+    send(SCI_SETEDGEMODE, look.ruler > 0 ? EDGE_LINE : EDGE_NONE);
+    send(SCI_SETEDGECOLOUR, rgb(page.guides));
+    send(SCI_SETEDGECOLUMN, look.ruler);
+    send(SCI_SETINDENTATIONGUIDES, look.guides ? SC_IV_LOOKBOTH : SC_IV_NONE);
+    send(SCI_SETLAYOUTCACHE, SC_CACHE_PAGE);
+    send(SCI_SETIDLESTYLING, SC_IDLESTYLING_TOVISIBLE);
+    send(SCI_SETSCROLLWIDTH, 1);
+    send(SCI_SETSCROLLWIDTHTRACKING, 1);
+    send(SCI_SETWRAPINDENTMODE, SC_WRAPINDENT_INDENT);
+    send(SCI_SETENDATLASTLINE, !look.past_end);
+    send(SCI_INDICSETSTYLE, find_indicator, INDIC_ROUNDBOX);
+    send(SCI_INDICSETFORE, find_indicator, rgb(page.found));
+    send(SCI_INDICSETALPHA, find_indicator, page.light ? 150 : 60);
+    send(SCI_INDICSETOUTLINEALPHA, find_indicator, 150);
+    send(SCI_INDICSETUNDER, find_indicator, 1);
+    send(SCI_INDICSETSTYLE, word_indicator, INDIC_ROUNDBOX);
+    send(SCI_INDICSETFORE, word_indicator, rgb(page.word));
+    send(SCI_INDICSETALPHA, word_indicator, 28);
+    send(SCI_INDICSETOUTLINEALPHA, word_indicator, 150);
+    send(SCI_INDICSETUNDER, word_indicator, 1);
+    send(SCI_INDICSETSTYLE, result_indicator, INDIC_ROUNDBOX);
+    send(SCI_INDICSETFORE, result_indicator, rgb(theme::gold));
+    send(SCI_INDICSETALPHA, result_indicator, 70);
+    send(SCI_INDICSETOUTLINEALPHA, result_indicator, 160);
+    send(SCI_INDICSETUNDER, result_indicator, 1);
+    send(SCI_INDICSETSTYLE, heading_indicator, INDIC_TEXTFORE);
+    send(SCI_INDICSETFORE, heading_indicator, rgb(theme::teal));
+    send(SCI_INDICSETSTYLE, dim_indicator, INDIC_TEXTFORE);
+    send(SCI_INDICSETFORE, dim_indicator, rgb(theme::gutter));
+    // Diagnostics: squiggles under the text and a mark in the symbol margin.
+    send(SCI_INDICSETSTYLE, info_indicator, INDIC_DOTS);
+    send(SCI_INDICSETFORE, info_indicator, rgb(theme::blue));
+    send(SCI_INDICSETSTYLE, warning_indicator, INDIC_SQUIGGLEPIXMAP);
+    send(SCI_INDICSETFORE, warning_indicator, rgb(theme::orange));
+    send(SCI_INDICSETSTYLE, error_indicator, INDIC_SQUIGGLEPIXMAP);
+    send(SCI_INDICSETFORE, error_indicator, rgb(theme::red));
+    send(SCI_INDICSETSTYLE, spell_indicator, INDIC_SQUIGGLELOW);
+    send(SCI_INDICSETFORE, spell_indicator, rgb(theme::red));
+    send(SCI_INDICSETALPHA, spell_indicator, 180);
+    const std::pair<int, unsigned> marks[] = {
+        {added_marker, rgb(theme::green)}, {modified_marker, rgb(theme::orange)},
+        {info_marker, rgb(theme::blue)}, {warning_marker, rgb(theme::orange)}, {error_marker, rgb(theme::red)}};
+    for (const auto &[marker, shade] : marks) {
+        send(SCI_MARKERDEFINE, marker, marker < info_marker ? SC_MARK_FULLRECT : SC_MARK_CIRCLE);
+        send(SCI_MARKERSETFORE, marker, shade);
+        send(SCI_MARKERSETBACK, marker, shade);
+    }
+    send(SCI_SETMARGINTYPEN, symbol_margin, SC_MARGIN_SYMBOL);
+    send(SCI_SETMARGINMASKN, symbol_margin, (1 << info_marker) | (1 << warning_marker) | (1 << error_marker));
+    send(SCI_SETMOUSEDWELLTIME, 400);
+    send(SCI_CALLTIPSETPOSITION, 1);  // Below the text.
+
+}
+
+void Editor::show_numbers(bool numbers, bool changes) {
+    constexpr int width = 61, mark = 5;
+    send(SCI_SETMARGINWIDTHN, change_margin, changes ? mark : 0);
+    send(SCI_SETMARGINWIDTHN, number_margin, numbers ? width - (changes ? mark : 0) : 0);
+}
+
+// Removed lines leave a red wedge between their neighbours: its upper half on
+// the line above, its lower half on the line below. Scintilla centres an image
+// on its line, so these are as high as a line.
+void Editor::shape_removals() {
+    const int h = static_cast<int>(send(SCI_TEXTHEIGHT, 0));
+    if (h < 4 || h == removal_shape) return;
+    removal_shape = h;
+    const int w = 5, half = std::min(6, h / 2);
+    for (int marker : {removed_marker, removed_end_marker}) {
+        std::string pixels(static_cast<size_t>(w) * h * 4, '\0');
+        for (int y = 0; y < half; ++y) {
+            const int row = marker == removed_marker ? y : h - 1 - y;
+            const int length = w * (half - y) / half;
+            for (int x = 0; x < length; ++x) {
+                char *p = &pixels[(static_cast<size_t>(row) * w + x) * 4];
+                p[0] = static_cast<char>(theme::red >> 16 & 255);
+                p[1] = static_cast<char>(theme::red >> 8 & 255);
+                p[2] = static_cast<char>(theme::red & 255);
+                p[3] = static_cast<char>(255);
+            }
+        }
+        send(SCI_RGBAIMAGESETWIDTH, w);
+        send(SCI_RGBAIMAGESETHEIGHT, h);
+        send(SCI_MARKERDEFINERGBAIMAGE, marker, pixels);
+    }
+}
+
+// The MarkdownEditor scheme of MarkdownEditing (MIT License).
+void Editor::markdown_colors(bool slant) {
+    constexpr unsigned page = theme::light_page.back, code = 0xdedede;
+    struct {
+        int style;
+        unsigned text, back = page;
+        bool fill = false, line = false;
+    } const looks[] = {
+        {md_text, 0x555555}, {md_heading, 0x333333}, {md_heading_mark, 0xaaaaaa}, {md_mark, 0xaaaaaa},
+        {md_emphasis, 0x777777, 0xe8e8e8}, {md_strong, 0x555555}, {md_strong_emphasis, 0x555555}, {md_strike, 0xc0c0c0},
+        {md_code, 0x7f7f7f, code}, {md_code_mark, 0xaaaaaa, code}, {md_block, 0x555555, code, true}, {md_language, 0x7653c1},
+        {md_link, 0x333333}, {md_url, 0xaaaaaa, page, false, true}, {md_plain_link, 0x444488, page, false, true},
+        {md_quote, 0x999999}, {md_quote_strong, 0x999999}, {md_quote_mark, 0xd0d0d0, 0xd0d0d0}, {md_list, 0x666666}, {md_bullet, 0x333333},
+        {md_rule, 0xaaaaaa, 0xe5e5e5, true}, {md_break, 0x555555, 0xe1e1e1}, {md_escape, 0xbc670f, 0xf8eab9},
+        {md_tag, 0xaaaaaa}, {md_entity, 0x6d98cf}, {md_comment, 0xadadad}, {md_key, 0x6700b9},
+        {md_code_string_plain, 0xbc670f}, {md_code_comment_plain, 0xadadad},
+        {md_code_word, 0x61862f, code}, {md_code_string, 0xbc670f, code}, {md_code_comment, 0x9a9a9a, code},
+        {md_code_number, 0x7653c1, code}, {md_code_call, 0x61862f, code}, {md_code_operator, 0x626fc9, code}};
+    for (const auto &look : looks) {
+        send(SCI_STYLESETFORE, look.style, rgb(look.text));
+        send(SCI_STYLESETBACK, look.style, rgb(look.back));
+        send(SCI_STYLESETEOLFILLED, look.style, look.fill);
+        send(SCI_STYLESETUNDERLINE, look.style, look.line);
+    }
+    if (slant) italics();
+}
+
+const theme::Page &page_for(Language language) {
+    return language == Language::Markdown ? theme::light_page : theme::dark_page;
+}
+
+void Editor::italics() {
+    for (int style : {md_heading, md_heading_mark, md_strong, md_quote_strong, md_strong_emphasis, md_bullet, md_escape}) send(SCI_STYLESETBOLD, style, 1);
+    for (int style : {md_emphasis, md_strong_emphasis}) send(SCI_STYLESETITALIC, style, 1);
+    for (int style : {ink_storage, ink_constant, ink_builtin, ink_base, ink_command, ink_package, ink_emphasis})
+        send(SCI_STYLESETITALIC, style, 1);
+}
+
+void Editor::colors(Language language, bool slant) {
+    send(SCI_STYLECLEARALL);
+    const theme::Page &page = page_for(language);
+    send(SCI_STYLESETBACK, STYLE_LINENUMBER, rgb(page.back));
+    send(SCI_STYLESETFORE, STYLE_LINENUMBER, rgb(page.numbers));
+    send(SCI_STYLESETFORE, STYLE_INDENTGUIDE, rgb(page.guides));
+    // Call tips keep the text font and size. A smaller size is one more font
+    // for the first frame to load, about 8 ms of every launch.
+    send(SCI_CALLTIPSETBACK, rgb(theme::chrome));
+    send(SCI_CALLTIPSETFORE, rgb(theme::ink));
+    send(SCI_SETMARGINWIDTHN, symbol_margin, language == Language::Python ? 12 : 0);
+    auto color = [&](unsigned shade, std::initializer_list<int> styles) {
+        for (int style : styles) send(SCI_STYLESETFORE, style, rgb(shade));
+    };
+    if (language == Language::Plain) return;
+    if (language == Language::Markdown) return markdown_colors(slant);
+    // The classes highlight.cpp adds, as Mariana shows them.
+    color(theme::pink, {ink_storage, ink_control, ink_escape, ink_reference});
+    color(theme::coral, {ink_word_operator, ink_operator});
+    color(theme::red, {ink_constant});
+    color(theme::blue, {ink_call, ink_builtin, ink_command, ink_package});
+    color(theme::orange, {ink_parameter, ink_name, ink_number});
+    color(theme::teal, {ink_base, ink_mark, ink_key});
+    color(theme::white, {ink_bracket});
+    color(theme::grey, {ink_separator, ink_docstring, ink_docstring_single, ink_comment});
+    color(theme::green, {ink_string});
+    if (slant) italics();
+    switch (language) {
+    case Language::Python:
+        color(theme::pink, {SCE_P_WORD});
+        color(theme::teal, {SCE_P_DEFNAME});
+        color(theme::orange, {SCE_P_CLASSNAME, SCE_P_NUMBER});
+        color(theme::green, {SCE_P_STRING, SCE_P_CHARACTER, SCE_P_TRIPLE, SCE_P_TRIPLEDOUBLE, SCE_P_STRINGEOL,
+                             SCE_P_FSTRING, SCE_P_FCHARACTER, SCE_P_FTRIPLE, SCE_P_FTRIPLEDOUBLE});
+        color(theme::grey, {SCE_P_COMMENTLINE, SCE_P_COMMENTBLOCK});
+        color(theme::coral, {SCE_P_OPERATOR});
+        break;
+    case Language::LaTeX:
+        color(theme::grey, {SCE_L_COMMENT, SCE_L_COMMENT2});
+        color(theme::green, {SCE_L_VERBATIM});
+        color(theme::red, {SCE_L_ERROR});
+        break;
+    case Language::BibTeX:
+        color(theme::pink, {SCE_BIBTEX_ENTRY, SCE_BIBTEX_UNKNOWN_ENTRY});
+        color(theme::green, {SCE_BIBTEX_VALUE});
+        color(theme::orange, {SCE_BIBTEX_KEY});
+        color(theme::teal, {SCE_BIBTEX_PARAMETER});
+        color(theme::grey, {SCE_BIBTEX_COMMENT});
+        break;
+    default:
+        break;
+    }
+}
+
+void Editor::setup_document(Language language, bool lexer, int eol, int tab, bool spaces) {
+    send(SCI_SETCODEPAGE, SC_CP_UTF8);
+    send(SCI_SETUNDOCOLLECTION, 1);
+    send(SCI_SETEOLMODE, eol);
+    send(SCI_SETTABWIDTH, tab);
+    send(SCI_SETINDENT, 0);
+    send(SCI_SETUSETABS, !spaces);
+    send(SCI_SETTABINDENTS, 1);
+    send(SCI_SETBACKSPACEUNINDENTS, 1);
+    if (!lexer) return;
+    auto attach = [&](const Lexilla::LexerModule &module) {
+        send(SCI_SETILEXER, 0, reinterpret_cast<sptr_t>(highlighter(module.Create(), language)));
+    };
+    switch (language) {
+    case Language::Python:
+        attach(lmPython);
+        send(SCI_SETKEYWORDS, 0,
+             "False None True and as assert async await break case class continue def del "
+             "elif else except finally for from global if import in is lambda match nonlocal "
+             "not or pass raise return try while with yield");
+        break;
+    case Language::LaTeX: attach(lmLatex); break;
+    case Language::BibTeX: attach(lmBibTeX); break;
+    case Language::Ini:
+    case Language::Markdown: attach(lmProps); break;  // Markdown only borrows its shell.
+    default:
+        if (send(SCI_GETLEXER)) {  // A syntax change back to plain text.
+            send(SCI_SETILEXER, 0, 0);
+            send(SCI_CLEARDOCUMENTSTYLE);
+        }
+        break;
+    }
+}
+
+std::string Editor::text() const { return text_head(send(SCI_GETLENGTH)); }
+
+std::string Editor::text_head(sptr_t limit) const {
+    // Copies each side of the gap separately, so the gap does not move.
+    const sptr_t length = std::min(send(SCI_GETLENGTH), std::max<sptr_t>(limit, 0));
+    const sptr_t before = std::min(send(SCI_GETGAPPOSITION), length);
+    std::string out(length, '\0');
+    if (before > 0)
+        std::memcpy(out.data(), reinterpret_cast<const char *>(send(SCI_GETRANGEPOINTER, 0, before)), before);
+    if (length > before)
+        std::memcpy(out.data() + before,
+                    reinterpret_cast<const char *>(send(SCI_GETRANGEPOINTER, before, length - before)),
+                    length - before);
+    return out;
+}
+
+std::string Editor::selected() const {
+    const sptr_t start = send(SCI_GETSELECTIONSTART), end = send(SCI_GETSELECTIONEND);
+    if (end <= start) return {};
+    return std::string(reinterpret_cast<const char *>(send(SCI_GETRANGEPOINTER, start, end - start)),
+                       end - start);
+}
+
+int Editor::indent_width() const {
+    const int width = static_cast<int>(send(SCI_GETINDENT));
+    return width ? width : static_cast<int>(send(SCI_GETTABWIDTH));
+}
+
+std::vector<Editor::LineSpan> Editor::selected_lines() const {
+    std::vector<LineSpan> spans;
+    const sptr_t count = send(SCI_GETSELECTIONS);
+    for (sptr_t i = 0; i < count; ++i) {
+        const sptr_t a = send(SCI_GETSELECTIONNANCHOR, i), c = send(SCI_GETSELECTIONNCARET, i);
+        const sptr_t s = std::min(a, c), e = std::max(a, c);
+        sptr_t first = line_of(s), last = line_of(e);
+        if (last > first && e == send(SCI_POSITIONFROMLINE, last)) --last;
+        spans.push_back({first, last});
+    }
+    std::sort(spans.begin(), spans.end(), [](auto &x, auto &y) { return x.first < y.first; });
+    std::vector<LineSpan> merged;
+    for (const auto &span : spans) {
+        if (!merged.empty() && span.first <= merged.back().last + 1)
+            merged.back().last = std::max(merged.back().last, span.last);
+        else
+            merged.push_back(span);
+    }
+    return merged;
+}
+
+void Editor::select_next(bool skip) {
+    const sptr_t count = send(SCI_GETSELECTIONS);
+    if (count == 1) word_mode = send(SCI_GETSELECTIONEMPTY);
+    send(SCI_TARGETWHOLEDOCUMENT);
+    send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (word_mode ? SCFIND_WHOLEWORD : 0));
+    if (skip && !send(SCI_GETSELECTIONEMPTY)) {
+        const sptr_t main = send(SCI_GETMAINSELECTION);
+        send(SCI_MULTIPLESELECTADDNEXT);
+        if (send(SCI_GETSELECTIONS) > count) send(SCI_DROPSELECTIONN, main);
+    } else {
+        send(SCI_MULTIPLESELECTADDNEXT);
+    }
+    send(SCI_SCROLLCARET);
+}
+
+void Editor::select_all_matches() {
+    if (send(SCI_GETSELECTIONS) == 1) word_mode = send(SCI_GETSELECTIONEMPTY);
+    send(SCI_TARGETWHOLEDOCUMENT);
+    send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (word_mode ? SCFIND_WHOLEWORD : 0));
+    send(SCI_MULTIPLESELECTADDEACH);
+}
+
+bool Editor::single_selection() {
+    if (send(SCI_GETSELECTIONS) < 2) return false;
+    const sptr_t main = send(SCI_GETMAINSELECTION);
+    send(SCI_SETSELECTION, send(SCI_GETSELECTIONNCARET, main), send(SCI_GETSELECTIONNANCHOR, main));
+    return true;
+}
+
+void Editor::toggle_comment(Language language) {
+    const char *prefix = comment_prefix(language);
+    if (!prefix) return;
+    const sptr_t length = std::strlen(prefix);
+    std::vector<sptr_t> lines, filled;
+    for (const auto &span : selected_lines())
+        for (sptr_t l = span.first; l <= span.last; ++l) lines.push_back(l);
+    for (sptr_t l : lines)
+        if (send(SCI_GETLINEINDENTPOSITION, l) < send(SCI_GETLINEENDPOSITION, l)) filled.push_back(l);
+    auto commented = [&](sptr_t l) {
+        const sptr_t p = send(SCI_GETLINEINDENTPOSITION, l);
+        for (sptr_t i = 0; i < length; ++i)
+            if (send(SCI_GETCHARAT, p + i) != prefix[i]) return false;
+        return true;
+    };
+    const bool remove = !filled.empty() && std::all_of(filled.begin(), filled.end(), commented);
+    send(SCI_BEGINUNDOACTION);
+    if (remove) {
+        for (sptr_t l : filled) {
+            const sptr_t p = send(SCI_GETLINEINDENTPOSITION, l);
+            const sptr_t n = length + (send(SCI_GETCHARAT, p + length) == ' ' ? 1 : 0);
+            send(SCI_DELETERANGE, p, n);
+        }
+    } else {
+        if (filled.empty() && !lines.empty()) filled.push_back(lines.front());
+        sptr_t column = -1;
+        for (sptr_t l : filled) {
+            const sptr_t c = send(SCI_GETLINEINDENTATION, l);
+            column = column < 0 ? c : std::min(column, c);
+        }
+        const std::string insert = std::string(prefix) + " ";
+        for (sptr_t l : filled)
+            send(SCI_INSERTTEXT, send(SCI_FINDCOLUMN, l, column), insert.c_str());
+    }
+    send(SCI_ENDUNDOACTION);
+}
+
+void Editor::delete_lines() {
+    auto spans = selected_lines();
+    send(SCI_BEGINUNDOACTION);
+    for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
+        const sptr_t lines = send(SCI_GETLINECOUNT);
+        sptr_t start = send(SCI_POSITIONFROMLINE, it->first);
+        sptr_t end = it->last + 1 < lines ? send(SCI_POSITIONFROMLINE, it->last + 1) : send(SCI_GETLENGTH);
+        if (it->last + 1 >= lines && it->first > 0) start = send(SCI_GETLINEENDPOSITION, it->first - 1);
+        send(SCI_DELETERANGE, start, end - start);
+    }
+    send(SCI_ENDUNDOACTION);
+}
+
+void Editor::select_lines() {
+    const sptr_t count = send(SCI_GETSELECTIONS), lines = send(SCI_GETLINECOUNT);
+    for (sptr_t i = 0; i < count; ++i) {
+        const sptr_t a = send(SCI_GETSELECTIONNANCHOR, i), c = send(SCI_GETSELECTIONNCARET, i);
+        const sptr_t first = line_of(std::min(a, c)), last = line_of(std::max(a, c));
+        send(SCI_SETSELECTIONNANCHOR, i, send(SCI_POSITIONFROMLINE, first));
+        send(SCI_SETSELECTIONNCARET, i,
+             last + 1 < lines ? send(SCI_POSITIONFROMLINE, last + 1) : send(SCI_GETLENGTH));
+    }
+    send(SCI_SCROLLCARET);
+}
+
+void Editor::join_lines() {
+    const sptr_t main = send(SCI_GETMAINSELECTION);
+    const sptr_t a = send(SCI_GETSELECTIONNANCHOR, main), c = send(SCI_GETSELECTIONNCARET, main);
+    sptr_t first = line_of(std::min(a, c)), last = line_of(std::max(a, c));
+    if (last == first) last = first + 1;
+    if (last >= send(SCI_GETLINECOUNT)) return;
+    send(SCI_BEGINUNDOACTION);
+    for (sptr_t l = last - 1; l >= first; --l) {
+        const sptr_t end = send(SCI_GETLINEENDPOSITION, l);
+        const sptr_t next = send(SCI_GETLINEINDENTPOSITION, l + 1);
+        const bool empty = end == send(SCI_POSITIONFROMLINE, l)
+            || next == send(SCI_GETLINEENDPOSITION, l + 1);
+        send(SCI_SETTARGETRANGE, end, next);
+        send(SCI_REPLACETARGET, empty ? 0 : 1, " ");
+    }
+    send(SCI_ENDUNDOACTION);
+}
+
+void Editor::indent(bool more) {
+    const int width = indent_width();
+    send(SCI_BEGINUNDOACTION);
+    for (const auto &span : selected_lines()) {
+        for (sptr_t l = span.first; l <= span.last; ++l) {
+            const sptr_t current = send(SCI_GETLINEINDENTATION, l);
+            const sptr_t target = more ? (current / width + 1) * width
+                                       : std::max<sptr_t>(0, (current + width - 1) / width - 1) * width;
+            if (more && send(SCI_GETLINEINDENTPOSITION, l) == send(SCI_GETLINEENDPOSITION, l)
+                && span.first != span.last)
+                continue;  // Leave blank lines blank inside a block.
+            send(SCI_SETLINEINDENTATION, l, target);
+        }
+    }
+    send(SCI_ENDUNDOACTION);
+}
+
+void Editor::split_into_lines() {
+    std::vector<std::pair<sptr_t, sptr_t>> ranges;  // anchor, caret
+    const sptr_t count = send(SCI_GETSELECTIONS);
+    for (sptr_t i = 0; i < count; ++i) {
+        const sptr_t a = send(SCI_GETSELECTIONNANCHOR, i), c = send(SCI_GETSELECTIONNCARET, i);
+        const sptr_t s = std::min(a, c), e = std::max(a, c);
+        const sptr_t first = line_of(s), last = line_of(e);
+        if (first == last) {
+            ranges.emplace_back(a, c);
+            continue;
+        }
+        for (sptr_t l = first; l <= last; ++l) {
+            const sptr_t from = l == first ? s : send(SCI_POSITIONFROMLINE, l);
+            const sptr_t to = l == last ? e : send(SCI_GETLINEENDPOSITION, l);
+            if (l == last && to == send(SCI_POSITIONFROMLINE, l)) continue;
+            ranges.emplace_back(from, to);
+        }
+    }
+    if (ranges.empty()) return;
+    send(SCI_SETSELECTION, ranges[0].second, ranges[0].first);
+    for (size_t i = 1; i < ranges.size(); ++i) send(SCI_ADDSELECTION, ranges[i].second, ranges[i].first);
+}
+
+void Editor::add_caret(int direction) {
+    const sptr_t count = send(SCI_GETSELECTIONS);
+    sptr_t pick = 0;
+    for (sptr_t i = 1; i < count; ++i) {
+        const sptr_t a = send(SCI_GETSELECTIONNCARET, i), b = send(SCI_GETSELECTIONNCARET, pick);
+        if (direction < 0 ? a < b : a > b) pick = i;
+    }
+    const sptr_t caret = send(SCI_GETSELECTIONNCARET, pick);
+    const sptr_t target = line_of(caret) + direction;
+    if (target < 0 || target >= send(SCI_GETLINECOUNT)) return;
+    const sptr_t pos = send(SCI_FINDCOLUMN, target, send(SCI_GETCOLUMN, caret));
+    send(SCI_ADDSELECTION, pos, pos);
+    send(SCI_SCROLLCARET);
+}
+
+void Editor::indent_new_line(size_t selection, Language language) {
+    const sptr_t line = line_of(send(SCI_GETSELECTIONNCARET, selection));
+    if (line == 0) return;
+    const sptr_t previous = line - 1, width = indent_width();
+    sptr_t indentation = send(SCI_GETLINEINDENTATION, previous);
+    const sptr_t start = send(SCI_GETLINEINDENTPOSITION, previous);
+    const sptr_t end = send(SCI_GETLINEENDPOSITION, previous);
+    if (language == Language::Python && end > start) {
+        std::string code(reinterpret_cast<const char *>(send(SCI_GETRANGEPOINTER, start, end - start)),
+                         end - start);
+        code = code_part(code);
+        while (!code.empty() && (code.back() == ' ' || code.back() == '\t')) code.pop_back();
+        auto starts = [&](const char *word) {
+            const size_t n = std::strlen(word);
+            return code.compare(0, n, word) == 0
+                && (code.size() == n || code[n] == ' ' || code[n] == '(');
+        };
+        if (!code.empty() && std::strchr(":([{", code.back())) {
+            indentation += width;
+        } else if (starts("return") || starts("pass") || starts("raise") || starts("break")
+                   || starts("continue")) {
+            indentation = std::max<sptr_t>(0, indentation - width);
+        }
+    }
+    if (end == start && end > send(SCI_POSITIONFROMLINE, previous))
+        send(SCI_SETLINEINDENTATION, previous, 0);  // Trim an automatic blank indent.
+    send(SCI_SETLINEINDENTATION, line, indentation);
+    const sptr_t pos = send(SCI_GETLINEINDENTPOSITION, line);
+    send(SCI_SETSELECTIONNANCHOR, selection, pos);
+    send(SCI_SETSELECTIONNCARET, selection, pos);
+}
+
+void Editor::newline(Language language, bool auto_indent) {
+    send(SCI_BEGINUNDOACTION);
+    send(SCI_NEWLINE);
+    if (auto_indent) {
+        const sptr_t count = send(SCI_GETSELECTIONS);
+        for (sptr_t i = 0; i < count; ++i) indent_new_line(i, language);
+    }
+    send(SCI_ENDUNDOACTION);
+    send(SCI_SCROLLCARET);
+}
+
+void Editor::open_line(bool above, Language language, bool auto_indent) {
+    single_selection();
+    const sptr_t line = line_of(send(SCI_GETCURRENTPOS));
+    send(SCI_BEGINUNDOACTION);
+    if (above) {
+        const sptr_t indentation = send(SCI_GETLINEINDENTATION, line);
+        const sptr_t start = send(SCI_POSITIONFROMLINE, line);
+        send(SCI_GOTOPOS, start);
+        send(SCI_NEWLINE);
+        send(SCI_SETLINEINDENTATION, line, auto_indent ? indentation : 0);
+        send(SCI_GOTOPOS, send(SCI_GETLINEENDPOSITION, line));
+    } else {
+        send(SCI_GOTOPOS, send(SCI_GETLINEENDPOSITION, line));
+        send(SCI_NEWLINE);
+        if (auto_indent) indent_new_line(0, language);
+    }
+    send(SCI_ENDUNDOACTION);
+    send(SCI_SCROLLCARET);
+}
+
+void Editor::insert(const std::string &text) {
+    const sptr_t count = send(SCI_GETSELECTIONS);
+    send(SCI_BEGINUNDOACTION);
+    for (sptr_t i = 0; i < count; ++i) {
+        const sptr_t s = send(SCI_GETSELECTIONNSTART, i), e = send(SCI_GETSELECTIONNEND, i);
+        send(SCI_SETTARGETRANGE, s, e);
+        send(SCI_REPLACETARGET, text.size(), text.c_str());
+        send(SCI_SETSELECTIONNANCHOR, i, s + static_cast<sptr_t>(text.size()));
+        send(SCI_SETSELECTIONNCARET, i, s + static_cast<sptr_t>(text.size()));
+    }
+    send(SCI_ENDUNDOACTION);
+    send(SCI_SCROLLCARET);
+}
+
+void Editor::trim_trailing_whitespace() {
+    send(SCI_BEGINUNDOACTION);
+    for (sptr_t l = send(SCI_GETLINECOUNT) - 1; l >= 0; --l) {
+        const sptr_t start = send(SCI_POSITIONFROMLINE, l), end = send(SCI_GETLINEENDPOSITION, l);
+        sptr_t p = end;
+        while (p > start) {
+            const auto c = send(SCI_GETCHARAT, p - 1);
+            if (c != ' ' && c != '\t') break;
+            --p;
+        }
+        if (p < end) send(SCI_DELETERANGE, p, end - p);
+    }
+    send(SCI_ENDUNDOACTION);
+}
+
+void Editor::ensure_newline(int eol) {
+    const sptr_t length = send(SCI_GETLENGTH);
+    if (!length) return;
+    const auto last = send(SCI_GETCHARAT, length - 1);
+    if (last == '\n' || last == '\r') return;
+    const char *end = eol == SC_EOL_CRLF ? "\r\n" : eol == SC_EOL_CR ? "\r" : "\n";
+    send(SCI_APPENDTEXT, std::strlen(end), end);
+}
+
+void Editor::change_case(bool upper) {
+    send(upper ? SCI_UPPERCASE : SCI_LOWERCASE);
+}
+
+}  // namespace stc

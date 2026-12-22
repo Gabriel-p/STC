@@ -1,0 +1,502 @@
+// The menu bar and the settings button. Every item runs a command from
+// commands.cpp and shows its current key binding.
+#include "app/window.hpp"
+#include "app/process.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+
+namespace stc {
+
+namespace {
+struct MenuBuilder {
+    Window *w;
+
+    GtkWidget *submenu(GtkWidget *menu, const char *title) {
+        auto *item = gtk_menu_item_new_with_label(title);
+        auto *sub = gtk_menu_new();
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), sub);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+        g_signal_connect(sub, "show", callback([](GtkWidget *, Window *win) {
+            win->update_menu_checks();
+            win->refresh_menu_keys();
+        }), w);
+        return sub;
+    }
+
+    void separator(GtkWidget *menu) { gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new()); }
+
+    // The title on the left and the key binding on the right.
+    void fill(GtkWidget *item, const char *title, const std::string &id, const char *fixed_keys) {
+        auto *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 24);
+        auto *label = gtk_label_new(title);
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        auto *accel = gtk_label_new(fixed_keys ? fixed_keys : w->keymap.label(id).c_str());
+        gtk_style_context_add_class(gtk_widget_get_style_context(accel), "accel");
+        gtk_box_pack_start(GTK_BOX(row), label, true, true, 0);
+        gtk_box_pack_end(GTK_BOX(row), accel, false, false, 0);
+        gtk_container_add(GTK_CONTAINER(item), row);
+        if (!fixed_keys) w->menu_keys.emplace_back(accel, id);
+        g_object_set_data_full(G_OBJECT(item), "command", g_strdup(id.c_str()), g_free);
+    }
+
+    bool known(const std::string &id) {
+        if (w->command_index.count(id)) return true;
+        std::fprintf(stderr, "stc: menu names an unknown command %s\n", id.c_str());
+        return false;
+    }
+
+    void item(GtkWidget *menu, const char *title, const std::string &id, const char *fixed_keys = nullptr) {
+        if (!known(id)) return;
+        auto *it = gtk_menu_item_new();
+        fill(it, title, id, fixed_keys);
+        g_signal_connect(it, "activate", callback([](GtkMenuItem *mi, Window *win) {
+            win->run_command(static_cast<const char *>(g_object_get_data(G_OBJECT(mi), "command")));
+        }), w);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+    }
+
+    // Shows state(); choosing it runs the command, which changes the state.
+    void check(GtkWidget *menu, const char *title, const std::string &id, std::function<bool()> state,
+               bool radio = false) {
+        if (!known(id)) return;
+        auto *it = gtk_check_menu_item_new();
+        gtk_check_menu_item_set_draw_as_radio(GTK_CHECK_MENU_ITEM(it), radio);
+        fill(it, title, id, nullptr);
+        g_signal_connect(it, "toggled", callback([](GtkCheckMenuItem *mi, Window *win) {
+            if (win->menu_updating) return;
+            win->run_command(static_cast<const char *>(g_object_get_data(G_OBJECT(mi), "command")));
+            win->update_menu_checks();
+        }), w);
+        w->menu_checks.emplace_back(it, std::move(state));
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+    }
+
+    void layouts(GtkWidget *menu) {
+        item(menu, "New Pane Right", "create_pane_right");
+        item(menu, "New Pane Below", "create_pane_down");
+        item(menu, "New Pane Left", "create_pane_left");
+        item(menu, "New Pane Above", "create_pane_up");
+        GtkWidget *carry = submenu(menu, "Move File to New Pane");
+        item(carry, "Right", "create_pane_with_file_right");
+        item(carry, "Below", "create_pane_with_file_down");
+        item(carry, "Left", "create_pane_with_file_left");
+        item(carry, "Above", "create_pane_with_file_up");
+        item(menu, "Close Pane", "close_group");
+        separator(menu);
+        GtkWidget *go = submenu(menu, "Go to Pane");
+        GtkWidget *carry_to = submenu(menu, "Move File to Pane");
+        GtkWidget *clone = submenu(menu, "Clone File to Pane");
+        GtkWidget *close = submenu(menu, "Remove Pane");
+        const std::pair<const char *, const char *> sides[] = {{"Right", "right"}, {"Below", "down"}, {"Left", "left"}, {"Above", "up"}};
+        for (const auto &[title, id] : sides) {
+            item(go, title, std::string("travel_to_pane_") + id);
+            item(carry_to, title, std::string("carry_file_to_pane_") + id);
+            item(clone, title, std::string("clone_file_to_pane_") + id);
+            item(close, title, std::string("destroy_pane_") + id);
+        }
+        separator(menu);
+        item(menu, "Zoom Pane", "zoom_pane");
+        item(menu, "Even Out Panes", "unzoom_pane");
+        item(menu, "New View into File", "clone_view");
+        separator(menu);
+        GtkWidget *focus = submenu(menu, "Focus Group");
+        GtkWidget *move = submenu(menu, "Move Tab to Group");
+        for (int i = 1; i <= 4; ++i) {
+            const std::string n = std::to_string(i), title = "Group " + n;
+            item(focus, title.c_str(), "focus_group_" + n);
+            item(move, title.c_str(), "move_to_group_" + n);
+        }
+    }
+
+    void view_toggles(GtkWidget *menu) {
+        Window *win = w;
+        check(menu, "Side Bar", "toggle_sidebar", [win] { return bool(gtk_widget_get_visible(win->sidebar)); });
+        check(menu, "Side Bar on the Right", "sidebar_switch_side", [win] { return win->sidebar_right; });
+        check(menu, "Hidden Files in Side Bar", "toggle_hidden_files", [win] { return win->hidden_files; });
+        check(menu, "CPU and Memory in Side Bar", "toggle_monitor", [win] { return win->monitor_visible; });
+        check(menu, "Minimap", "toggle_minimap", [win] { return win->minimap_visible; });
+        check(menu, "Menu Bar", "toggle_menu", [win] { return win->menu_visible; });
+    }
+};
+}  // namespace
+
+// Only the titles are made at startup. Each menu is filled in the idle time
+// after the first frame, one per pass, or all at once when the menu bar is
+// used before that.
+void Window::build_menu() {
+    menubar = gtk_menu_bar_new();
+    gtk_widget_set_name(menubar, "menubar");
+    auto top = [this](const char *title, void (*fill)(MenuBuilder &, GtkWidget *)) {
+        MenuBuilder m{this};
+        GtkWidget *sub = m.submenu(menubar, title);
+        menu_fills.emplace_back(sub, [this, sub, fill] {
+            MenuBuilder builder{this};
+            fill(builder, sub);
+            gtk_widget_show_all(sub);
+        });
+    };
+
+    top("File", [](MenuBuilder &m, GtkWidget *file) {
+        m.item(file, "New File", "new_file");
+        m.item(file, "New Python File", "new_python_file");
+        m.item(file, "Open…", "open_file");
+        m.item(file, "Open Folder…", "open_folder");
+        m.item(file, "Open Recent Folder…", "open_recent_folder");
+        m.item(file, "Reopen Closed Tab", "reopen_closed");
+        m.separator(file);
+        m.item(file, "Save", "save");
+        m.item(file, "Save As…", "save_as");
+        m.item(file, "Save All", "save_all");
+        m.item(file, "Revert to Disk Version", "revert");
+        m.item(file, "Compare With Disk Version", "compare_with_disk");
+        m.separator(file);
+        m.item(file, "Close Tab", "close_tab");
+        m.item(file, "Close All Tabs", "close_all");
+        m.item(file, "Close Folder", "close_folder");
+        m.separator(file);
+        m.item(file, "Restart", "restart");
+        m.item(file, "Quit", "quit");
+
+    });
+    top("Edit", [](MenuBuilder &m, GtkWidget *edit) {
+        m.item(edit, "Undo", "undo");
+        m.item(edit, "Redo", "redo");
+        m.separator(edit);
+        m.item(edit, "Cut", "cut", "Ctrl+X");
+        m.item(edit, "Copy", "copy", "Ctrl+C");
+        m.item(edit, "Paste", "paste", "Ctrl+V");
+        m.separator(edit);
+        m.item(edit, "Toggle Comment", "toggle_comment");
+        m.item(edit, "Duplicate Line or Selection", "duplicate");
+        m.item(edit, "Delete Line", "delete_line");
+        m.item(edit, "Move Line Up", "move_line_up");
+        m.item(edit, "Move Line Down", "move_line_down");
+        m.item(edit, "Join Lines", "join_lines");
+        m.item(edit, "Insert Line After", "insert_line_after");
+        m.item(edit, "Insert Line Before", "insert_line_before");
+        m.separator(edit);
+        m.item(edit, "Indent", "indent");
+        m.item(edit, "Unindent", "unindent");
+        m.item(edit, "Convert to Upper Case", "upper_case");
+        m.item(edit, "Convert to Lower Case", "lower_case");
+        m.item(edit, "Trim Trailing White Space", "trim_whitespace");
+        m.item(edit, "Complete", "complete");
+
+    });
+    top("Selection", [](MenuBuilder &m, GtkWidget *selection) {
+        m.item(selection, "Select All", "select_all", "Ctrl+A");
+        m.item(selection, "Expand to Line", "select_line");
+        m.separator(selection);
+        m.item(selection, "Add Next Occurrence", "select_next");
+        m.item(selection, "Skip to Next Occurrence", "skip_next");
+        m.item(selection, "Select All Occurrences", "select_all_matches");
+        m.separator(selection);
+        m.item(selection, "Split into Lines", "split_selection");
+        m.item(selection, "Add Caret Above", "add_caret_above");
+        m.item(selection, "Add Caret Below", "add_caret_below");
+
+    });
+    top("Find", [](MenuBuilder &m, GtkWidget *find) {
+        m.item(find, "Find…", "find");
+        m.item(find, "Replace…", "replace");
+        m.item(find, "Find Next", "find_next");
+        m.item(find, "Find Previous", "find_previous");
+        m.item(find, "Find Selected Text", "find_under");
+        m.item(find, "Select All Matches", "find_all");
+        m.item(find, "Replace All", "replace_all");
+        m.separator(find);
+        m.item(find, "Find in Files…", "find_in_files");
+        m.item(find, "Next Result", "next_result");
+        m.item(find, "Previous Result", "previous_result");
+        m.item(find, "Cancel Find in Files", "cancel_search");
+
+    });
+    top("View", [](MenuBuilder &m, GtkWidget *view) {
+        m.view_toggles(view);
+        m.item(view, "Build Output", "toggle_build_output");
+        m.separator(view);
+        m.layouts(m.submenu(view, "Layout"));
+        m.separator(view);
+        m.item(view, "Word Wrap", "toggle_wrap");
+        m.item(view, "Zoom In", "zoom_in");
+        m.item(view, "Zoom Out", "zoom_out");
+        m.item(view, "Reset Zoom", "zoom_reset");
+        GtkWidget *syntax = m.submenu(view, "Syntax");
+        for (const char *name : {"Python", "LaTeX", "BibTeX", "Plain text"}) {
+            std::string id = "syntax_";
+            for (const char *c = name; *c; ++c) id += *c == ' ' ? '_' : static_cast<char>(g_ascii_tolower(*c));
+            m.item(syntax, name, id);
+        }
+        GtkWidget *indentation = m.submenu(view, "Indentation");
+        m.item(indentation, "Indent Using Spaces", "indent_spaces");
+        m.item(indentation, "Indent Using Tabs", "indent_tabs");
+        m.item(indentation, "Tab Width: 2", "tab_width_2");
+        m.item(indentation, "Tab Width: 4", "tab_width_4");
+        m.item(indentation, "Tab Width: 8", "tab_width_8");
+        GtkWidget *endings = m.submenu(view, "Line Endings");
+        m.item(endings, "Unix (LF)", "line_endings_lf");
+        m.item(endings, "Windows (CRLF)", "line_endings_crlf");
+
+    });
+    top("Goto", [](MenuBuilder &m, GtkWidget *go) {
+        m.item(go, "Go to File…", "goto_anything");
+        m.item(go, "Go to Symbol…", "goto_symbol");
+        m.item(go, "Go to Line…", "goto_line");
+        m.item(go, "Go to Definition", "goto_definition");
+        m.item(go, "Find References", "find_references");
+        m.separator(go);
+        m.item(go, "Next Tab", "next_tab");
+        m.item(go, "Previous Tab", "previous_tab");
+        m.item(go, "Move Tab Left", "move_tab_left");
+        m.item(go, "Move Tab Right", "move_tab_right");
+        m.separator(go);
+        m.item(go, "Show Problems in File", "show_problems");
+        m.item(go, "Next Problem", "next_problem");
+        m.item(go, "Previous Problem", "previous_problem");
+
+    });
+    top("Tools", [](MenuBuilder &m, GtkWidget *tools) {
+        m.item(tools, "Command Palette…", "command_palette");
+        m.separator(tools);
+        GtkWidget *python = m.submenu(tools, "Python");
+        m.item(python, "Run File", "python_run");
+        m.item(python, "New REPL", "python_repl");
+        m.item(python, "Interrupt REPL", "python_interrupt");
+        m.item(python, "Kill REPL", "python_kill");
+        m.item(python, "Clear REPL Output", "repl_clear");
+        m.item(python, "Go to Traceback Location", "traceback_location");
+        m.separator(python);
+        m.item(python, "Format File", "format_file");
+        m.item(python, "Organize Imports", "organize_imports");
+        m.item(python, "Quick Fix", "quick_fix");
+        m.item(python, "Show Type and Documentation", "show_hover");
+        m.item(python, "Insert breakpoint()", "insert_breakpoint");
+        m.separator(python);
+        m.item(python, "Select Interpreter", "select_interpreter");
+        m.item(python, "Choose Type Checker", "choose_type_checker");
+        m.item(python, "Install ty and Ruff…", "install_python_tools");
+        m.item(python, "Restart Language Servers", "restart_language_servers");
+        m.item(python, "Show Language Server Log", "language_server_log");
+        GtkWidget *latex = m.submenu(tools, "LaTeX");
+        m.item(latex, "Build", "build");
+        m.item(latex, "Cancel Build", "cancel_build");
+        m.item(latex, "Show in PDF (SyncTeX)", "forward_search");
+        m.item(latex, "Open PDF", "view_pdf");
+        m.item(latex, "Next Build Problem", "next_build_problem");
+        m.item(latex, "Previous Build Problem", "previous_build_problem");
+        m.item(latex, "Open TeX Log", "open_build_log");
+        m.separator(latex);
+        m.item(latex, "Set Main Document", "set_main_document");
+        m.item(latex, "Choose Engine", "choose_engine");
+        m.item(latex, "Trust Project Build Configuration", "trust_latex_project");
+        m.item(latex, "Set Up Inverse Search", "inverse_search_setup");
+        m.item(latex, "Toggle Spellcheck", "spelling_toggle");
+
+    });
+    top("Project", [](MenuBuilder &m, GtkWidget *project) {
+        m.item(project, "Add Folder to Project…", "add_folder");
+        m.item(project, "Open Folder…", "open_folder");
+        m.item(project, "Open Recent Folder…", "open_recent_folder");
+        m.item(project, "Close Folder", "close_folder");
+        m.separator(project);
+        m.item(project, "Refresh Folders", "refresh_folders");
+        m.item(project, "Reveal File in Side Bar", "reveal_in_sidebar");
+        m.item(project, "Focus Side Bar", "focus_sidebar");
+
+    });
+    top("Preferences", [](MenuBuilder &m, GtkWidget *prefs) {
+        m.item(prefs, "Settings", "open_settings");
+        m.item(prefs, "Key Bindings", "open_keymap");
+
+    });
+    top("Help", [](MenuBuilder &m, GtkWidget *help) {
+        m.item(help, "About STC", "about");
+    });
+    g_signal_connect(menubar, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
+        w->fill_menus(SIZE_MAX);
+        return false;
+    }), this);
+}
+
+void Window::fill_menus(size_t most) {
+    for (auto &[sub, fill] : menu_fills) {
+        if (!fill) continue;
+        if (most-- == 0) return;
+        std::exchange(fill, nullptr)();
+    }
+    if (menu_fill_idle) g_source_remove(std::exchange(menu_fill_idle, 0));
+}
+
+void Window::schedule_menu_fill() {
+    if (menu_fill_idle) return;
+    // One menu every 40 ms, starting 300 ms after the first frame and
+    // pausing while keys are typed, so filling never delays an early edit.
+    menu_fill_after = g_get_monotonic_time() + 300000;
+    menu_fill_idle = g_timeout_add_full(G_PRIORITY_LOW, 40, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        if (w->closed) {
+            w->menu_fill_idle = 0;
+            return G_SOURCE_REMOVE;
+        }
+        if (g_get_monotonic_time() < w->menu_fill_after || w->typing_recently()) return G_SOURCE_CONTINUE;
+        w->fill_menus(1);
+        const bool more = std::any_of(w->menu_fills.begin(), w->menu_fills.end(), [](const auto &f) { return bool(f.second); });
+        if (!more) {
+            w->menu_fill_idle = 0;
+            // The desktop entry gives most desktops the icon. Loading it for
+            // the window too reads the icon theme, which is slow: do it last.
+            gtk_window_set_icon_name(GTK_WINDOW(w->window), "io.github.stc.Editor");
+            if (w->trace) std::fprintf(stderr, "menus filled\n");
+        }
+        return more ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
+void Window::update_menu_checks() {
+    if (closed) return;  // The menus are being destroyed.
+    menu_updating = true;
+    for (auto &[item, state] : menu_checks) {
+        const bool on = state();
+        if (gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(item)) != on)
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), on);
+    }
+    menu_updating = false;
+}
+
+// Key bindings may have changed since the menus were made.
+void Window::refresh_menu_keys() {
+    for (auto &[label, id] : menu_keys) {
+        const std::string text = keymap.label(id);
+        if (text != gtk_label_get_text(GTK_LABEL(label))) gtk_label_set_text(GTK_LABEL(label), text.c_str());
+    }
+}
+
+void Window::show_menu(bool visible) {
+    menu_visible = visible;
+    gtk_widget_set_no_show_all(menubar, !visible);
+    if (visible) gtk_widget_show_all(menubar);
+    else gtk_widget_hide(menubar);
+    if (trace) std::fprintf(stderr, "menu %s\n", visible ? "shown" : "hidden");
+    update_menu_checks();
+}
+
+void Window::show_about() {
+    const auto &p = process::info();
+    const std::string details = "Executable: " + display_path(p.exe) + "\nSettings: " + display_path(config_dir) +
+                                "\nState, logs and crash reports: " + display_path(state_dir) +
+                                "\n\nGTK " + std::to_string(gtk_get_major_version()) + "." +
+                                std::to_string(gtk_get_minor_version()) + "." + std::to_string(gtk_get_micro_version()) +
+                                " · Scintilla 5.7.0 · Lexilla 5.6.0";
+    auto *dialog = gtk_about_dialog_new();
+    auto *about = GTK_ABOUT_DIALOG(dialog);
+    gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(window));
+    gtk_window_set_modal(GTK_WINDOW(dialog), true);
+    gtk_window_set_title(GTK_WINDOW(dialog), "About STC");
+    gtk_about_dialog_set_program_name(about, "STC");
+    gtk_about_dialog_set_version(about, p.version.c_str());
+    // Its own picture, also when it is not installed in the icon theme.
+    const fs::path picture = process::data_file("io.github.stc.Editor.svg");
+    GdkPixbuf *logo = picture.empty() ? nullptr : gdk_pixbuf_new_from_file_at_size(picture.c_str(), 96, 96, nullptr);
+    if (logo) {
+        gtk_about_dialog_set_logo(about, logo);
+        g_object_unref(logo);
+    } else {
+        gtk_about_dialog_set_logo_icon_name(about, "io.github.stc.Editor");
+    }
+    if (trace) std::fprintf(stderr, "about picture=%s\n", logo ? picture.c_str() : "theme");
+    gtk_about_dialog_set_comments(about, ("A fast editor for Python and LaTeX.\n\n" + details).c_str());
+    gtk_about_dialog_set_license_type(about, GTK_LICENSE_CUSTOM);
+    gtk_about_dialog_set_license(about,
+        "STC uses Scintilla 5.7.0 and selected Lexilla 5.6.0 lexers, Copyright 1998-2021 Neil Hodgson, "
+        "under the Scintilla license (see THIRD_PARTY.txt).\n\n"
+        "JetBrains Mono 2.304, STC's default editor font, is Copyright 2020 The JetBrains Mono Project "
+        "Authors and licensed under the SIL Open Font License 1.1 (data/fonts/OFL.txt).\n\n"
+        "The side bar's file icons are from FileIcons (github.com/braver/FileIcons), Copyright 2018 Koen Lageveen, "
+        "under the MIT License (data/icons/LICENSE.txt).\n\n"
+        "The colours for Markdown are from MarkdownEditing (github.com/SublimeText-Markdown/MarkdownEditing), "
+        "under the MIT License (see THIRD_PARTY.txt).");
+    gtk_about_dialog_set_wrap_license(about, true);
+    g_signal_connect(dialog, "response", G_CALLBACK(gtk_widget_destroy), nullptr);
+    gtk_widget_show(dialog);
+    if (trace) std::fprintf(stderr, "about shown version=%s\n", p.version.c_str());
+}
+
+void Window::popup_gear() {
+    static GtkWidget *menu = nullptr;
+    if (!menu) {
+        MenuBuilder m{this};
+        menu = gtk_menu_new();
+        gtk_widget_set_name(menu, "gear-menu");
+        gtk_menu_attach_to_widget(GTK_MENU(menu), gear, nullptr);
+        m.item(menu, "Command Palette…", "command_palette");
+        m.separator(menu);
+        m.item(menu, "Settings", "open_settings");
+        m.item(menu, "Key Bindings", "open_keymap");
+        m.separator(menu);
+        m.view_toggles(menu);
+        m.layouts(m.submenu(menu, "Layout"));
+        m.separator(menu);
+        m.item(menu, "About STC", "about");
+        gtk_widget_show_all(menu);
+    }
+    refresh_menu_keys();
+    update_menu_checks();
+    if (trace) std::fprintf(stderr, "gear menu\n");
+    gtk_menu_popup_at_widget(GTK_MENU(menu), gear, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, nullptr);
+}
+
+// Right-click in a REPL's text.
+void Window::repl_menu(GdkEventButton *event) {
+    static GtkWidget *menu = nullptr;
+    if (!menu) {
+        MenuBuilder m{this};
+        menu = gtk_menu_new();
+        m.item(menu, "Cut", "cut");
+        m.item(menu, "Copy", "copy");
+        m.item(menu, "Paste", "paste");
+        m.item(menu, "Select All", "select_all");
+        m.separator(menu);
+        m.item(menu, "Clear Output", "repl_clear");
+        m.item(menu, "Interrupt", "python_interrupt");
+        m.item(menu, "Kill REPL", "python_kill");
+        gtk_widget_show_all(menu);
+        gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
+    }
+    refresh_menu_keys();
+    if (trace) std::fprintf(stderr, "repl menu\n");
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
+}
+
+// Right-click on a tab: the tab becomes active, then the chosen command runs on it.
+void Window::tab_menu(Group &g, int index, GdkEventButton *event) {
+    select(g, index);
+    static GtkWidget *menu = nullptr;
+    if (!menu) {
+        MenuBuilder m{this};
+        menu = gtk_menu_new();
+        m.item(menu, "Close", "close_tab");
+        m.item(menu, "Close Other Tabs", "close_other_tabs");
+        m.separator(menu);
+        m.item(menu, "Move to New Pane Right", "create_pane_with_file_right");
+        m.item(menu, "Move to New Pane Below", "create_pane_with_file_down");
+        m.item(menu, "Clone to Pane Right", "clone_file_to_pane_right");
+        GtkWidget *move = m.submenu(menu, "Move to Group");
+        for (int i = 1; i <= 4; ++i) {
+            const std::string n = std::to_string(i), title = "Group " + n;
+            m.item(move, title.c_str(), "move_to_group_" + n);
+        }
+        m.item(menu, "Close Pane", "close_group");
+        m.separator(menu);
+        m.item(menu, "Copy Path", "copy_path");
+        m.item(menu, "Reveal in Side Bar", "reveal_in_sidebar");
+        gtk_widget_show_all(menu);
+        gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
+    }
+    refresh_menu_keys();
+    if (trace) std::fprintf(stderr, "tab menu group=%d tab=%d\n", g.index, index);
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
+}
+
+}  // namespace stc

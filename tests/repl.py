@@ -1,0 +1,384 @@
+"""STC 0.6.5: Python runs and prompts in tabs, after the pythonREPL package.
+
+Run with `python3 tests/repl.py [test ...]`. Each test starts STC in a private
+home and reads a REPL tab by selecting all of it and copying.
+"""
+
+import re
+import shutil
+import subprocess as sp
+import sys
+from pathlib import Path
+
+from editor import CTRL, desktop, selected, sleep, wait_for
+from project import command
+from workflow import ALT, SHIFT, configure, start, type_text
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+import display  # noqa: E402
+
+# Outside the repository, so that no real .venv above it is found.
+display.WORK = Path("/tmp")
+
+PROMPT = ">>> "
+
+
+def settings(home, **values):
+    configure(home)
+    lines = "".join(f"{k}={v}\n" for k, v in values.items())
+    (home / ".config/stc/settings.ini").write_text("[editor]\n[Python]\n" + lines)
+
+
+def make_env(folder):
+    """An environment whose python is the system one, found through a link."""
+    (folder / "bin").mkdir(parents=True)
+    (folder / "bin/python").symlink_to(shutil.which("python3"))
+    (folder / "pyvenv.cfg").write_text(f"home = /usr/bin\nversion = {sys.version_info[0]}.{sys.version_info[1]}.1\n")
+    return folder / "bin/python"
+
+
+def screen(v):
+    """The text of the tab in front. Leaves the caret at its end."""
+    sp.run(["xclip", "-selection", "clipboard"], input=b"", env=v.env, check=True)
+    v.key(CTRL, "a")
+    v.key(CTRL, "c")
+    sleep(0.1)
+    text = selected(v, "clipboard").decode()
+    v.key(CTRL, "End")
+    return text
+
+
+def shows(v, needle, timeout=8):
+    seen = [""]
+
+    def check():
+        seen[0] = screen(v)
+        return needle(seen[0]) if callable(needle) else needle in seen[0]
+
+    wait_for(check, lambda: f"{needle!r} not in:\n{seen[0]}", timeout)
+    return seen[0]
+
+
+def alive(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+def started(app, count=1):
+    app.wait("repl started pid=", timeout=15, count=count)
+    pid, python, source, cwd, args = re.findall(
+        r"repl started pid=(\d+) python=(.*?) source=(.*?) cwd=(.*?) args=(.*)", app.text())[-1]
+    return int(pid), python, source, cwd, args
+
+
+def run_file(v, home):
+    """F5 saves every changed file and runs the current one in a new tab."""
+    settings(home)
+    proj = home / "run"
+    proj.mkdir()
+    (proj / "helper.py").write_text("value = 1\n")
+    (proj / "main.py").write_text("import os, sys, helper\nprint('é', helper.value, os.getcwd())\n"
+                                  "print('err', file=sys.stderr)\n")
+    with start(v, home, [proj / "main.py", proj / "helper.py"], "helper.py", fresh=True) as app:
+        v.key(CTRL, "End")
+        type_text(v, "value = 2\n")
+        v.key(CTRL, "Page_Up")
+        display.wait_window(v, "main.py")
+        v.key("F5")
+        pid, python, source, cwd, args = started(app)
+        assert (source, cwd, args) == ("from PATH", str(proj), str(proj / "main.py")), app.text()
+        assert (proj / "helper.py").read_text() == "value = 1\nvalue = 2\n"
+        display.wait_window(v, "REPL")
+        text = shows(v, "***Repl Closed***")
+        assert text == f"[Python interpreter (from PATH): {python}]\n\né 2 {proj}\nerr\n\n***Repl Closed***\n", text
+        # The ended tab is read-only, is not a changed file and closes without a question.
+        type_text(v, "x")
+        v.key("Return")
+        assert screen(v) == text
+        # A second run gets a tab of its own.
+        v.key(CTRL, "w")
+        display.wait_window(v, "main.py")
+        v.key("F5")
+        started(app, 2)
+        assert "dialog" not in app.text() and "panel shown" not in app.text(), app.text()
+        # A traceback line opens its file with a double click or the command.
+        shows(v, "***Repl Closed***")
+        v.key(CTRL, "w")
+        display.wait_window(v, "main.py")
+        v.key(CTRL, "End")
+        type_text(v, "x = nothing\n")
+        v.key("F5")
+        started(app, 3)
+        shows(v, "NameError")
+        command(v, "traceback location")
+        app.wait(f"repl location {proj / 'main.py'}:4")
+        display.wait_window(v, "main.py")
+    print("run_file: saves all, runs in a tab with python -u, read-only at the end, traceback")
+
+
+def prompt(v, home):
+    """A prompt's input is edited, sent and recalled; its output cannot change."""
+    settings(home)
+    path = home / "a.txt"
+    path.write_text("hello\n")
+    with start(v, home, [path], "a.txt", fresh=True) as app:
+        v.key(CTRL, "F4")
+        pid, _, source, cwd, args = started(app)
+        assert (source, cwd, args) == ("from PATH", str(home), "-i"), app.text()
+        display.wait_window(v, "REPL >>")
+        head = shows(v, lambda t: t.endswith(PROMPT))
+        type_text(v, "x = 41\n")
+        shows(v, lambda t: t.endswith("41\n" + PROMPT))
+        type_text(v, "print(x)\n")
+        text = shows(v, lambda t: t.endswith("print(x)\n41\n" + PROMPT))
+        assert text == head + "x = 41\n" + PROMPT + "print(x)\n41\n" + PROMPT, text
+        # The start of the input stops Backspace, Ctrl+Backspace, Left and Home.
+        for keys in (["BackSpace"], [CTRL, "BackSpace"], ["Left"], [SHIFT, "Left"], ["Home"], [CTRL, "t"]):
+            v.key(*keys)
+        type_text(v, "bc")
+        v.key("Home")
+        v.key("BackSpace")
+        v.key("Left")
+        type_text(v, "a")
+        assert screen(v) == text + "abc"
+        v.key(SHIFT, "Home")
+        v.key("BackSpace")
+        type_text(v, "one two")
+        v.key(CTRL, "BackSpace")
+        assert screen(v) == text + "one "
+        v.key(CTRL, "BackSpace")
+        v.key(CTRL, "BackSpace")
+        assert screen(v) == text
+        # Undo covers what is being typed, not the output.
+        type_text(v, "zz")
+        for _ in range(4):
+            v.key(CTRL, "z")
+        assert screen(v) == text
+        # Line commands and typing with the caret in the output do nothing.
+        type_text(v, "q")
+        for keys in ([CTRL, SHIFT, "k"], [CTRL, SHIFT, "Up"], [CTRL, SHIFT, "d"], [CTRL, "slash"], [CTRL, "j"]):
+            v.key(*keys)
+        v.key(CTRL, "Home")
+        type_text(v, "typed")
+        v.key("Delete")
+        v.key("BackSpace")
+        v.key(CTRL, "v")
+        assert screen(v) == text + "q"
+        v.key("Escape")  # Clears the input.
+        assert screen(v) == text
+        # History, by what was typed.
+        v.key("Up")
+        assert screen(v) == text + "print(x)"
+        v.key("Up")
+        assert screen(v) == text + "x = 41"
+        v.key("Down")
+        v.key("Down")
+        assert screen(v) == text
+        type_text(v, "x")
+        v.key("Up")
+        assert screen(v) == text + "x = 41"
+        v.key("Escape")
+        # Enter sends the input wherever the caret is.
+        type_text(v, "input()")
+        v.key(CTRL, "Home")
+        v.key("Return")
+        sleep(0.3)
+        type_text(v, "abc\n")
+        text = shows(v, lambda t: t.endswith("input()\nabc\n'abc'\n" + PROMPT))
+        # Output that comes while typing goes before the input.
+        type_text(v, "import threading\n")
+        sleep(0.3)
+        type_text(v, "threading.Timer(1, print, (7,)).start()\n")
+        sleep(0.2)
+        type_text(v, "typing")
+        text = shows(v, lambda t: "\n" + PROMPT + "7\n" in t)
+        assert text.endswith(PROMPT + "7\ntyping"), text
+        type_text(v, "z")
+        assert screen(v).endswith("typingz")
+        # Ctrl+L leaves the prompt line only.
+        v.key(CTRL, "l")
+        app.wait("repl cleared")
+        v.key("Return")
+        text = shows(v, lambda t: t.endswith(PROMPT))
+        assert "import threading" not in text, text
+        # An interrupt keeps the prompt; Kill ends it.
+        type_text(v, "while True: pass\n\n")
+        sleep(0.5)
+        command(v, "interrupt repl")
+        shows(v, lambda t: t.endswith("KeyboardInterrupt\n" + PROMPT))
+        v.click(500, 300, 3)  # The context menu; its last entry is Kill REPL.
+        app.wait("repl menu")
+        sleep(0.3)
+        v.key("Up")
+        v.key("Return")
+        shows(v, "\n***Repl Killed***\n")
+        assert not alive(pid)
+        # Closing a tab stops its process.
+        v.key(CTRL, "F4")
+        pid = started(app, 2)[0]
+        v.key(CTRL, "w")
+        wait_for(lambda: not alive(pid), "the process outlived its tab", 5)
+        # So does leaving STC, and the session does not bring the tab back.
+        v.key(CTRL, "F4")
+        pid = started(app, 3)[0]
+        v.key(CTRL, "s")
+        app.wait("message A REPL tab is not a file")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+        wait_for(lambda: not alive(pid), "the process outlived STC", 5)
+        assert "dialog" not in app.text() and not list((home / ".local/state/stc").rglob("*.meta"))
+    with start(v, home, [], "a.txt") as app:
+        sleep(0.5)
+        assert "REPL" not in app.text(), app.text()
+    print("prompt: input, history, protected output, clear, interrupt, kill, close and quit")
+
+
+def discovery(v, home):
+    """Which Python: the setting, the nearest .venv above the file, then PATH."""
+    settings(home)
+    proj = home / "proj"
+    deep = proj / "pkg/deep"
+    deep.mkdir(parents=True)
+    outer = make_env(proj / ".venv")
+    inner = make_env(proj / "pkg/.venv")
+    fixed = make_env(home / "fixed")
+    for folder in (deep, proj, home):
+        (folder / "f.py").write_text("import os\nprint(os.environ.get('VIRTUAL_ENV'), os.environ.get('FROM_PROFILE'))\n")
+    # The login shell's PATH and variables reach Python.
+    other = home / "opt/bin"
+    other.mkdir(parents=True)
+    (other / "python3").symlink_to(shutil.which("python3"))
+    (home / ".profile").write_text(f'echo noise\nexport FROM_PROFILE=yes\nexport PATH="{other}:$PATH"\n')
+    cases = [
+        ({}, deep, inner, "auto-detected"),
+        ({}, proj, outer, "auto-detected"),
+        ({}, home, other / "python3", "from PATH"),
+        ({"python_venv_path": "~/fixed"}, deep, fixed, "python_venv_path setting"),
+        ({"python_venv_path": "~/gone"}, deep, inner, "auto-detected"),
+    ]
+    for values, folder, python, source in cases:
+        settings(home, type_checker="none", ruff="false", **values)
+        with start(v, home, [proj, folder / "f.py"], "f.py", fresh=True) as app:
+            v.key("F5")
+            got = started(app)
+            assert got[1:3] == (str(python), source), (got, python, source)
+            text = shows(v, "***Repl Closed***")
+            assert f"[Python interpreter ({source}): {python}]\n\n" in text, text
+            env = python.parent.parent if source != "from PATH" else None
+            assert f"\n{env} yes\n" in text, text
+            if "gone" in str(values):
+                assert text.startswith("[python_venv_path: "), text
+            # The language servers get the same environment.
+            if folder != home:
+                assert f" python={python} " in app.text(), app.text()
+    (home / ".profile").unlink()
+    print("discovery: setting, nearest .venv, PATH of the login shell")
+
+
+def panes(v, home):
+    """The tab opens in the next pane, in a fixed one or in place."""
+    path = home / "p.py"
+    path.write_text("print('ran')\n")
+    for value, groups in (("true", [0, 1]), ("2", [0, 0, 2]), ("false", [0, 0]), ("7", [0, 0])):
+        settings(home, open_repl_in_group=value)
+        with start(v, home, [path], "p.py", fresh=True) as app:
+            for n, group in enumerate(groups):
+                if n:
+                    v.key(CTRL, "w")
+                    v.key(CTRL, "k")
+                    v.key(CTRL, "Right" if n == 1 else "Down")
+                    app.wait("pane created", count=n)
+                    v.key(CTRL, "1")
+                    sleep(0.4)
+                v.key("F5")
+                started(app, n + 1)
+                got = re.findall(r"repl opened group=(\d)", app.text())[-1]
+                assert got == str(group), (value, n, got, group)
+                shows(v, "ran\n\n***Repl Closed***")
+    print("panes: next pane, fixed group, same pane")
+
+
+def options(v, home):
+    """view_auto_close and history_arrows."""
+    settings(home, view_auto_close="true", history_arrows="false")
+    path = home / "o.py"
+    path.write_text("print('ran')\n")
+    with start(v, home, [path], "o.py", fresh=True) as app:
+        v.key("F5")
+        app.wait("repl ended", timeout=10)
+        display.wait_window(v, "o.py")
+        v.key(CTRL, "F4")
+        started(app, 2)
+        text = shows(v, lambda t: t.endswith(PROMPT))
+        type_text(v, "a = 1\n")
+        text = shows(v, lambda t: t.endswith("a = 1\n" + PROMPT))
+        v.key(ALT, "p")
+        shows(v, lambda t: t == text + "a = 1")
+        v.key(ALT, "n")
+        shows(v, lambda t: t == text)
+        type_text(v, "exit()\n")
+        app.wait("repl ended", timeout=10, count=2)
+        display.wait_window(v, "o.py")
+    print("options: view_auto_close, history_arrows")
+
+
+def output(v, home):
+    """Progress bars, colours, a flood, and a tab in a hidden and a second view."""
+    settings(home)
+    path = home / "bar.py"
+    path.write_text("import sys, time\nfor i in range(4):\n    sys.stderr.write(f'\\r{i * 25}%')\n    time.sleep(0.12)\n"
+                    "print('\\r\\x1b[32mdone\\x1b[0m')\nname = input('Name? ')\nprint('Hi', name)\n")
+    flood = home / "flood.py"
+    flood.write_text("import sys\ni = 0\nwhile True:\n    i += 1\n    sys.stdout.write(f'line {i} ' + 'x' * 60 + '\\n')\n")
+    with start(v, home, [path, flood], "flood.py", fresh=True) as app:
+        v.key(CTRL, "Page_Up")
+        v.key("F5")
+        started(app)
+        v.key(CTRL, "Page_Up")  # The output comes while another tab is in front.
+        sleep(1)
+        command(v, "Next")
+        while "REPL" not in " ".join(display.titles(v)):
+            v.key(CTRL, "Page_Down")
+            sleep(0.2)
+        shows(v, lambda t: t.endswith("]\n\ndone\nName? "))
+        type_text(v, "Ada\n")
+        shows(v, "Name? Ada\nHi Ada\n\n***Repl Closed***")
+        v.key(CTRL, "w")
+        sleep(0.2)
+        while "flood.py" not in " ".join(display.titles(v)):
+            v.key(CTRL, "Page_Down")
+            sleep(0.2)
+        v.key("F5")
+        pid = started(app, 2)[0]
+        sleep(4)
+        rss = int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{app.process.pid}/status").read_text())[1]) // 1024
+        # STC answers while the flood runs.
+        clock = display.clock()
+        command(v, "kill repl")
+        app.wait("repl ended killed=1", timeout=5)
+        took = display.clock() - clock
+        assert not alive(pid)
+        assert took < 3 and rss < 400, (took, rss)
+        v.key(CTRL, "w")
+    print(f"output: progress bar, colours, input(), flood killed after {took:.1f} s at {rss} MiB")
+
+
+TESTS = [run_file, prompt, discovery, panes, options, output]
+
+
+def run():
+    wanted = set(sys.argv[1:])
+    for test in TESTS:
+        if wanted and test.__name__ not in wanted:
+            continue
+        with desktop() as (v, home):
+            v.env.update(STC_TRACE="1")
+            print(test.__name__, flush=True)
+            test(v, home)
+    print("REPL tests passed")
+
+
+if __name__ == "__main__":
+    run()

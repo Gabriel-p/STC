@@ -1,0 +1,409 @@
+# Milestone 6 · Personal beta
+
+[Launch and shortcuts](../README.md) · [Configuration](../docs/CONFIGURATION.md) · [Beta week](../docs/BETA.md) · [Run instructions](RUN.md) · [Milestone 5](MILESTONE5.md) · [Sublime baseline](BASELINE.md)
+
+**STC 0.6 is ready for the beta week.** The four parts of the milestone are done:
+
+- **Local build.** `./install.sh` builds, checks and installs per user, with rollback and uninstall.
+- **Updates and recovery.** These are tested in [`tests/beta.py`](../tests/beta.py) with the previous release, crashes, damaged state and a full disk.
+- **Configuration.** Every setting, command and file is documented in [CONFIGURATION.md](../docs/CONFIGURATION.md), and [`tests/docs.py`](../tests/docs.py) keeps that document in step with the code.
+- **Benchmarks under load.** Every benchmark was repeated under three background loads, four loads inside the editor and Python tools, with Sublime under the same background loads.
+
+The milestone's last step is a week of real use on disposable copies. That is for the user, as described in [BETA.md](../docs/BETA.md).
+
+The load runs found seven STC bugs, all fixed:
+
+- Ctrl+B pressed during a build could save text typed after the key press.
+- Find in Files crashed STC in a GLib race.
+- Find in Files stalled typing for up to 0.7 s while it wrote its results.
+- A changed project folder was re-read on the main thread.
+- Quitting during a search could crash.
+- Superseding a search could block the main thread behind its low-priority workers.
+- Writing search results competed with key presses on a busy machine.
+
+Unloaded, 0.6 is level with 0.5 in alternating runs. Under every background load STC types faster than Sublime under the same load, and it launches four to five times faster. Three deficits remain and are explained below:
+
+- A terminal printing without pause costs about 4 ms per key.
+- Find in Files restarted every ten keys over 50,000 matches keeps typing p95 at about 24 ms.
+- With every CPU busy, quick open is slower than Sublime's.
+
+The PERFORMANCE.md release decision is met: normal workloads meet their budgets, editing stays responsive under load, recovery tests pass, and the remaining deficits are documented.
+
+## What 0.6 adds
+
+- **Install, update, roll back and uninstall** with [`install.sh`](../install.sh):
+  - Each build lives in its own versioned folder. `current` and `previous` links switch with a rename.
+  - Old builds are pruned, except any that a running STC uses.
+  - It installs a menu entry with "Open With" for Python, TeX, BibTeX and text files, and an original icon.
+- **Restart into an update.**
+  - A second `stc` command that finds a running instance of a different build tells that window so.
+  - "STC: Restart" quits through hot exit and `execv`s the new build in the same process, keeping unsaved text.
+  - "STC: About" shows the version, the executable and the folders.
+- **Crash reports and a log.**
+  - A crash writes the version, signal and stack to `~/.local/state/stc/crashes/`.
+  - The next start mentions the report and adds source lines with `addr2line`.
+  - GTK and STC warnings go to `stc.log`.
+- **Start guard.** A start interrupted before its restored tabs load makes the next start skip the session. A second one also leaves the recovery journals for later.
+- **Journal format number.**
+  - Recovery data from a newer or unreadable format is kept, not deleted, and reported.
+  - A journal write that fails, for example on a full disk, is reported, and quitting asks first.
+  - A keymap line with no valid key keeps the command's keys.
+- **The personal preset.** "Preferences: Apply Personal Preset" merges F4 REPLs, F6 result stepping, Ctrl+Shift+Y and format on save into the user's files.
+
+## External measurements
+
+Measured on 21 December 2026 on the reference laptop under the milestone 0 private Xvfb display, with the fixture manifest. The main matrix ran with STC `97e8480fc01f`. The final binary, `1d716de462b7`, changes only how Find in Files hands over, cancels and writes results, and quitting during a search. The rows with Find in Files running in the editor come from the final binary. Load averages were 1–4 before each run, apart from the loads themselves. The logs are local generated outputs, with STC's own trace for every traced editing session beside each log.
+
+### Without load
+
+Times are in milliseconds. The 0.5 column is the milestone 5 release, run in alternation in the same session.
+
+| Operation | n | 0.6 p50 | 0.6 p95 | 0.5 p50 | 0.5 p95 | Sublime p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Launch Python | 100 | 155.2–156.5 | 167.8–167.9 | 155.4–155.5 | 166.7–169.9 | 456.84 |
+| Launch LaTeX | 100 | 149.7–152.4 | 165.3–167.4 | 151.6–153.0 | 163.4–169.4 | 436.52 |
+| Open 10 MiB Python | 50 | 135.34 | 147.02 | 133.19 | 147.35 | 4682.35 |
+| Open 10 MiB LaTeX | 50 | 128.50 | 137.72 | 128.37 | 137.37 | 2464.43 |
+| Quick open refinement | 100 | 10.32 | 12.50 | — | — | 24.82 |
+| Python edit | 1000 | 16.32 | 17.93 | 16.36 | 17.88 | 18.98 |
+| LaTeX edit | 1000 | 16.31 | 17.89 | 16.36 | 18.02 | 18.61 |
+| Tab switch | 100 | 13.75 | 16.54 | 13.69 | 16.36 | 25.77 |
+
+The launch rows give the range of two alternating runs per build. The launch run inside the final matrix measured 198.4 ms p95 for Python and 169.5 ms for LaTeX. An earlier single run measured 187.6 ms. In alternation the builds matched, so the single-run tails are session noise. The Sublime launch and open columns are the [milestone 0 baseline](BASELINE.md); its edit and switch columns were measured in this session. Idle memory with `small.py` was 23.70 MiB PSS and 19.96 MiB private, with no CPU over 60 seconds, against 23.34 and 19.57 MiB for 0.5 in milestone 5.
+
+### Typing and switching under load
+
+Each cell is p95 / max in milliseconds over 1,000 edits per language, or 100 switches. The background loads ran for the whole task. Sublime was measured in this session under the same loads, with the same driver.
+
+| Load | STC Python edit | STC LaTeX edit | STC switch | Sublime Python edit | Sublime LaTeX edit | Sublime switch |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| None | 17.9 / 20.2 | 17.9 / 19.4 | 16.5 / 17.7 | 19.0 / 27.6 | 18.6 / 25.8 | 25.8 / 26.5 |
+| cpu: every CPU busy | 19.8 / 41.3 | 20.4 / 65.8 | 26.8 / 39.9 | 31.6 / 135.8 | 30.9 / 99.5 | 29.5 / 36.6 |
+| tools: ty and latexmk loops | 20.8 / 39.4 | 21.9 / 35.1 | 23.0 / 28.9 | 34.6 / 148.4 | 41.1 / 112.3 | 36.6 / 61.6 |
+| io: fsync writer and streaming reader | 17.9 / 73.4 | 18.1 / 29.5 | 16.5 / 38.1 | 19.7 / 37.3 | 30.0 / 128.4 | 26.7 / 33.4 |
+| ty and Ruff for the open files | 17.7 / 21.6 | 17.8 / 21.2 | 15.3 / 17.3 | — | — | — |
+| scan: 50,000-file project rescanning | 18.2 / 26.7 | 18.2 / 23.0 | 14.7 / 24.6 | — | — | — |
+| build: Ctrl+B every ten keys | — | 18.2 / 28.7 | 10.5 / 41.6 | — | — | — |
+| terminal: stderr without pause | 21.7 / 31.5 | 21.8 / 26.4 | 28.3 / 29.2 | — | — | — |
+| search: Find in Files every ten keys | 24.8 / 30.2 | 24.0 / 30.0 | 29.3 / 36.3 | — | — | — |
+
+The longest pause STC showed under a single load was 73.4 ms: one Python edit under the io load, once in 1,000. The next longest was 65.8 ms under the cpu load. Tab switches under the search load take 29 ms at p95 because results are still being written into the other column, which repaints in the same frames. Sublime's longest under the same loads were 99.5–148.4 ms.
+
+Peak memory of STC's whole process tree, sampled every 250 ms:
+- 12–15 MiB without load and under the background loads.
+- 25 MiB with the terminal panel and 26–30 MiB with the rescanning project.
+- 72 MiB with ty and Ruff, and 85 MiB with latexmk and pdfLaTeX running.
+- 74 MiB with Find in Files results streaming in.
+
+The build load ran 81 builds. The scan load ran 50 full rescans of the 50,000-file index. The search load started 210 searches. On the final binary 208 were superseded by the next while their results were being written, because results are written slowly while keys arrive.
+
+### Launch, open and quick open under load
+
+| Operation (p95) | None | cpu | tools | io | Sublime cpu |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Launch Python | 198.4 | 483.9 | 312.9 | 176.3 | 2606.2 |
+| Launch LaTeX | 169.5 | 533.5 | 298.6 | 161.9 | 2166.2 |
+| Open 10 MiB Python | 147.0 | 374.8 | 265.6 | 152.7 | — |
+| Open 10 MiB LaTeX | 137.7 | 390.8 | 223.3 | 135.6 | — |
+| Quick open refinement | 12.5 | 39.6 | 28.8 | 12.5 | 29.6 |
+
+With every CPU busy, both editors start several times slower, Sublime more so. Quick open is the exception: STC's p95 was 39.6 ms with a 163.7 ms maximum, against 29.6 and 38.6 ms for Sublime. STC ranks 50,000 paths with the main thread and four helpers, and the cpu load runs one busy process per CPU at the same priority, so every helper waits for its share. Sublime's under-load row was measured twice during heavy browser use (37.9 and 36.5 ms) and once on a quiet machine (29.6 ms); the table uses the quiet run.
+
+### Combined loads
+
+PERFORMANCE.md asks for the most expensive pair. Of the workloads it names (project scan, project search, Python analysis and a LaTeX build), project search and the LaTeX build cost the most. The run combined them, and also the external tools loop with project search. Cells are p95 / max in milliseconds on the final binary, measured on a quiet machine.
+
+| Loads | Python edit | LaTeX edit | Switch | Peak tree PSS |
+| --- | ---: | ---: | ---: | ---: |
+| search + build | — | 22.0 / 36.5 | 28.5 / 32.0 | 141 MiB |
+| tools + search | 27.3 / 60.4 | 28.0 / 73.2 | 25.8 / 32.5 | 89 MiB |
+
+The first combined runs were far worse: typing p95 of 105 ms with tools and search, and 38–50 ms with search and a build, with pauses up to 361 ms. They led to the last three fixes below. Some of those runs overlapped a browser using one to two CPUs, so before-and-after pairs were repeated on the final binary, first under that load and then on the quiet machine. With the browser running, the final binary measured 27.5 / 90.9 and 28.3 / 74.9 ms with tools and search, and 21.9 / 33.7 ms with search and a build.
+
+## What the load runs found
+
+- **Ctrl+B during a build saved text typed after the key press.** A Ctrl+B during a build queued a rebuild, and the queued build saved the buffers when it started. Text typed meanwhile, even half a word, was written to disk without being asked for. The build load showed it: the next session opened a file with an `x` in it.
+  - The fix: Ctrl+B now saves the participating files at the key press, and the rebuild builds what is on disk.
+  - [`tests/latex.py queued_build`](../tests/latex.py) failed before the fix and passes now.
+- **Find in Files could crash STC.** The eight search threads share one GRegex. GLib 2.80 compiles the regex's JIT code at the first match, without a lock. Two threads making their first match together tripped an assertion in `enable_jit_with_match_options`, and STC aborted. The search load hit it once in about 200 case-insensitive searches. The crash report it left made the cause clear.
+  - The fix: the regex is now matched once before the threads start.
+  - The race could not be reproduced on purpose, so the fix is checked only by the absence of further aborts in about 3,000 searches since. The one later crash report, at quit, had another cause, described below.
+- **Find in Files stalled typing for 0.2–0.7 s.** A search of 50,000 small files finishes in about 50 ms. The first poll then got every result at once, and formatting and writing 50,000 result lines took 200–300 ms on the main thread. Starting the next search cleared the old results, which took another 90–110 ms, because Scintilla deleted 50,000 lines one by one.
+  - The fix has three parts:
+    1. Results are now written 600 files at a time, about 2.4 ms each at the median, in an idle callback that runs after input and painting.
+    2. A new search releases the old document instead of clearing it.
+    3. The search workers and the index scan run at nice +10.
+  - With these changes, typing p95 under the search load went from 211 ms to 22–26 ms, and the longest pause from 248 ms to 58 ms. With the last two fixes below, the final binary measured about 24 ms and 30 ms.
+- **A changing project folder cost 3–9 ms on the main thread each time.** The side bar re-read a changed folder on the main thread, even while hidden. The scan load changed the top of a 50,000-file project twice a second.
+  - The fix: folders are now listed on a pool thread, and only the merge, 0.4–1.2 ms, runs on the main thread.
+  - Typing p95 during the scan went from 22.7 to 18.2 ms, and the longest pause from 39 to 27 ms.
+- **Quitting during a search could crash.** The search's timer kept writing results after the window's widgets were destroyed. A combined run hit it.
+  - The fix: quitting now stops the search and its callbacks.
+  - [`tests/project.py quit_while_streaming`](../tests/project.py) quits three times while results stream. It failed without the fix and passes with it.
+- **Superseding a search waited for its workers.** A new search destroyed the previous one on the main thread, and the destructor joined its eight threads. At nice +10 under the tools load those threads could take a long time to notice the cancellation. Typing p95 with tools and search together was 105 ms with a 361 ms maximum.
+  - The fix: superseded searches are now destroyed on a detached thread, and a cancelled search is drained by polling instead of joining.
+- **Writing results competed with keys on a busy machine.** With every CPU busy, a 2–3 ms slice of results could take 10–30 ms of wall time, and keys waited behind it. Typing p95 with tools and search together was still 85–94 ms.
+  - The fix: while keys arrive, only the 40 ms timer writes results, one slice per tick. The idle continuation resumes 150 ms after the last key.
+  - Typing p95 fell to 27–28 ms, and with search and a build to 22 ms.
+
+Two costs remain:
+
+- **The terminal panel shares every frame.** With a program writing to stderr without pause, each frame paints the terminal's changed rows next to the editor: 7.5 ms per frame instead of 2.6 ms. Typing p95 rises to 21.7 ms, and tab switches take 25–28 ms instead of 14–17 ms. GTK 3 on X11 paints the whole window in one pass, so STC cannot keep VTE's repaint out of the editor's frame. Ordinary program output is far below this rate.
+- **Restarting Find in Files constantly is still felt.**
+  - Each search start spends 22 ms on average on the main thread (median 21 ms, p95 36 ms, at most 46 ms), mostly building the list of 50,000 paths, against 30–114 ms before the fix. The first frame after it repaints both columns.
+  - Typing p95 stays at about 24 ms when a 50,000-match search restarts every ten keys and results stream into the other column. Peak memory is 74 MiB.
+  - A user starting one search and then typing is not affected beyond the first key. While typing continues, results arrive at about 15,000 files a second instead of all at once.
+- **Quick open under a full CPU load is slower than Sublime's.** The p95 was 39.6 ms against 29.6 ms, as described above. Unloaded and under the io load it is 12.5 ms, against Sublime's 24.8 ms.
+
+## Workflow and correctness checks
+
+[`tests/beta.py`](../tests/beta.py) works only in a private home and prefix, never in `~/.local`:
+
+- **update_keeps_text** runs a full update cycle:
+  1. Installs the 0.5 release and quits it with unsaved text.
+  2. Installs 0.6 and checks that the text comes back.
+  3. Kills 0.6 with SIGKILL, rolls back to 0.5 with the installed `install.sh`, and checks that 0.5 recovers the text from 0.6's journal.
+  4. Rolls forward again, saves, uninstalls, and checks that the state folder is kept.
+- **restart_into_update** installs a second build while the first runs, then runs `stc chapter.tex` and checks the notice. After "STC: Restart" the process keeps its PID, runs the new executable and still holds the unsaved text.
+- **crash_guard** sends SIGSEGV while a 100 MB session restores. The report holds the signal. The next start names the report, skips the session and adds source lines. Two interrupted starts keep the journals, and the following start recovers them.
+- **newer_journal** keeps recovery data marked with a future format through two starts.
+- **corrupt_state** fills the settings, keymap, session and per-project state with garbage, plus a keymap line without a valid key. STC starts, reports them, keeps Ctrl+S and saves.
+- **full_disk** runs STC under a 1 MiB file-size limit with a 2 MiB file:
+  - The journal failure is reported, and the save fails with a message.
+  - The file is unchanged, and no temporary file is left.
+  - Ctrl+Q asks before quitting with unprotected text.
+- **personal_preset** merges the preset into a user's own settings and keys and checks F4, F6 and Ctrl+Shift+Y.
+
+Other checks:
+
+- **The installer** was also run by hand in a scratch home: install, update, status, rollback, pruning with a running build, and uninstall.
+- **[`tests/docs.py`](../tests/docs.py)** checks CONFIGURATION.md against the code: all 36 settings, 128 commands with their default keys, the environment variables and the installer options.
+- **New tests:**
+  - [`tests/latex.py queued_build`](../tests/latex.py) covers the queued-build save.
+  - [`tests/project.py quit_while_streaming`](../tests/project.py) covers quitting during a search.
+  - [unit.cpp](../tests/unit.cpp) covers journal formats.
+- **All suites** pass on the final binary: unit, docs, beta, LaTeX, editor, workflow, project, Python, stress, Wayland and frames.
+
+## Limits
+
+- **The beta week itself has not happened.** STC has passed its tests and benchmarks but has not yet been used for real work. [BETA.md](../docs/BETA.md) lists what to watch and how to back out.
+- **Update testing assumes a running build.**
+  - Restart from a `--new-instance` window is refused.
+  - A launch that arrives while the old process exits and the new one starts can open a second window. That race was not tested.
+  - Builds before 0.6 lack the format check. 0.5 reads 0.6's journals, as the update test shows, but would not keep a future format's files.
+  - The 0.4 reference binary reports itself as 0.3, so notices involving it would name the wrong version.
+- **Crash reports only point to code.**
+  - They hold addresses, the executable and the signal, and are symbolized with `addr2line` if it is installed.
+  - A crash on a worker thread uses that thread's ordinary stack, so a stack overflow there is not reported.
+- **Load measurement limits.**
+  - Every load ran under Xvfb, not Wayland.
+  - The cpu load gives every process the same priority as the editor, so absolute numbers depend on the CPU count (8 here).
+  - Several later runs overlapped heavy browser use on the reference laptop. They are named above and were repeated on a quiet machine.
+- **Not yet:** signed or system packages, update checks, keeping undo history across a restart, and a background index of file contents.
+
+## Next steps
+
+Use STC for a week on disposable copies, as BETA.md describes. Fix what the week turns up, reinstall with `./install.sh` and repeat the week. TexLab support, still open from milestone 5, would take about 3–4 days.
+
+## 0.6.1 window changes
+
+The first changes from beta use: a menu bar, a gear button at the bottom left, the side bar shown from the start and movable to the right, up to four groups as columns, rows or a 2×2 grid, a minimap, JetBrains Mono as the default font, and typing into an empty group to start a new file. [CONFIGURATION.md](../docs/CONFIGURATION.md#the-window) lists the choices, and [DESIGN.md](../docs/DESIGN.md#window-panes-and-minimap) explains how they are built.
+
+### Measurements
+
+Measured on 21 December 2026 on the reference laptop under the private Xvfb display. Final binary `3e8093753118`, run in alternation with the 0.6 final `1d716de462b7` in the same session. Both builds show the same fixture files. 0.6.1 also shows its menu bar, side bar placeholder and minimap, as a fresh install does. Times are in milliseconds.
+
+| Operation | n | 0.6.1 p50 | 0.6.1 p95 | 0.6 p50 | 0.6 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Launch Python, to first edit | 100 | 169.3–171.1 | 180.5–181.0 | 152.3–154.5 | 161.5–163.0 |
+| Launch LaTeX, to first edit | 100 | 169.8–171.2 | 179.4–184.2 | 150.2–151.1 | 155.8–158.9 |
+| Open 10 MiB Python, to first edit | 50 | 135.95 | 151.47 | 135.26 | 151.17 |
+| Open 10 MiB LaTeX, to first edit | 50 | 135.70 | 141.10 | 129.47 | 134.46 |
+| Quick open refinement | 100 | 10.61 | 12.20 | 10.29 | 11.50 |
+| Python edit | 2000 | 16.29 | 17.47–17.48 | 16.30–16.31 | 17.46–17.51 |
+| LaTeX edit | 2000 | 16.55–16.56 | 17.40–17.46 | 16.27–16.36 | 17.41–17.49 |
+| Tab switch | 200 | 12.74–12.90 | 14.86–14.89 | 13.35–13.76 | 15.23–15.34 |
+
+Ranges give two alternating runs per build. Under the cpu load, typing p95 was 19.2–19.3 ms against 0.6's 19.4–19.5 ms, and tab switches 16.3 ms p95 against 32.9 ms, though one run per build is not enough to call that difference real. Launch under the cpu load was 543–546 ms p95 against 520–521 ms. Idle, the editor's PSS was 30.6 MiB against 29.3 MiB, private 24.5 against 23.1 MiB, and both used no CPU. The peak PSS while editing the small files was 1.3–1.5 MiB higher.
+
+Launch is 17–20 ms slower at p50 and 18–25 ms at p95, still inside the 200 ms target. The first text appears 16–17 ms later (147–148 ms against 131 ms), and the first key after it takes 23 ms against 20 ms. STC's own trace puts its first frame about 11 ms later than 0.6's. About 7 ms of that is JetBrains Mono, whose glyphs fontconfig and Pango have not cached yet, and about 4 ms is the menu bar and gear. The other 5–6 ms seen from outside were not traced further. Opening a 10 MiB LaTeX file and typing at once is about 6 ms slower, because the minimap draws its first overview, styling the lines below the editor's view, in the idle time just before that key. Python files open at the same speed.
+
+### What the measurements changed
+
+The first version of these changes cost much more:
+
+| Cause | Cost | Fix |
+| --- | --- | --- |
+| Filling all ten menus before the first frame | ~11 ms of start-up | Filled one per 40 ms pass from 300 ms after the first frame, pausing while keys are typed |
+| The gear icon from the icon theme | ~30 ms of start-up | Drawn with Cairo; a ⚙ glyph would have cost ~5 ms |
+| The theme's `.heading` and `.note` classes on the side bar placeholder | ~18 ms of start-up | Own classes, `stc-heading` and `stc-note`; the theme's classes made GTK load another font |
+| Menu filling and the minimap's 9 ms view setup in the idle right after the first frame | First key after launch 48 ms against 20 | Menus wait as above; the bar minimap needs no setup |
+| The minimap as a second Scintilla view at 2 points | Tab switch p50 33 ms against 15; open-to-edit +20 ms | Bars drawn from the editor's style bytes, about 1 ms for a full overview |
+| Queueing a minimap redraw on a tab switch | The switch's frame took 18 ms instead of 11, so switches showed a frame late | The switch asks the frame clock for a frame instead, and the new document is attached after it |
+| Redrawing the whole bar minimap on every key | Typing p95 19.4 ms against 17.7 | Only the rows an edit touched are redrawn |
+
+### Checks
+
+All suites passed on the final binary: unit, docs (151 commands, 36 settings), window, beta, latex, editor, workflow, project, python, stress, wayland and frames. `tests/window.py` is new; [RUN.md](RUN.md) describes it. The final binary is kept as `.local/ref/stc-0.6.1-3e8093753118` for later comparisons, with `.local/ref/data` linking to the repo's `data` so that it finds JetBrains Mono.
+
+## 0.6.2 minimap marks
+
+The minimap now marks the selection as a block under its bars and find highlights as bars in the highlight colour. It underlines errors, warnings and notes in their colours with a square at the left edge of each line they touch. [DESIGN.md](../docs/DESIGN.md#window-panes-and-minimap) explains how.
+
+Measured on 21 December 2026 in alternation with the 0.6.1 final `3e8093753118`. Final binary `90527eb34209`. Times are in milliseconds.
+
+| Operation | n | 0.6.2 p50 | 0.6.2 p95 | 0.6.1 p50 | 0.6.1 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 2000 | 16.33–16.39 | 17.53–17.66 | 16.33–16.43 | 17.42–17.55 |
+| LaTeX edit | 2000 | 16.49–16.51 | 17.62–17.66 | 16.52 | 17.45–17.51 |
+| Tab switch | 200 | 12.99–13.12 | 14.68–14.73 | 12.51–12.71 | 14.68–15.04 |
+| Open 10 MiB Python, to first edit | 50 | 136.19 | 152.02 | 135.54 | 148.82 |
+| Open 10 MiB LaTeX, to first edit | 50 | 136.06 | 153.15 | 135.25 | 150.78 |
+
+The differences are within run-to-run noise. Typing moves the caret without selecting, so it redraws no extra rows. The peak PSS while editing was the same, 17.5 and 20.4–20.6 MiB. All suites passed on the final binary, including the new `marks` test in `tests/window.py`. The binary is kept as `.local/ref/stc-0.6.2-90527eb34209`.
+
+## 0.6.3 fixes from use
+
+Ten requests from daily use. The scrollbar now sits right of the minimap, at the window's edge. The side bar browses the disk (up, home and back to the project) and has a right-click menu instead of previewing on a right click. Menus stay readable under elementary's theme, a + button and a double click on the tab bar open new tabs, and About opens a dialog. The Layout menu lost its presets. New panes follow the Origami package and start with an empty tab. [DESIGN.md](../docs/DESIGN.md#window-panes-and-minimap) explains how.
+
+Measured on 21 December 2026 in alternation with the 0.6.2 final `90527eb34209`, while a video player used about half a CPU. Final binary `23f87e953df9`. Times are in milliseconds; ranges span the alternating runs.
+
+| Operation | n | 0.6.3 p50 | 0.6.3 p95 | 0.6.2 p50 | 0.6.2 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 4 runs | 16.35–16.52 | 18.11–18.47 | 16.36–16.45 | 17.86–18.67 |
+| LaTeX edit | 1000 per run, 4 runs | 16.47–16.53 | 17.86–18.26 | 16.46–16.51 | 18.01–18.59 |
+| Tab switch | 100 per run, 4 runs | 8.3–15.0 | 12.2–18.5 | 6.7–13.2 | 13.4–15.6 |
+| Open 10 MiB Python, to first edit | 50 | 133.20 | 152.28 | 132.44 | 146.58 |
+| Open 10 MiB LaTeX, to first edit | 50 | 133.79 | 146.30 | 130.82 | 142.89 |
+| Launch to first edit, Python | 50 per run, 2 runs | 177.12–177.74 | 203.34–205.70 | 175.02–177.42 | 193.16–198.68 |
+| Launch to first edit, LaTeX | 50 per run, 2 runs | 177.64–178.10 | 190.23–193.26 | 174.67–175.32 | 199.88–205.55 |
+
+The first measurement found launch 19 ms slower, all of it before the first frame. Bisecting the new widgets put it on the + button: its CSS set `font-size:15px`, and the extra font size cost Pango about 20 ms. That is the same trap as the side bar heading in 0.6.1. Without it the window is shown at the same time as in 0.6.2 (96 ms in STC's trace), and launch matches within noise. Tab switches are bimodal, about 6 or 13 ms depending on when the key lands in the frame cycle, and the four pairs overlap. STC's own key-to-paint trace over 90 switches per build gave 0.6.3 a p50 of 6.5 ms and p90 of 11.6 ms, against 7.5 and 12.7 ms for 0.6.2. Peak PSS while editing rose 0.3–0.4 MiB, to 15.6–15.7 and 18.6–18.8 MiB, for the scrollbars, buttons and side bar code. All suites passed on the final binary, including the new `panes`, `presets`, `tab_bar`, `folder_tree`, `about` and `menu_contrast` tests in `tests/window.py`. Typing is unchanged; its p95 is about 0.5 ms above earlier sessions in both builds because of the background load. The binary is kept as `.local/ref/stc-0.6.3-23f87e953df9`.
+
+## 0.6.4 fixes from use
+
+Seven requests from daily use. Escape closes the terminal or build panel, and Shift+Escape sends Escape to the program in the terminal. Tabs can be dragged within their bar, to another pane's bar or onto another pane's text. A tab with unsaved changes has an orange line along its bottom whether it is selected or not. The selected tab is lighter, and the + for a new tab is larger. Submenus such as View > Layout lost the light boxes behind their rows. [DESIGN.md](../docs/DESIGN.md#window-panes-and-minimap) explains the drag and drop and the CSS fix.
+
+The user's 0.6.3 crashed during a left click (SIGABRT in `free`). Debug symbols for ibus-gtk3 1.5.29 and GTK 3.24.41 resolved the report's frames to ibus's `button-press-event` hook, which clears a pending composition, freeing a stale `preedit_string`. A private `ibus-daemon` in the test session reproduced it every time: three quick pane splits, then clicks across the window, crash on the first round. Each split takes the views out of the window and puts them back, so Scintilla drops its input method context and makes a new one. ibus makes its context over D-Bus and keeps a reference until the reply, so a context dropped before the reply outlives the view's window. It then cannot find the widget to unhook and leaves a hook on freed memory. A third local Scintilla patch, [scintilla-im-client-window.patch](../patches/scintilla-im-client-window.patch), detaches the context from the window before releasing it. `tests/window.py ibus_click` fails on 0.6.3 and passes on 0.6.4. AddressSanitizer and UBSan builds found nothing in STC's own code across the window, workflow, project, Python, editor and LaTeX suites.
+
+Measured on 21 December 2026 in alternation with the 0.6.3 final `23f87e953df9`, starting at load average 1.2. Final binary `372f64567ad0`. Times are in milliseconds; ranges span the alternating runs.
+
+| Operation | n | 0.6.4 p50 | 0.6.4 p95 | 0.6.3 p50 | 0.6.3 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 3 runs | 16.51–16.57 | 17.43–17.55 | 16.49–16.53 | 17.47–17.52 |
+| LaTeX edit | 1000 per run, 3 runs | 16.23–16.26 | 17.40–17.42 | 16.22–16.25 | 17.39–17.41 |
+| Tab switch | 100 per run, 3 runs | 13.3–13.8 | 15.3–16.0 | 13.4–13.9 | 14.6–16.1 |
+| Open 10 MiB Python, to first edit | 50 | 136.95 | 152.85 | 136.41 | 149.78 |
+| Open 10 MiB LaTeX, to first edit | 50 | 137.88 | 153.54 | 136.18 | 154.25 |
+| Launch to first edit, Python | 50 per run, 2 runs | 169.13–170.04 | 176.63–176.90 | 169.65–170.87 | 176.51–179.17 |
+| Launch to first edit, LaTeX | 50 per run, 2 runs | 169.94–171.51 | 176.71–178.46 | 169.70–170.64 | 177.43–181.12 |
+
+Every operation matches 0.6.3 within the run-to-run spread. The + is drawn with Cairo rather than a larger font, which would have cost about 20 ms at launch as in 0.6.3. Peak PSS while editing is 17.6 and 20.6–20.7 MiB, against 17.4–17.6 and 20.5 MiB. All suites passed on the final binary, including the new `tab_drag`, `dirty_tab`, `escape_panel` and `ibus_click` tests and the submenu check in `menu_contrast`. The binary is kept as `.local/ref/stc-0.6.4-372f64567ad0`.
+
+## 0.6.5 REPL tabs
+
+F5 and Ctrl+F4 open editor tabs that follow the pythonREPL package, and the VTE terminal panel is gone. The interpreter order gained `python_venv_path` and a walk up to the nearest `.venv`. Escape now closes the build panel from the editor; in 0.6.4 it did so only while the panel had the keyboard. [DESIGN.md](../docs/DESIGN.md#language-services) explains the document model, the pipes and the environment.
+
+Measured on 21 December 2026 in alternation with the 0.6.4 final `372f64567ad0`, starting at load average 0.6. Final binary `23421a30621a`. Times are in milliseconds; ranges span the alternating runs.
+
+| Operation | n | 0.6.5 p50 | 0.6.5 p95 | 0.6.4 p50 | 0.6.4 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 3 runs | 16.52–16.54 | 17.46–17.60 | 16.52–16.58 | 17.38–17.65 |
+| LaTeX edit | 1000 per run, 3 runs | 16.24–16.47 | 17.40–17.66 | 16.29–16.35 | 17.40–17.52 |
+| Tab switch | 100 per run, 3 runs | 13.6–14.0 | 15.0–16.0 | 13.3–14.1 | 15.7–16.1 |
+| Open 10 MiB Python, to first edit | 50 | 136.81 | 149.25 | 137.57 | 149.39 |
+| Open 10 MiB LaTeX, to first edit | 50 | 137.76 | 153.78 | 138.51 | 153.52 |
+| Launch to first edit, Python | 50 per run, 2 runs | 169.25–170.28 | 175.48–176.39 | 169.18–170.46 | 176.64–179.66 |
+| Launch to first edit, LaTeX | 50 per run, 2 runs | 169.91–170.44 | 175.95–178.76 | 168.18–170.64 | 177.76–178.14 |
+| Python edit while a program floods its output | 1000 | 15.89 | 25.60 | 16.57 | 21.51 |
+| LaTeX edit while a program floods its output | 1000 | 15.86 | 24.78 | 16.56 | 20.86 |
+
+Everything but the flood matches 0.6.4. Under the flood p95 is about 4 ms higher and p99 about 8 ms (31.7–32.5 against 23.4–24.0), and peak PSS is 46–48 MiB against 28, since the tab keeps 6 MiB of output with its styles. The first build was much worse there, with a p99 of 70 ms. Timing the output path found that Scintilla's accessibility layer counted every inserted and deleted character in each view; the existing count patch now covers that too. Removing old output 512 KiB instead of 2 MiB at a time did the rest.
+
+All suites passed on the final binary, including the new `tests/repl.py`. The AddressSanitizer build found no memory errors; the memory limit in `output` fails there (497 MiB against 400), as that build holds on to freed memory. The binary is kept as `.local/ref/stc-0.6.5-23421a30621a`.
+
+## 0.6.6 Mariana, one settings file and definitions on hover
+
+Seven requests from daily use. The colours are Sublime's Mariana, down to parameters, calls, `self` and LaTeX braces. A dragged tab opens a space where it would land. Key bindings moved into `settings.ini`, which is highlighted like other INI files. Hovering over a name shows a card with its definition and links to it, also without a type checker. Tools in a project's `.venv` can be allowed with a click on the status bar or for good with `venv_tools=always`. Find in Files searches any folders and shows lines of context. [DESIGN.md](../docs/DESIGN.md) explains the highlighter, the slots, the card and the search.
+
+Measured on 21 December 2026 in alternation with the 0.6.5 final `23421a30621a`. The measured binary is `09bbe5352b5c`; the final one, `1137dc9367a1`, differs only in stopping four timers when STC quits. Times are in milliseconds; ranges span the alternating runs.
+
+| Operation | n | 0.6.6 p50 | 0.6.6 p95 | 0.6.5 p50 | 0.6.5 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 3 runs | 16.53–16.54 | 17.40–17.47 | 16.51–16.53 | 17.42–17.54 |
+| LaTeX edit | 1000 per run, 3 runs | 16.23–16.27 | 17.37–17.45 | 16.24–16.25 | 17.38–17.43 |
+| Tab switch | 100 per run, 3 runs | 13.6–13.8 | 15.2–15.4 | 13.6–13.8 | 14.3–15.3 |
+| Open 10 MiB Python, to first edit | 50 | 137.96 | 151.28 | 137.20 | 152.46 |
+| Open 10 MiB LaTeX, to first edit | 50 | 138.98 | 153.79 | 137.26 | 153.51 |
+| Launch to first edit, Python | 50 per run, 2 runs | 168.77–168.84 | 176.00–176.52 | 167.81–169.34 | 175.86–176.32 |
+| Launch to first edit, LaTeX | 50 per run, 2 runs | 169.89–171.08 | 175.48–178.07 | 168.98–169.66 | 176.85–181.93 |
+| Python edit while a program floods its output | 1000 | 15.89 | 25.29 | 15.92 | 25.35 |
+| LaTeX edit while a program floods its output | 1000 | 15.94 | 25.33 | 15.81 | 25.25 |
+
+These match 0.6.5 within the run-to-run spread. Two costs were found on the way. Mariana's italics made launch 10 ms slower, because Pango loads a second face, so they are applied 150 ms after the first frame. The finer highlighting makes the first jump to the end of a 10 MiB file, which styles all of it, about 90–110 ms slower for Python and 60 ms for LaTeX, from about 420 and 510 ms. Peak PSS while editing is 15.1–15.3 and 18.2–18.3 MiB, 0.4–0.6 MiB more.
+
+The new tests found that the hover card closed under the pointer and that the slot for a dragged tab closed if the pointer paused just after entering a bar. AddressSanitizer found that the delayed italics could reach a destroyed editor when STC was closed within 150 ms of its first frame; `tests/window.py quick_quit` fails without the fix. All were fixed before release. The binary is kept as `.local/ref/stc-0.6.6-1137dc9367a1`.
+
+## 0.6.7 Dropped files, word marks and an honest horizontal scrollbar
+
+Nine requests from daily use. Files dropped from a file manager open in the pane they are dropped on. The horizontal scrollbar ends at the widest line and hides when nothing is cut off. The minimap is darker behind its marks. Double-clicking a word marks its other occurrences in the text and the minimap. The side bar row under the pointer is lit, and hidden files can be left out. The palette and the hover card leave no outline behind on Wayland. The card no longer opens on the name in its own definition. Opening the settings adds those that an older file lacks, and tools in the environment named by `python_venv_path` run without asking. [DESIGN.md](../docs/DESIGN.md) explains the scrollbar, the marks, the shadow and the drops.
+
+Measured on 22 December 2026 in alternation with the 0.6.6 final `1137dc9367a1`. The final binary is `248046bcd4f5`. Launch was measured on `bb163757b550`, which differs only in when the widest-line scan starts. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.6.7 p50 | 0.6.7 p95 | 0.6.6 p50 | 0.6.6 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.33–16.38 | 17.89–18.23 | 16.35–16.40 | 17.83–17.87 |
+| LaTeX edit | 1000 per run, 2 runs | 16.35–16.38 | 17.86–18.27 | 16.45–16.46 | 17.66–17.89 |
+| Tab switch | 100 per run, 2 runs | 14.6–14.7 | 17.1–18.3 | 14.1–14.4 | 17.1 |
+| Open 10 MiB Python, to first edit | 50 per run, 4 runs | 133.9–135.9 | 146.3–154.2 | 134.1–137.5 | 149.2–152.9 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 4 runs | 132.6–138.0 | 153.0–159.4 | 130.9–136.6 | 148.7–157.0 |
+| Launch to first edit, Python | 50 per run, 2 runs | 176.75–176.98 | 186.73–189.42 | 176.78–177.76 | 185.94–215.25 |
+| Launch to first edit, LaTeX | 50 per run, 2 runs | 176.05–176.70 | 186.06–192.22 | 175.85–182.02 | 192.50–229.08 |
+
+Typing, opening and launch match 0.6.6. Tab switches were 0.2–0.9 ms slower at the median across the quiet runs, close to the spread between runs. A video player ran throughout, so all times are slower than in the 0.6.6 table. Runs from 08:44 to 08:54 were left out: other programs used about six cores then, and both versions were slowed. The loaded and idle tasks were not repeated.
+
+In `bb163757b550` the scan for the widest line started 60 ms after a file appeared, and in two of three comparisons opening looked 5–7 ms slower. The scan now waits 400 ms.
+
+The outline was reproduced in Weston with 0.6.6 before it was fixed: 110,725 bytes of the screen kept the shadow of the longer list. The new tests also found that the row was not lit when the pointer entered it with a single movement and that the scrollbar's range grew by one character per paint until the file was measured. The binary is kept as `.local/ref/stc-0.6.7-248046bcd4f5`.
+
+## 0.6.8 Folders, icons, change marks and saves that say why
+
+Ten requests from daily use. The minimap has the text's own background again. Panes left empty stay empty after a restart. The personal preset lists what it would change and asks first. Project > Add Folder to Project adds more folders to the side bar, whose button reads "Add Folder…" while there are none. Files and folders have the icons of Sublime's A File Icon, and CPU and memory use are shown at the bottom of the side bar. The dock and the menu recognise STC's window and icon. Lines that were added, modified or removed, compared with git's index, are marked beside the line numbers. Saving waits for a Ruff that is still starting and, if a file was not formatted, the status bar says why. Tools > Python can install ty and Ruff. [DESIGN.md](../docs/DESIGN.md) explains the marks, the folders and the icons.
+
+Measured on 22 December 2026 in alternation with the 0.6.7 final `248046bcd4f5`. The final binary is `cd9468d2ed7a`. Opening was measured on `e53b2a190c11`, which differs only in the wording of one message, and launch, typing and tab switches on `01312e64cfe4`, which also compares large texts for change marks sooner. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.6.8 p50 | 0.6.8 p95 | 0.6.7 p50 | 0.6.7 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.42–16.44 | 18.36–18.41 | 16.39–16.45 | 18.10–19.05 |
+| LaTeX edit | 1000 per run, 2 runs | 16.38–16.51 | 18.60–22.06 | 16.38–16.40 | 18.18–18.62 |
+| Tab switch | 100 per run, 2 runs | 7.6–11.3 | 19.6–21.3 | 10.6–11.4 | 14.8–21.2 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 130.0–130.6 | 148.1–151.4 | 128.5–132.2 | 145.6–158.5 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 128.2–131.5 | 141.6–156.2 | 130.1–132.5 | 151.5–161.7 |
+| Launch to first edit, no folder | 70 pairs | 180.1 | | 178.5 | |
+| Launch to first edit, folder of 32 files | 80 pairs | 232.4 | | 232.9 | |
+
+The medians match 0.6.7. For launch, the median of the paired differences was +0.5 ms without a folder and −1.4 ms with one. The machine was busy throughout, with a video player, a browser and at times a type checker, so p95 varies from run to run and small differences there cannot be told from noise.
+
+The first build, `0c0ad5a12ee0`, launched about 13 ms slower. Naming the window's icon made GTK load the whole icon theme, and the CPU and memory monitor was drawn right after the first frame. Both now wait. In `01312e64cfe4`, files were compared for change marks 150 ms after they appeared, which copies the text just as a 10 MiB file gets its first key; p95 for opening looked 5–20 ms higher in the first two runs. A second set did not confirm it, but texts over 1 MiB now wait half a second and until typing pauses.
+
+The new tests also found a GTK warning when a folder changed while STC was closing, already present in 0.6.7. It is fixed. All suites and the Wayland tests passed on the final binary, and an AddressSanitizer build of `e53b2a190c11` ran the window, project, editor and workflow suites without memory errors; the remaining suites ran on the AddressSanitizer build of an earlier 0.6.8. The binary is kept as `.local/ref/stc-0.6.8-cd9468d2ed7a`.
+
+## 0.6.9 Sorted imports, a Markdown page and a side bar that follows
+
+Eleven requests from daily use. The personal preset's keys and formatting on save are the defaults, and its command is gone. Saving a Python file also sorts its imports, which Ruff treats as a fix and not as formatting. Text taken into the find fields is no longer blurred by the desktop theme's shadow, and the current match in the text is readable while a find field has the focus. Find in Files is laid out as in Sublime Text, and its results have a minimap. The side bar follows the file being edited and has a font size of its own. Markdown is highlighted on the light page of MarkdownEditing. About shows STC's icon, and the text follows the selected row in the list of problems. [DESIGN.md](../docs/DESIGN.md) explains the import sorting, the Markdown styling and the shadow.
+
+Measured on 22 December 2026 in alternation with the 0.6.8 final `cd9468d2ed7a`. The final binary is `ea021821ce73`. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.6.9 p50 | 0.6.9 p95 | 0.6.8 p50 | 0.6.8 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.54–16.57 | 17.73–17.81 | 16.47–16.57 | 17.76–17.88 |
+| LaTeX edit | 1000 per run, 2 runs | 16.55–16.57 | 17.41–17.97 | 16.55–16.56 | 17.48–17.73 |
+| Tab switch | 100 per run, 2 runs | 13.9–14.5 | 16.2–16.9 | 13.2–14.0 | 15.9–16.9 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 137.5 | 152.0–153.1 | 136.1–137.6 | 152.1–153.6 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 139.2–139.3 | 154.3–155.6 | 134.3–139.5 | 154.5–155.8 |
+| Launch to first edit, no folder | 40 pairs | 141.8 | | 145.4 | |
+| Launch to first edit, folder of 32 files | 40 pairs | 211.2 | | 211.2 | |
+
+The differences are within the spread between runs. For launch, the median of the paired differences was −2.8 ms without a folder and +0.5 ms with one. In a 10 MiB Markdown file, 60 edits at the top took 16.4 ms at p95, and going to the end, which styles all of it, took about 0.3 s once.
+
+The new tests found that the processor and memory rows overlapped with a large side bar font, that code indented after a fence was still taken for part of the list above it, and that sorting imports accepted whatever action a server sent first. All were fixed before release. All suites and the Wayland tests passed on the final binary, and an AddressSanitizer build of the same source ran the window, project, editor, workflow and Python suites without memory errors. The binary is kept as `.local/ref/stc-0.6.9-ea021821ce73`.

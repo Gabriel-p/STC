@@ -1,0 +1,17 @@
+# Builds
+/build/
+/build-*/
+
+# Downloaded sources, local tools and reference binaries
+/.local/
+
+# Benchmark tools, generated files and raw results
+/bench/.tools/
+/bench/.work/
+/bench/fixtures/
+/bench/results/
+
+# Python
+__pycache__/
+.ruff_cache/
+.venv/

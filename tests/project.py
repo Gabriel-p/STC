@@ -1,0 +1,395 @@
+"""Milestone 3 workflows: project folders, Go to File, the side bar and Find in Files.
+
+The exit test is navigate_while_indexing: STC opens the 50,000-file fixture
+with a slowed scan, and the side bar, Go to File and typing are used before
+the index completes. find_and_cancel then starts, supersedes and cancels
+project searches while typing, and checks unsaved text is searched.
+"""
+
+import re
+import shutil
+import subprocess as sp
+import sys
+from pathlib import Path
+
+from editor import APP, CTRL, desktop, sleep, wait_for
+from workflow import ALT, SHIFT, configure, start, type_text
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+from display import wait_window  # noqa: E402
+
+FIXTURE = Path(__file__).resolve().parents[1] / "bench/fixtures/project"
+
+
+def latencies(text, since=0):
+    return [int(n) / 1000 for n in re.findall(r"edit us=(\d+)", text[since:])]
+
+
+def p95(values):
+    values = sorted(values)
+    return values[max(0, int(len(values) * 0.95 + 0.5) - 1)]
+
+
+def command(v, name):
+    """Runs a command through the command palette."""
+    v.key(CTRL, SHIFT, "p")
+    sleep(0.2)
+    type_text(v, name)
+    sleep(0.15)
+    v.key("Return")
+    sleep(0.2)
+
+
+def navigate_while_indexing(v, home):
+    configure(home)
+    shutil.copy(FIXTURE.parent / "source/small.py", home / "small.py")
+    # 500 folders at 40 ms each on four threads: about five seconds of scanning.
+    v.env["STC_SCAN_DELAY_US"] = "40000"
+    try:
+        with start(v, home, [FIXTURE, home / "small.py"], "small.py (project)", fresh=True) as app:
+            assert "index files=" not in app.text(), "the index finished before the test began"
+            sleep(0.4)  # Some folders are read.
+            # Go to File answers from the partial index.
+            v.key(CTRL, "p")
+            sleep(0.1)
+            type_text(v, "module")
+            app.wait("query=module")
+            partial = re.findall(r"palette us=(\d+) frame=\d+ rows=(\d+) query=module\n", app.text())
+            assert partial and int(partial[-1][1]) > 0, "no rows from the partial index"
+            v.key("Escape")
+            # Typing stays responsive while folders are read.
+            mark = len(app.text())
+            v.key(CTRL, "End")
+            for i in range(40):
+                v.key("x" if i % 2 == 0 else "BackSpace")
+                sleep(0.02)
+            sleep(0.2)
+            during = latencies(app.text(), mark)
+            # The side bar: open a folder from the keyboard and preview a file.
+            command(v, "focus side bar")
+            type_text(v, "unit000")  # The tree's type-ahead search.
+            sleep(0.2)
+            v.key("Return")
+            app.wait("tree fill rel=unit000 rows=100")
+            v.key("Down")
+            app.wait("preview module_000_40.py")
+            wait_window(v, "module_000_40.py")
+            indexing = "index files=" not in app.text()
+            app.wait("index files=50001 ", 30)
+            assert indexing, "the index finished before the side bar was used"
+            assert len(during) >= 30 and max(during) < 100, during
+            # A previewed file is replaced by the next preview.
+            v.key("Down")
+            app.wait("preview module_000_41.py")
+            sleep(0.3)
+            assert app.text().count("load module_000_40.py") == 1
+            # Complete index: the fixture's top hits, then Escape restores.
+            v.key(CTRL, "p")
+            sleep(0.1)
+            type_text(v, "probez")
+            app.wait("query=probez")
+            sleep(0.4)
+            wait_window(v, "probez_000_20.py")
+            v.key("Escape")
+            wait_window(v, "module_000_41.py")
+            v.key(CTRL, "p")
+            sleep(0.1)
+            type_text(v, "probeq:2")
+            app.wait("query=probeq:2")
+            v.key("Return")
+            wait_window(v, "probeq_000_00.py")
+            # Ignored and excluded files are not offered.
+            v.key(CTRL, "p")
+            sleep(0.1)
+            type_text(v, "ignored")
+            app.wait("rows=0 query=ignored")
+            v.key("Escape")
+            # Go to Symbol in the original file.
+            v.key(ALT, "1")
+            wait_window(v, "small.py")
+            v.key(CTRL, "r")
+            sleep(0.1)
+            type_text(v, "sample000003")
+            sleep(0.2)
+            v.key("Return")
+            app.wait("goto symbol line=")
+            line = re.findall(r"goto symbol line=(\d+)", app.text())[-1]
+            source = (home / "small.py").read_text().splitlines()
+            assert source[int(line) - 1].startswith("def sample_000003"), line
+            palette = [int(n) / 1000 for n in re.findall(r"palette us=(\d+)", app.text())]
+            print(
+                f"navigate_while_indexing: typing during scan p95 {p95(during):.1f} ms "
+                f"max {max(during):.1f} ms over {len(during)} keys; palette updates "
+                f"p95 {p95(palette):.1f} ms over {len(palette)}"
+            )
+    finally:
+        v.env.pop("STC_SCAN_DELAY_US", None)
+
+
+def find_and_cancel(v, home):
+    configure(home)
+    shutil.copy(FIXTURE.parent / "source/small.py", home / "small.py")
+    v.env["STC_SEARCH_DELAY_US"] = "800"  # About five seconds for 50,000 files on 8 threads.
+    try:
+        with start(v, home, [FIXTURE, home / "small.py"], "small.py (project)", fresh=True) as app:
+            app.wait("index files=50001 ", 20)
+            # A search superseded by the next one.
+            v.key(CTRL, SHIFT, "f")
+            sleep(0.2)
+            type_text(v, "VALUE")
+            v.key("Return")
+            app.wait("search started files=50001")
+            sleep(0.2)
+            v.key(CTRL, SHIFT, "f")
+            sleep(0.1)
+            v.key(CTRL, "a")
+            type_text(v, "probe")
+            v.key("Return")
+            app.wait("search superseded")
+            app.wait("search started files=50001", count=2)
+            # Typing in a file while the second search runs.
+            v.key(ALT, "1")
+            wait_window(v, "small.py")
+            mark = len(app.text())
+            v.key(CTRL, "End")
+            for i in range(40):
+                v.key("x" if i % 2 == 0 else "BackSpace")
+                sleep(0.02)
+            sleep(0.1)
+            running = "search done" not in app.text()[mark:]
+            during = latencies(app.text(), mark)
+            # Cancel it from the command palette.
+            command(v, "cancel find in files")
+            app.wait("search done")
+            done = re.findall(
+                r"search done files=(\d+) matches=(\d+) ms=(\d+) cancelled=(\d) searched=(\d+)", app.text()
+            )[-1]
+            assert 0 < int(done[4]) < 50001, done
+            assert running, "the search ended before typing finished"
+            assert done[3] == "1", done
+            assert len(during) >= 30 and max(during) < 100, during
+            # A full search, without the delay, finds the 40 probe files.
+            v.env.pop("STC_SEARCH_DELAY_US", None)
+        with start(v, home, [FIXTURE, home / "small.py"], "small.py (project)", fresh=True) as app:
+            app.wait("index files=50001 ", 20)
+            v.key(CTRL, SHIFT, "f")
+            sleep(0.2)
+            type_text(v, "VALUE")
+            v.key("Return")
+            app.wait("search done")
+            full = re.findall(r"search done files=(\d+) matches=(\d+) ms=(\d+)", app.text())[-1]
+            assert full[:2] == ("50000", "50000"), full
+            # F6 opens the first result with the match selected.
+            v.key("F6")
+            wait_window(v, "module_000_40.py")
+            # Unsaved text is searched instead of the file on disk.
+            type_text(v, "UNSAVEDTOKEN ")
+            v.key(CTRL, SHIFT, "f")
+            sleep(0.1)
+            v.key(CTRL, "a")
+            type_text(v, "UNSAVEDTOKEN")
+            v.key("Return")
+            app.wait("search done", count=2)
+            unsaved = re.findall(r"search done files=(\d+) matches=(\d+)", app.text())[-1]
+            assert unsaved == ("1", "1"), unsaved
+            print(
+                f"find_and_cancel: full search {full[2]} ms; typing during a search p95 "
+                f"{p95(during):.1f} ms max {max(during):.1f} ms; cancelled after "
+                f"{done[4]} of 50,001 files"
+            )
+    finally:
+        v.env.pop("STC_SEARCH_DELAY_US", None)
+
+
+def ignore_rules_and_tree(v, home):
+    configure(home)
+    proj = home / "proj"
+    shutil.rmtree(proj, ignore_errors=True)
+    (proj / "src/sub").mkdir(parents=True)
+    (proj / "build").mkdir()
+    (proj / ".git").mkdir()
+    (proj / ".gitignore").write_text("build/\n*.tmp\n")
+    (proj / "src/.gitignore").write_text("!keep.tmp\n")
+    (proj / "src/app.py").write_text("def main():\n    return 1\n")
+    (proj / "src/keep.tmp").write_text("kept\n")
+    (proj / "src/drop.tmp").write_text("dropped\n")
+    (proj / "src/sub/deep.tex").write_text("\\section{Deep}\n")
+    (proj / "build/out.py").write_text("generated\n")
+    (proj / ".git/HEAD").write_text("ref\n")
+    (proj / "paper.aux").write_text("aux\n")
+    (proj / "fig.pdf").write_bytes(b"%PDF-1.4\x00")
+    (proj / "loop").symlink_to(".")
+    (proj / "again").symlink_to("src")
+    with start(v, home, [proj, proj / "src/app.py"], "app.py (proj)", fresh=True) as app:
+        # .gitignore, src/.gitignore, app.py, keep.tmp and deep.tex, once.
+        app.wait("index files=5 ")
+        # The tree hides excluded files and shows ignored ones dimmed.
+        app.wait("tree fill rel= rows=6")  # again, build, loop, src, .gitignore, fig.pdf
+        v.key(CTRL, "p")
+        sleep(0.1)
+        type_text(v, "deep")
+        app.wait("rows=1 query=deep")
+        v.key("Return")
+        wait_window(v, "deep.tex")
+        # A file created outside STC appears in the tree and in Go to File.
+        command(v, "reveal in side bar")
+        app.wait("tree fill rel=src rows=")
+        before = app.text().count("tree refresh rel=src ")
+        (proj / "src/fresh.py").write_text("x = 1\n")
+        wait_for(lambda: app.text().count("tree refresh rel=src ") > before, "no tree refresh", 6)
+        app.wait("index files=6 ", 8)
+        v.key(CTRL, "p")
+        sleep(0.1)
+        type_text(v, "fresh")
+        app.wait("rows=1 query=fresh")
+        v.key("Escape")
+        # CLI reuse: a folder and a file:line go to the running instance.
+        other = home / "other"
+        other.mkdir(exist_ok=True)
+        (other / "notes.py").write_text("a = 1\nb = 2\nc = 3\n")
+        sp.run([APP, other], env=v.env, cwd=home, timeout=10, check=True)
+        wait_window(v, "(other)")
+        app.wait("index files=1 ")
+        sp.run([APP, str(other / "notes.py") + ":3"], env=v.env, cwd=home, timeout=10, check=True)
+        wait_window(v, "notes.py (other)")
+        print("ignore_rules_and_tree: ignore rules, symlinks, live tree and CLI reuse")
+
+
+def replace_with_recheck(v, home):
+    configure(home)
+    proj = home / "rep"
+    shutil.rmtree(proj, ignore_errors=True)
+    proj.mkdir()
+    (proj / "a.py").write_text("foo = 1\nfoo()\n")
+    (proj / "b.py").write_text("x = foo\n")
+    (proj / "c.py").write_text("unrelated\n")
+    with start(v, home, [proj, proj / "c.py"], "c.py (rep)", fresh=True) as app:
+        app.wait("index files=3 ")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        type_text(v, "foo")
+        v.key("Tab")
+        v.key("Tab")
+        type_text(v, "bar")
+        v.key("Return")  # Replace: searches first, then asks.
+        app.wait("search done files=2 matches=3")
+        app.wait("dialog Replace 3 matches in 2 files?")
+        v.key("Escape")  # Cancel the first time.
+        app.wait("answer 0")
+        # The file changes on disk after the search: its match is rechecked.
+        (proj / "b.py").write_text("x = qux\n")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        v.key("Tab")
+        v.key("Tab")
+        v.key("Return")
+        app.wait("dialog Replace 3 matches in 2 files?", count=2)
+        v.key(ALT, "r")
+        app.wait("replaced 2 skipped=1")
+        command(v, "save all")
+        wait_for(lambda: (proj / "a.py").read_text() == "bar = 1\nbar()\n", "a.py not replaced", 6)
+        assert (proj / "b.py").read_text() == "x = qux\n"
+        assert (proj / "c.py").read_text() == "unrelated\n"
+        print("replace_with_recheck: replaced 2, skipped the changed match")
+
+
+def search_folders(v, home):
+    """Where takes folders outside the project, several at once, with globs; context lines surround matches."""
+    configure(home)
+    proj, one, two = home / "proj", home / "one", home / "two words"
+    for d in (proj / "src", one / "deep", two):
+        d.mkdir(parents=True, exist_ok=True)
+    (proj / "src/p.py").write_text("needle = 0\n")
+    (one / "deep/a.py").write_text("".join(f"line {i}\n" for i in range(10)) + "needle = 1\nafter\n")
+    (one / "a.txt").write_text("needle in text\n")
+    (one / "a.log").write_text("needle in a log\n")
+    (one / ".gitignore").write_text("*.log\n")
+    (two / "b.py").write_text("needle = 2\n")
+
+    def search(where, count, context=False):
+        done = app.text().count("search done")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        v.key(CTRL, "a")
+        type_text(v, "needle")
+        v.key("Tab")
+        v.key(CTRL, "a")
+        type_text(v, where) if where else v.key("BackSpace")
+        v.key("Return")
+        wait_for(lambda: app.text().count("search done") > done, lambda: f"no search in {where}:\n{app.text()[-1500:]}", 10)
+        got = re.findall(r"search done files=(\d+) matches=(\d+)", app.text())[-1]
+        assert got == (str(count), str(count)), (where, got)
+
+    with start(v, home, [proj, proj / "src/p.py"], "p.py", fresh=True) as app:
+        app.wait("index files=")
+        search("", 1)
+        search("~/one", 2)  # Its own .gitignore hides the log.
+        search("~/one/, *.py", 1)
+        search(f"{one}, ~/two words/, *.py", 2)
+        search(f"~/two words, <open folders>", 2)
+        search("src/", 1)
+        search(f"{proj}/src", 1)
+        search("<current file>", 1)
+        done = app.text().count("search done")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        v.key("Tab")
+        v.key(CTRL, "a")
+        type_text(v, "~/none")
+        v.key("Return")
+        app.wait("message Find in Files: there is no ~/none.")
+        assert app.text().count("search done") == done
+        # The results of an outside folder open from the results tab, and F6 skips context lines.
+        v.key("Escape")
+        search("~/one/deep", 1)
+        v.key("F6")
+        wait_window(v, "a.py")
+        app.wait("load a.py")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.3)
+        # The button with three lines adds the lines around each match; they are not matches.
+        v.click(141, 487)
+        search("~/one/deep, <project>", 2)
+        v.click(370, 45)
+        sleep(0.2)
+        text = app.clipboard().decode()
+        assert "10   line 9\n" in text and "12   after\n" in text and "line 7" not in text, text
+        assert "11:  needle = 1\n" in text and "1:  needle = 0\n" in text, text
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    print("search_folders: outside, several, mixed with globs, missing", flush=True)
+
+
+def quit_while_streaming(v, home):
+    """Quitting while Find in Files results are still being written exits cleanly."""
+    configure(home)
+    shutil.copy(FIXTURE.parent / "source/small.py", home / "small.py")
+    for attempt in range(3):
+        with start(v, home, [FIXTURE, home / "small.py"], "small.py (project)", fresh=True) as app:
+            app.wait("index files=50001 ", 20)
+            v.key(CTRL, SHIFT, "f")
+            sleep(0.2)
+            type_text(v, "VALUE")
+            v.key("Return")
+            app.wait("search started files=50001")
+            sleep(0.05 * attempt)
+            v.key(CTRL, "q")
+            code = app.process.wait(timeout=10)
+            assert code == 0, f"exit {code}:\n" + app.text()[-1500:]
+    crashes = home / ".local/state/stc/crashes"
+    assert not crashes.exists() or not any(crashes.iterdir()), list(crashes.iterdir())
+
+
+def run():
+    with desktop() as (v, home):
+        v.env.update(STC_TRACE="1")
+        tests = (ignore_rules_and_tree, replace_with_recheck, navigate_while_indexing, find_and_cancel, search_folders,
+                 quit_while_streaming)
+        for test in tests:
+            if not sys.argv[1:] or test.__name__ in sys.argv[1:]:
+                test(v, home)
+    print("Project tests passed")
+
+
+if __name__ == "__main__":
+    run()

@@ -1,0 +1,1474 @@
+#include "app/process.hpp"
+#include "app/window.hpp"
+#include "theme.hpp"
+
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <set>
+#include <utility>
+#include <ILoader.h>
+
+namespace stc {
+
+extern const gint64 process_started;
+
+namespace {
+// Colours are named in theme.hpp.
+const char *css = R"(
+  #buffer, #buffer scrollbar, #buffer trough, #buffer contents {background:@canvas; border:none;}
+  #buffer slider {background:@bar; border: 2px solid @canvas; border-radius:5px;}
+  #buffer slider:hover {background:@bar_hover;}
+  #buffer.light, #buffer.light scrollbar, #buffer.light trough, #buffer.light contents, #vbar.light, #vbar.light trough {background:@page_light;}
+  #buffer.light slider, #vbar.light slider {background:@page_bar; border-color:@page_light;}
+  #buffer.light slider:hover, #vbar.light slider:hover, #vbar.light slider:active {background:@page_bar_hover;}
+  #vbar.light, #minimap.light {border-left-color:@page_edge;}
+  #tabbar {background:@strip;}
+  #tabs {background:@strip; min-height:34px; padding-top:3px;}
+  #newtab {color:@soft; background:none; border:none; box-shadow:none; text-shadow:none; -gtk-icon-shadow:none;
+      padding:0 6px; margin:0 4px; min-height:28px; min-width:30px; border-radius:4px;}
+  #newtab:hover {background:@strip_hover; color:@white;}
+  #vbar, #vbar trough {background:@canvas; border:none; box-shadow:none;}
+  #vbar {border-left:1px solid @line_soft;}
+  #vbar slider {background:@bar; border:2px solid @canvas; border-radius:5px; min-width:6px; min-height:24px;}
+  #vbar slider:hover, #vbar slider:active {background:@bar_hover;}
+  #tabs scrollbar {opacity:0; min-height:0;}
+  #tab, #tab-active, #tab-current {color:@soft; border-right:1px solid @strip_line; min-height:34px;
+      border-radius:5px 5px 0 0;}
+  #tab:hover {background:@strip_hover; color:@white;}
+  #tab-active {background:@accent; color:@white; border-right-color:transparent;}
+  #tab-current {background:@strip_current; color:@white; box-shadow: inset 0 -2px @blue;}
+  #tab.dirty {box-shadow: inset 0 -3px @orange;}
+  #tab-active.dirty {box-shadow: inset 0 -3px @orange;}
+  #tab-current.dirty {box-shadow: inset 0 -3px @orange;}
+  #tab-slot {background:alpha(@accent_bright,0.28); border-radius:5px 5px 0 0; box-shadow: inset 0 0 0 1px alpha(@accent_bright,0.75);}
+  #close {color:@soft; background:none; border:none; box-shadow:none; text-shadow:none;
+      -gtk-icon-shadow:none; padding:0 6px; min-height:22px; min-width:14px; border-radius:4px;}
+  #close:hover {background:alpha(@white,0.18); color:@white;}
+  #bottom {background:@chrome; color:@soft; padding:5px 12px; border-top:1px solid @line;}
+  #mode {color:@accent_bright;}
+  #findbar {background:@chrome; color:@ink; padding:6px 10px; border-top:1px solid @line;}
+  #findbar entry {background:@field; color:@white; border:1px solid @strip; box-shadow:none;
+      min-height:26px; caret-color:@orange;}
+  #findbar entry:focus {background:@hover; border-color:@accent;}
+  #findbar button {color:@ink; background:@raised; border:none; box-shadow:none; text-shadow:none;
+      -gtk-icon-shadow:none; border-radius:5px; min-height:26px; padding:0 9px;}
+  #findbar button:hover {background:@strip;}
+  #findbar button:checked {background:@accent_low; color:@white;}
+  /* Desktop themes draw a light shadow behind selected text, which here
+     looks like the text twice. */
+  #findbar entry, #palette entry {text-shadow:none; -gtk-icon-shadow:none;}
+  #findbar entry selection, #findbar entry:focus selection, #palette entry selection, #palette entry:focus selection {
+      background-color:@accent_low; background-image:none; color:@white; text-shadow:none;}
+  #findcount {color:@grey; padding:0 6px;}
+  #palette {background:@chrome; border:1px solid @strip; border-radius:6px; padding:6px;
+      box-shadow:0 8px 24px rgba(0,0,0,0.45);}
+  #palette entry {background:@field; color:@white; border:1px solid @strip; box-shadow:none;
+      min-height:30px; caret-color:@orange;}
+  #palette list, #palette row {background:@chrome; color:@ink;}
+  #palette row:selected {background:@strip; color:@white;}
+  #palette .hint {color:@faint;}
+  #palette .match {color:@accent_bright;}
+  paned > separator {background:@line; min-width:1px;}
+  #sidebar, #sidebar .view {background:@sidebar; color:@soft;}
+  #sidebar .view:selected {background:@field; color:@white;}
+  #sidebar .view.expander {color:@faint;}
+  #sidebar scrollbar, #sidebar trough {background:@sidebar; border:none;}
+  #sidebar slider {background:@strip; border:2px solid @sidebar; border-radius:5px;}
+  label.transient {font-style:italic;}
+  #pylabel label {color:@grey;}
+  #pylabel:hover label {color:@white;}
+  #panel-bar {background:@chrome; color:@soft; padding:3px 12px; border-top:1px solid @line;}
+  #panel-hint {color:@faint;}
+  #completion frame {border:1px solid @strip;}
+  #completion treeview {background:@chrome; color:@ink;}
+  #completion treeview:selected {background:@strip; color:@white;}
+  #menubar {background:@chrome; color:@soft; border-bottom:1px solid @line; padding:0 4px; box-shadow:none;}
+  #menubar > menuitem {padding:4px 9px; color:@soft;}
+  #menubar > menuitem:hover {background:@strip; color:@white;}
+  menu, .menu, .context-menu {background:@chrome; color:@ink; border:1px solid @strip; padding:4px 0;}
+  menu menuitem {padding:4px 12px; min-height:20px; color:@ink; background:none; text-shadow:none;}
+  menu menuitem label, menu menuitem accellabel {color:@ink; text-shadow:none;}
+  menu menuitem:hover {background:@strip; color:@white;}
+  menu menuitem:hover > label, menu menuitem:hover > box > label {color:@white;}
+  menu menuitem:disabled, menu menuitem:disabled > label, menu menuitem:disabled > box > label {color:@dim;}
+  menu separator, menu menuitem.separator {background:@hover; background-image:none; border:none; box-shadow:none;
+      margin:4px 0; min-height:1px; padding:0;}
+  menu check, menu radio {color:@accent_bright; background-color:@field; border:1px solid @dim; box-shadow:none;
+      -gtk-icon-shadow:none; min-width:14px; min-height:14px;}
+  menu check {border-radius:3px; -gtk-icon-source:none;}
+  menu check:checked {-gtk-icon-source:-gtk-icontheme("object-select-symbolic");}
+  menu radio {border-radius:7px; -gtk-icon-source:none;}
+  menu radio:checked {-gtk-icon-source:-gtk-icontheme("media-record-symbolic");}
+  menu arrow {color:@faint;}
+  menu .accel, menu label.accel, menu menuitem label.accel {color:@faint;}
+  menu menuitem:hover > box > label.accel {color:@soft;}
+  #gear {color:@grey; background:none; border:none; box-shadow:none; padding:0 4px; margin:-3px 0 -3px -8px;
+      min-height:20px; min-width:20px; -gtk-icon-shadow:none;}
+  #gear:hover {color:@white; background:@hover;}
+  #minimap {border-left:1px solid @line_soft;}
+  #hover {background:@chrome; border:1px solid @strip; border-radius:4px; box-shadow:0 4px 14px rgba(0,0,0,0.4);}
+  #hover-text {padding:9px 12px;}
+  #hover-problem {color:@orange;}
+  #hover-docs {color:@soft;}
+  #hover separator {background:@strip; min-height:1px;}
+  #hover-links {padding:3px 6px; border-top:1px solid @strip;}
+  #hover-link {color:@link; background:none; border:none; box-shadow:none; text-shadow:none; padding:3px 7px; min-height:0;}
+  #hover-link:hover {color:@white; background:@strip;}
+  #hover-note {color:@faint; margin-left:8px;}
+  #sidebar-empty {padding:10px 12px;}
+  #tree-head {padding:6px 4px 4px 12px;}
+  #tree-head .stc-heading {color:@soft;}
+  #tree-button {color:@faint; background:none; border:none; box-shadow:none; -gtk-icon-shadow:none;
+      padding:2px 4px; min-height:0; min-width:0; border-radius:4px;}
+  #tree-button:hover {background:@field; color:@white;}
+  #tree-button:disabled {color:@hover;}
+  #sidebar-empty .stc-heading {color:@soft; margin-top:6px;}
+  #sidebar-empty .stc-note {color:@grey;}
+  #open-folder {color:@white; background:@accent_low; border:none; box-shadow:none; text-shadow:none; border-radius:5px;
+      padding:4px 10px;}
+  #open-folder:hover {background:@accent;}
+  #sidebar-empty button.recent {color:@soft; padding:2px 4px; border:none; box-shadow:none; background:none;}
+  #sidebar-empty button.recent:hover {background:@field; color:@white;}
+)";
+
+std::string style_sheet() {
+    static constexpr std::pair<const char *, unsigned> names[] = {
+        {"ink", theme::ink}, {"canvas", theme::canvas}, {"white", theme::white}, {"blue", theme::blue},
+        {"grey", theme::grey}, {"orange", theme::orange}, {"link", theme::link}, {"chrome", theme::chrome}, {"sidebar", theme::sidebar},
+        {"strip", theme::strip}, {"strip_hover", theme::strip_hover}, {"strip_line", theme::strip_line},
+        {"strip_current", theme::strip_current}, {"raised", theme::raised}, {"field", theme::field},
+        {"hover", theme::hover}, {"line", theme::line}, {"line_soft", theme::line_soft}, {"bar", theme::bar},
+        {"bar_hover", theme::bar_hover}, {"accent", theme::accent}, {"accent_low", theme::accent_low},
+        {"accent_bright", theme::accent_bright}, {"soft", theme::soft}, {"faint", theme::faint}, {"dim", theme::dim},
+        {"page_light", theme::light_page.back}, {"page_bar", 0xb8b8b8}, {"page_bar_hover", 0x989898}, {"page_edge", 0xd6d6d6}};
+    std::string out;
+    for (const auto &[name, value] : names) {
+        char line[64];
+        std::snprintf(line, sizeof line, "@define-color %s #%06x;\n", name, value);
+        out += line;
+    }
+    return out + "@define-color placeholder_text_color @faint;\n" + css;
+}
+
+GtkWidget *label(GtkWidget *box, const char *name, const char *value, bool expand = false) {
+    auto *w = gtk_label_new(value);
+    gtk_widget_set_name(w, name);
+    gtk_label_set_xalign(GTK_LABEL(w), 0);
+    if (expand) gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start(GTK_BOX(box), w, expand, expand, 0);
+    return w;
+}
+
+void set_name(GtkWidget *w, const char *name) {
+    if (std::string_view(gtk_widget_get_name(w)) != name) gtk_widget_set_name(w, name);
+}
+
+void set_text(GtkWidget *w, const std::string &text) {
+    if (text != gtk_label_get_text(GTK_LABEL(w))) gtk_label_set_text(GTK_LABEL(w), text.c_str());
+}
+
+fs::path env_dir(const char *variable, const char *fallback) {
+    if (const char *value = g_getenv(variable); value && *value) return value;
+    return fs::path(fallback) / "stc";
+}
+}  // namespace
+
+Buffer::~Buffer() {
+    if (doc) reinterpret_cast<Scintilla::IDocumentEditable *>(doc)->Release();
+}
+
+std::string Buffer::name() const {
+    if (!label.empty()) return label;
+    if (!path.empty()) return path.filename().string();
+    return untitled > 1 ? "untitled " + std::to_string(untitled) : "untitled";
+}
+
+Window::Window(GtkApplication *application, bool with_files, bool new_instance) : app(application) {
+    trace = g_getenv("STC_TRACE");
+    force_plain = g_getenv("STC_PLAIN");
+    force_wrap = g_getenv("STC_WRAP");
+    if (trace) std::fprintf(stderr, "gtk_us=%ld\n", long(g_get_monotonic_time() - process_started));
+    config_dir = env_dir("STC_CONFIG_DIR", g_get_user_config_dir());
+    state_dir = env_dir("STC_STATE_DIR", g_get_user_state_dir());
+    if (const std::string note = Keymap::move_into_settings(config_dir); !note.empty()) startup_notes.push_back(note);
+    settings.load(config_dir / "settings.ini");
+    keymap.load(config_dir / "settings.ini");
+    session_enabled = !new_instance;
+    register_commands();
+
+    fonts_ready();
+    window = gtk_application_window_new(app);
+    gtk_window_set_default_size(GTK_WINDOW(window), 800, 600);
+    gtk_window_set_title(GTK_WINDOW(window), "STC");
+    auto *provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(provider, style_sheet().c_str(), -1, nullptr);
+    gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window),
+        GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+
+    auto *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_container_add(GTK_CONTAINER(window), outer);
+    build_menu();
+    gtk_box_pack_start(GTK_BOX(outer), menubar, false, false, 0);
+    overlay = gtk_overlay_new();
+    gtk_box_pack_start(GTK_BOX(outer), overlay, true, true, 0);
+    file_drop_target(overlay);
+    auto *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_container_add(GTK_CONTAINER(overlay), body);
+    // The side bar sits left or right of the editor groups.
+    side_paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    // The build panel, created on demand, goes below the editors.
+    body_paned = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
+    gtk_paned_pack1(GTK_PANED(body_paned), side_paned, true, false);
+    gtk_box_pack_start(GTK_BOX(body), body_paned, true, true, 0);
+    groups_area = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    build_sidebar_frame();
+    g_object_ref_sink(util.widget);
+    blank = util.send(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT);
+    util.send(SCI_SETDOCPOINTER, 0, blank);
+    util.send(SCI_SETREADONLY, 1);
+    util.send(SCI_SETUNDOCOLLECTION, 0);
+    // Edits made through the utility view still reach the language servers.
+    g_signal_connect(util.widget, SCINTILLA_NOTIFY, callback([](GtkWidget *, gint, SCNotification *n, Window *w) {
+        if (w->util_buffer && n->nmhdr.code == SCN_MODIFIED &&
+            (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT))) {
+            ++w->util_buffer->revision;
+            if (w->util_buffer->workspace) w->lsp_record(w->util_buffer, w->util, n);
+            else w->shift_positions(w->util_buffer, n);
+        }
+    }), this);
+    panes = std::make_unique<Pane>();
+    panes->group = &ensure_group(0);
+    build_layout();
+
+    body_box = body;
+    auto *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 17);
+    gtk_widget_set_name(bottom, "bottom");
+    gtk_box_pack_start(GTK_BOX(body), bottom, false, false, 0);
+    // The settings button, at the bottom left as in T3 Code and VS Code.
+    // Drawn, not an icon or a glyph: the icon theme and its SVG cost the first
+    // frame about 30 ms, and a symbol font about 5 ms.
+    gear = gtk_button_new();
+    auto *cog = gtk_drawing_area_new();
+    gtk_widget_set_size_request(cog, 16, 16);
+    gtk_container_add(GTK_CONTAINER(gear), cog);
+    g_signal_connect(cog, "draw", callback([](GtkWidget *w, cairo_t *cr, gpointer) -> gboolean {
+        GdkRGBA color;
+        gtk_style_context_get_color(gtk_widget_get_style_context(w), gtk_widget_get_state_flags(w), &color);
+        gdk_cairo_set_source_rgba(cr, &color);
+        const double cx = gtk_widget_get_allocated_width(w) / 2.0, cy = gtk_widget_get_allocated_height(w) / 2.0;
+        // Eight teeth around a ring.
+        for (int i = 0; i < 8; ++i) {
+            const double a = i * G_PI / 4;
+            cairo_save(cr);
+            cairo_translate(cr, cx, cy);
+            cairo_rotate(cr, a);
+            cairo_rectangle(cr, -1.6, -7.5, 3.2, 4);
+            cairo_restore(cr);
+        }
+        cairo_fill(cr);
+        cairo_set_line_width(cr, 2.6);
+        cairo_arc(cr, cx, cy, 4.2, 0, 2 * G_PI);
+        cairo_stroke(cr);
+        return false;
+    }), nullptr);
+    gtk_widget_set_name(gear, "gear");
+    gtk_widget_set_tooltip_text(gear, "Settings and view");
+    gtk_widget_set_focus_on_click(gear, false);
+    gtk_button_set_relief(GTK_BUTTON(gear), GTK_RELIEF_NONE);
+    gtk_box_pack_start(GTK_BOX(bottom), gear, false, false, 0);
+    g_signal_connect(gear, "clicked", callback([](GtkButton *, Window *w) { w->popup_gear(); }), this);
+    mode = label(bottom, "mode", "Plain text");
+    python_label = gtk_event_box_new();
+    gtk_widget_set_name(python_label, "pylabel");
+    auto *python_text = gtk_label_new("");
+    gtk_widget_show(python_text);
+    gtk_container_add(GTK_CONTAINER(python_label), python_text);
+    gtk_widget_set_no_show_all(python_label, true);
+    gtk_box_pack_start(GTK_BOX(bottom), python_label, false, false, 0);
+    g_signal_connect(python_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
+        w->choose_interpreter();
+        return true;
+    }), this);
+    latex_label = gtk_event_box_new();
+    gtk_widget_set_name(latex_label, "pylabel");
+    auto *latex_text = gtk_label_new("");
+    gtk_widget_show(latex_text);
+    gtk_container_add(GTK_CONTAINER(latex_label), latex_text);
+    gtk_widget_set_no_show_all(latex_label, true);
+    gtk_box_pack_start(GTK_BOX(bottom), latex_label, false, false, 0);
+    g_signal_connect(latex_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
+        w->toggle_build_panel();
+        return true;
+    }), this);
+    status = label(bottom, "status", "Ctrl+Shift+P  Commands     Ctrl+P  Go to file", true);
+    indent_label = label(bottom, "indent", "");
+    position = label(bottom, "position", "");
+    encoding = label(bottom, "encoding", "UTF-8");
+    eol_label = label(bottom, "eol", "LF");
+
+    g_signal_connect(window, "delete-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
+        w->request_quit(false);
+        return true;
+    }), this);
+    g_signal_connect(window, "key-press-event", callback([](GtkWidget *, GdkEventKey *ev, Window *w) -> gboolean {
+        return w->key(ev);
+    }), this);
+    g_signal_connect(window, "focus-in-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
+        w->check_disk();
+        w->maybe_rescan();
+        w->schedule_changes(true);  // Another program may have committed.
+        return false;
+    }), this);
+
+    journal = std::make_unique<Journal>(state_dir / "recovery");
+    if (const auto &from = process::info().restarted_from; !from.empty())
+        startup_notes.push_back(from == process::info().version ? "STC restarted."
+                                                                : "STC restarted: " + from + " → " + process::info().version + ".");
+    if (session_enabled) start_guard(startup_notes);
+    std::vector<Journal::Orphan> orphans;
+    if (session_enabled && start_attempts < 2) orphans = journal->adopt();
+    if (journal->kept_buffers)
+        startup_notes.push_back(std::to_string(journal->kept_buffers) +
+                                " unsaved buffer(s) from a different STC version are kept in " +
+                                display_path(journal->kept_folders.front().parent_path()) + ".");
+    crash_reports(startup_notes);
+    restore_session(std::move(orphans), with_files);
+    if (!with_files && current().tabs.empty() && columns == 1 && !left_empty) new_file();
+    build_monitor();
+    apply_sidebar_font();
+    place_sidebar();
+    show_sidebar(!sidebar_hidden);
+    show_menu(menu_visible);
+    show_minimaps(minimap_visible);
+
+    if (trace) std::fprintf(stderr, "widgets_us=%ld\n", long(g_get_monotonic_time() - process_started));
+    gtk_widget_show_all(window);
+    if (trace) std::fprintf(stderr, "show_us=%ld\n", long(g_get_monotonic_time() - process_started));
+    gtk_widget_grab_focus(current().view->edit.widget);
+    g_signal_connect(gtk_widget_get_frame_clock(window), "after-paint",
+        callback([](GdkFrameClock *, Window *w) { w->minimap_after_paint(); }), this);
+    if (trace) {
+        // The family Pango picks for the editor font, after the start is measured.
+        g_timeout_add(800, [](gpointer data) -> gboolean {
+            auto *w = static_cast<Window *>(data);
+            PangoFontMap *map = pango_cairo_font_map_get_default();
+            PangoContext *context = pango_font_map_create_context(map);
+            PangoFontDescription *want = pango_font_description_from_string(w->settings.base.look.font.c_str());
+            pango_font_description_set_size(want, w->settings.base.look.size * PANGO_SCALE);
+            if (PangoFont *font = pango_font_map_load_font(map, context, want)) {
+                PangoFontDescription *got = pango_font_describe(font);
+                std::fprintf(stderr, "editor font %s\n", pango_font_description_get_family(got));
+                pango_font_description_free(got);
+                g_object_unref(font);
+            }
+            pango_font_description_free(want);
+            g_object_unref(context);
+            return G_SOURCE_REMOVE;
+        }, this);
+        g_signal_connect(gtk_widget_get_frame_clock(window), "after-paint",
+            callback([](GdkFrameClock *, Window *w) { w->after_paint(); }), this);
+        // frame= in the latency lines is the time from the start of the frame
+        // that drew the change, separating drawing from waiting for a frame.
+        g_signal_connect(gtk_widget_get_frame_clock(window), "before-paint",
+            callback([](GdkFrameClock *, Window *w) { w->frame_start = g_get_monotonic_time(); }), this);
+    }
+    if (!settings.error.empty()) startup_notes.push_back(settings.error);
+    if (!keymap.error().empty()) startup_notes.push_back(keymap.error());
+    if (!startup_notes.empty()) {
+        std::string text;
+        for (const auto &note : startup_notes) text += (text.empty() ? "" : " ") + note;
+        message(text);
+    }
+    title();
+    refresh();
+}
+
+Window::~Window() {
+    for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
+                          &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &start_guard_timer,
+                          &search_timer, &search_idle, &menu_fill_idle, &slot_leave, &slant_timer, &hover_watch, &name_timer,
+                          &line_scan_timer, &word_idle, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer})
+        if (*source) g_source_remove(std::exchange(*source, 0));
+    for (auto &g : groups)
+        if (g->map)
+            for (guint *source : {&g->map->idle, &g->map->narrow_idle})
+                if (*source) g_source_remove(std::exchange(*source, 0));
+    latex_roots.clear();  // Stops running builds.
+    if (inverse_monitor) {
+        g_file_monitor_cancel(inverse_monitor);
+        g_object_unref(std::exchange(inverse_monitor, nullptr));
+    }
+    for (auto &b : buffers) b->workspace = nullptr;
+    workspaces.clear();  // Stops the language servers.
+    LspClient::kill_stopping();
+    if (file_search) file_search->cancel();
+    file_search.reset();
+    index.reset();
+    more_folders.clear();
+    for (auto &[rel, monitor] : monitors) {
+        g_file_monitor_cancel(monitor);
+        g_object_unref(monitor);
+    }
+    monitors.clear();
+    for (auto &g : groups)
+        for (auto &v : g->views)
+            if (v->tick) gtk_widget_remove_tick_callback(v->edit.widget, v->tick);
+    buffers.clear();
+    for (auto &g : groups) g->tabs.clear();
+    // Groups outside the layout have no parent to destroy them.
+    for (auto &g : groups) {
+        if (!gtk_widget_get_parent(g->box)) gtk_widget_destroy(g->box);
+        g_object_unref(g->box);
+    }
+    util.send(SCI_SETDOCPOINTER, 0, 0);
+    if (blank) util.send(SCI_RELEASEDOCUMENT, 0, blank);
+    g_object_unref(util.widget);
+}
+
+Group &Window::ensure_group(int index) {
+    while (static_cast<int>(groups.size()) <= index) {
+        auto g = std::make_unique<Group>();
+        g->win = this;
+        g->index = static_cast<int>(groups.size());
+        g->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        g_object_ref_sink(g->box);  // Kept while outside the layout.
+        g->scroller = gtk_scrolled_window_new(nullptr, nullptr);
+        gtk_widget_set_name(g->scroller, "tabs");
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(g->scroller), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+        g->strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_container_add(GTK_CONTAINER(g->scroller), g->strip);
+        // The tab bar: tabs, then a button for a new tab (like Sublime's +).
+        g->bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_name(g->bar, "tabbar");
+        gtk_box_pack_start(GTK_BOX(g->bar), g->scroller, true, true, 0);
+        // Drawn, like the settings button: a larger "+" in the UI font made
+        // Pango load another size, about 20 ms of the first frame.
+        auto *plus = gtk_button_new();
+        auto *cross = gtk_drawing_area_new();
+        gtk_widget_set_size_request(cross, 16, 16);
+        gtk_container_add(GTK_CONTAINER(plus), cross);
+        g_signal_connect(cross, "draw", callback([](GtkWidget *w, cairo_t *cr, gpointer) -> gboolean {
+            GdkRGBA color;
+            gtk_style_context_get_color(gtk_widget_get_style_context(w), gtk_widget_get_state_flags(w), &color);
+            gdk_cairo_set_source_rgba(cr, &color);
+            const double cx = gtk_widget_get_allocated_width(w) / 2.0, cy = gtk_widget_get_allocated_height(w) / 2.0;
+            cairo_rectangle(cr, cx - 7, cy - 1, 14, 2);
+            cairo_rectangle(cr, cx - 1, cy - 7, 2, 14);
+            cairo_fill(cr);
+            return false;
+        }), nullptr);
+        gtk_widget_set_name(plus, "newtab");
+        gtk_widget_set_tooltip_text(plus, "New Tab");
+        gtk_widget_set_focus_on_click(plus, false);
+        gtk_widget_set_valign(plus, GTK_ALIGN_CENTER);
+        g_signal_connect(plus, "clicked", callback([](GtkButton *, Group *grp) {
+            grp->win->new_file(grp);
+        }), g.get());
+        gtk_box_pack_start(GTK_BOX(g->bar), plus, false, false, 0);
+        // Double-clicking the bar outside the tabs opens a new tab as well.
+        gtk_widget_add_events(g->scroller, GDK_BUTTON_PRESS_MASK);
+        g_signal_connect(g->scroller, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Group *grp) -> gboolean {
+            if (ev->type != GDK_2BUTTON_PRESS || ev->button != 1) return false;
+            grp->win->new_file(grp);
+            return true;
+        }), g.get());
+        gtk_box_pack_start(GTK_BOX(g->box), g->bar, false, false, 0);
+        tab_drop_target(g->bar, *g, false);
+        auto *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_box_pack_start(GTK_BOX(g->box), row, true, true, 0);
+        g->stack = gtk_stack_new();
+        gtk_box_pack_start(GTK_BOX(row), g->stack, true, true, 0);
+        g->view = &add_view(*g);
+        build_minimap(*g);
+        gtk_box_pack_start(GTK_BOX(row), g->map->frame, false, false, 0);
+        // The editors' own scrollbars are hidden: this one sits right of the
+        // minimap, at the window's edge, as in Sublime.
+        g->vadj = gtk_adjustment_new(0, 0, 1, 1, 1, 1);
+        g->vbar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, g->vadj);
+        gtk_widget_set_name(g->vbar, "vbar");
+        gtk_box_pack_start(GTK_BOX(row), g->vbar, false, false, 0);
+        g_signal_connect(g->vadj, "value-changed", callback([](GtkAdjustment *adj, Group *grp) {
+            if (grp->vbar_busy) return;
+            const auto line = static_cast<sptr_t>(gtk_adjustment_get_value(adj) + 0.5);
+            if (line != grp->view->edit.send(SCI_GETFIRSTVISIBLELINE))
+                grp->view->edit.send(SCI_SETFIRSTVISIBLELINE, line);
+        }), g.get());
+        g_signal_connect(g->stack, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Group *grp) {
+            // The number of lines on screen changed: follow it once laid out.
+            g_idle_add_full(G_PRIORITY_HIGH_IDLE + 30, [](gpointer data) -> gboolean {
+                auto *gr = static_cast<Group *>(data);
+                if (!gr->win->closed) gr->win->sync_vbar(*gr);
+                return G_SOURCE_REMOVE;
+            }, grp, nullptr);
+        }), g.get());
+        apply_look(*g, true);
+        g_signal_connect(g->scroller, "scroll-event", callback([](GtkWidget *, GdkEventScroll *ev, Group *grp) -> gboolean {
+            double dx = 0, dy = 0;
+            int step = ev->direction == GDK_SCROLL_UP || ev->direction == GDK_SCROLL_LEFT ? -1
+                     : ev->direction == GDK_SCROLL_DOWN || ev->direction == GDK_SCROLL_RIGHT ? 1 : 0;
+            if (!step && gdk_event_get_scroll_deltas(reinterpret_cast<GdkEvent *>(ev), &dx, &dy))
+                step = (dy + dx) < 0 ? -1 : (dy + dx) > 0 ? 1 : 0;
+            if (step && !grp->tabs.empty()) {
+                grp->win->focus_group(grp->index);
+                grp->win->cycle_tab(step);
+            }
+            return true;
+        }), g.get());
+        groups.push_back(std::move(g));
+    }
+    return *groups[index];
+}
+
+void Window::focus_group(int index) {
+    if (index >= columns || index < 0) return;
+    focus = index;
+    for (auto &g : groups)
+        for (size_t i = 0; i < g->tabs.size(); ++i) update_tab(*g, static_cast<int>(i));
+    gtk_widget_grab_focus(groups[index]->view->edit.widget);
+    title();
+    refresh();
+}
+
+void Window::apply_look(Group &g, bool force) {
+    const Language lang = g.shown && !g.shown->reduced && !force_plain ? g.shown->lang : Language::Plain;
+    View &v = *g.view;
+    if (!force && v.styled && v.style_lang == lang && v.look_version == look_version) return;
+    v.edit.configure(settings.get(lang).look, lang);
+    v.edit.colors(lang, slanted);
+    v.styled = true;
+    v.style_lang = lang;
+    v.look_version = look_version;
+    // The scroll bars and the frame of the minimap go with the page.
+    auto shade = [&](GtkWidget *w) {
+        auto *context = gtk_widget_get_style_context(w);
+        if (page_for(lang).light) gtk_style_context_add_class(context, "light");
+        else gtk_style_context_remove_class(context, "light");
+    };
+    shade(v.edit.widget);
+    shade(g.vbar);
+    if (g.map) shade(g.map->frame);
+}
+
+// Find Results carry their own line numbers, and a REPL has none.
+void Window::set_margins(Group &g) {
+    const Buffer *b = g.shown;
+    const bool plain = b && (b->results || b->repl);
+    g.view->edit.show_numbers(!plain && settings.get(g.view->style_lang).look.numbers, !plain && settings.mini_diff);
+}
+
+void Window::apply_settings() {
+    ++look_version;
+    for (auto &g : groups) {
+        apply_look(*g, true);
+        set_margins(*g);
+        g->view->edit.removal_shape = 0;  // The font may be another.
+        if (g->shown && g->shown->base) g->view->edit.shape_removals();
+        minimap_follow(*g);
+    }
+    apply_sidebar_font();
+    followed.clear();
+    follow_file();
+    schedule_changes(false);
+    refresh();
+}
+
+// GTK Scintilla always shows a horizontal scrollbar when not wrapping, and
+// only tracks the widths of lines it has painted while it is shown. Like
+// Sublime, show it only when a line does not fit, and end it where the widest
+// line of the file does.
+void Window::update_hscroll(Group &g) {
+    Buffer *b = g.shown;
+    View &v = *g.view;
+    Editor &e = v.edit;
+    bool need = false;
+    if (b && !e.send(SCI_GETWRAPMODE)) {
+        GtkAllocation a;
+        gtk_widget_get_allocation(e.widget, &a);
+        if (a.width < 100) return;  // Not laid out yet, or too narrow to tell.
+        // A layout change paints at passing widths for a moment: decide once
+        // it settles (see layout_changed).
+        if (g_get_monotonic_time() < layout_settle_us) return;
+        const int offset = static_cast<int>(e.send(SCI_GETXOFFSET));
+        const int left = static_cast<int>(e.send(SCI_POINTXFROMPOSITION, 0, 0)) + offset;
+        const int page = a.width - left - static_cast<int>(e.send(SCI_GETMARGINRIGHT));
+        const int spare = static_cast<int>(e.send(SCI_TEXTWIDTH, STYLE_DEFAULT, std::string("0")));  // For the caret.
+        const bool known = b->measured == b->revision;
+        if (!known) measure_lines(b);
+        const std::array<size_t, 4> wanted{b->serial, b->measured, size_t(zoom + 100), v.look_version};
+        if (known && v.content_for != wanted) {
+            // Laying out a very long line takes long, and its columns say enough.
+            if (b->widest_columns > 20000) {
+                v.content = static_cast<int>(std::min<sptr_t>(INT_MAX / 2, b->widest_columns * spare));
+            } else {
+                const sptr_t from = e.send(SCI_POSITIONFROMLINE, b->widest_line), to = e.send(SCI_GETLINEENDPOSITION, b->widest_line);
+                v.content = static_cast<int>(e.send(SCI_POINTXFROMPOSITION, 0, to) - e.send(SCI_POINTXFROMPOSITION, 0, from));
+            }
+            v.content_for = wanted;
+        }
+        // Lines on the screen can be wider than their columns say, and the
+        // text may have changed since the file was measured.
+        const sptr_t top = e.send(SCI_GETFIRSTVISIBLELINE), rows = e.send(SCI_LINESONSCREEN) + 1, lines = e.send(SCI_GETLINECOUNT);
+        int seen = 0;
+        for (sptr_t row = top; row < top + rows; ++row) {
+            const sptr_t line = e.send(SCI_DOCLINEFROMVISIBLE, row);
+            if (line >= lines) break;
+            const sptr_t end = e.send(SCI_GETLINEENDPOSITION, line);
+            seen = std::max(seen, static_cast<int>(e.send(SCI_POINTXFROMPOSITION, 0, end)) + offset - left);
+        }
+        if (known) v.content = std::max(v.content, seen);
+        else v.content = std::max({v.content, seen, b->wide ? b->widest_px - spare : 0});
+        const int width = v.content + spare;
+        need = width > page;
+        b->widest_px = width;
+        // Until the file is measured, only grow: the bar must not jump.
+        if (const auto now = e.send(SCI_GETSCROLLWIDTH); width != now && (known || width > now)) {
+            e.send(SCI_SETSCROLLWIDTH, static_cast<uptr_t>(std::max(1, width)));
+            if (trace) std::fprintf(stderr, "scroll width group=%d %d page=%d\n", g.index, width, page);
+        }
+        if (const int most = std::max(0, width - page); known && offset > most)
+            e.send(SCI_SETXOFFSET, static_cast<uptr_t>(most));  // The wide lines went.
+        b->wide = need;
+    }
+    if (need != v.hscroll) {
+        v.hscroll = need;
+        e.send(SCI_SETHSCROLLBAR, need);
+        if (trace) std::fprintf(stderr, "hscroll group=%d %s\n", g.index, need ? "shown" : "hidden");
+    }
+}
+
+// Looks for the widest line once typing pauses, by columns, which costs about
+// a millisecond per MiB. The result reaches the views at their next paint.
+void Window::measure_lines(Buffer *b) {
+    if (line_scan_timer) return;
+    line_scan = {};
+    line_scan.serial = b->serial;
+    line_scan.revision = b->revision;
+    // Not right after a file appears: its first key would wait for a slice.
+    // The lines on the screen are measured in the meantime.
+    line_scan_after = g_get_monotonic_time() + 400000;
+    line_scan_timer = g_timeout_add_full(G_PRIORITY_LOW, 60, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        if (g_get_monotonic_time() < w->line_scan_after || w->typing_recently()) return G_SOURCE_CONTINUE;
+        if (w->measure_part()) return G_SOURCE_CONTINUE;
+        w->line_scan_timer = 0;
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
+// Reads for a few milliseconds. False when there is nothing left to do.
+bool Window::measure_part() {
+    LineScan &s = line_scan;
+    Buffer *b = nullptr;
+    for (auto &other : buffers)
+        if (other->serial == s.serial) b = other.get();
+    if (!b || !b->ready || !b->doc) return false;
+    if (s.revision != b->revision) {
+        const uint64_t serial = s.serial;
+        s = {};
+        s.serial = serial;
+        s.revision = b->revision;
+    }
+    bool done = false;
+    with_doc(b, [&](Editor &e) {
+        const sptr_t length = e.send(SCI_GETLENGTH), tab = std::max<sptr_t>(1, e.send(SCI_GETTABWIDTH));
+        const gint64 until = g_get_monotonic_time() + 3000;
+        while (s.at < length && g_get_monotonic_time() < until) {
+            // One side of the gap at a time, so that the gap stays.
+            const sptr_t gap = e.send(SCI_GETGAPPOSITION);
+            const sptr_t end = std::min({length, s.at + (256 << 10), s.at < gap ? gap : length});
+            const auto *text = reinterpret_cast<const unsigned char *>(e.send(SCI_GETRANGEPOINTER, s.at, end - s.at));
+            for (sptr_t i = 0; i < end - s.at; ++i) {
+                const unsigned char c = text[i];
+                if (c == '\n') {
+                    if (s.columns > s.best) {
+                        s.best = s.columns;
+                        s.best_line = s.line;
+                    }
+                    s.columns = 0;
+                    ++s.line;
+                } else if (c == '\t') {
+                    s.columns += tab - s.columns % tab;
+                } else {
+                    s.columns += (c & 0xc0) != 0x80;
+                }
+            }
+            s.at = end;
+        }
+        done = s.at >= length;
+    });
+    if (!done) return true;
+    if (s.columns > s.best) {
+        s.best = s.columns;
+        s.best_line = s.line;
+    }
+    b->measured = s.revision;
+    // Lone CR line ends count differently here: the painted lines decide then.
+    b->widest_line = b->eol == SC_EOL_CR ? 0 : s.best_line;
+    b->widest_columns = b->eol == SC_EOL_CR ? 0 : s.best;
+    if (trace) std::fprintf(stderr, "widest line %ld columns=%ld in %s\n", long(b->widest_line + 1), long(b->widest_columns), b->name().c_str());
+    for (auto &g : groups)
+        if (g->shown == b) update_hscroll(*g);
+    s = {};
+    // A buffer shown elsewhere may have waited for this one.
+    for (auto &g : groups)
+        if (Buffer *other = g->shown; g->index < columns && other && other->measured != other->revision && !other->wrap) {
+            s.serial = other->serial;
+            s.revision = other->revision;
+            return true;
+        }
+    return false;
+}
+
+void Window::sync_vbar(Group &g) {
+    if (!g.vadj) return;
+    Editor &e = g.view->edit;
+    const double page = std::max<sptr_t>(1, e.send(SCI_LINESONSCREEN));
+    const double total = e.send(SCI_VISIBLEFROMDOCLINE, e.send(SCI_GETLINECOUNT));
+    const double most = std::max(0.0, e.send(SCI_GETENDATLASTLINE) ? total - page : total - 1);
+    const double top = e.send(SCI_GETFIRSTVISIBLELINE);
+    GtkAdjustment *a = g.vadj;
+    if (gtk_adjustment_get_value(a) == top && gtk_adjustment_get_upper(a) == most + page &&
+        gtk_adjustment_get_page_size(a) == page)
+        return;
+    g.vbar_busy = true;
+    gtk_adjustment_configure(a, top, 0, most + page, 1, std::max(1.0, page - 1), page);
+    g.vbar_busy = false;
+}
+
+View &Window::add_view(Group &g) {
+    auto owned = std::make_unique<View>();
+    View &v = *owned;
+    v.group = &g;
+    gtk_widget_set_name(v.edit.widget, "buffer");
+    v.edit.send(SCI_SETDOCPOINTER, 0, blank);
+    v.edit.send(SCI_SETHSCROLLBAR, 0);
+    v.edit.send(SCI_SETVSCROLLBAR, 0);  // The group's own scrollbar replaces it.
+    v.edit.send(SCI_SETZOOM, zoom);
+    g_signal_connect(v.edit.widget, "focus-out-event", callback([](GtkWidget *, GdkEvent *, View *view) -> gboolean {
+        return view->group->win->palette_grabbing;  // See show_palette.
+    }), &v);
+    g_signal_connect(v.edit.widget, SCINTILLA_NOTIFY,
+        callback([](GtkWidget *, gint, SCNotification *n, View *view) {
+            view->group->win->notify(*view->group, *view, n);
+        }),
+        &v);
+    g_signal_connect(v.edit.widget, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, View *view) -> gboolean {
+        if (ev->button != 3 || !view->buf || !view->buf->repl) return false;
+        Window *w = view->group->win;
+        if (w->focus != view->group->index) w->focus_group(view->group->index);
+        w->repl_menu(ev);
+        return true;
+    }), &v);
+    tab_drop_target(v.edit.widget, g, true);
+    gtk_container_add(GTK_CONTAINER(g.stack), v.edit.widget);
+    gtk_widget_show(v.edit.widget);
+    g.views.push_back(std::move(owned));
+    return v;
+}
+
+void Window::release_views(Group &g, Buffer *b) {
+    for (auto &v : g.views) {
+        if (v.get() == g.view || !v->buf || (b && v->buf != b)) continue;
+        v->edit.send(SCI_SETDOCPOINTER, 0, blank);
+        v->buf = nullptr;
+        v->doc = 0;
+    }
+}
+
+bool Window::attach(Group &g, Buffer *b) {
+    constexpr size_t most_views = 8;
+    Buffer *target = b && b->ready ? b : nullptr;
+    // Prefer the view already showing this buffer, then a free one, then a new
+    // one, and finally the least recently shown hidden view.
+    View *chosen = nullptr;
+    for (auto &v : g.views)
+        if (target ? v->buf == target : !v->buf) {
+            if (!chosen || v.get() == g.view) chosen = v.get();
+        }
+    if (!chosen && target)
+        for (auto &v : g.views)
+            if (!v->buf) chosen = v.get();
+    if (!chosen && g.views.size() < most_views) chosen = &add_view(g);
+    if (!chosen)
+        for (auto &v : g.views)
+            if (v.get() != g.view && (!chosen || v->used < chosen->used)) chosen = v.get();
+    const sptr_t doc = target ? target->doc : 0;
+    const bool fresh = chosen->buf != target || chosen->doc != doc;
+    if (fresh) {
+        chosen->edit.send(SCI_SETDOCPOINTER, 0, target ? doc : blank);
+        // As last measured, or from its first lines on.
+        chosen->edit.send(SCI_SETSCROLLWIDTH, static_cast<uptr_t>(target ? std::max(1, target->widest_px) : 1));
+        chosen->content = -1;
+        chosen->content_for = {};
+        chosen->buf = target;
+        chosen->doc = doc;
+        const bool wide = target && target->wide;
+        if (wide != chosen->hscroll) {
+            chosen->hscroll = wide;
+            chosen->edit.send(SCI_SETHSCROLLBAR, wide);
+        }
+    }
+    if (chosen != g.view) {
+        // GtkStack sizes only its visible child. Give the incoming view the
+        // current size now, so restoring a scroll position or centering a
+        // jump target uses the right number of lines.
+        GtkAllocation now, old;
+        gtk_widget_get_allocation(g.view->edit.widget, &now);
+        gtk_widget_get_allocation(chosen->edit.widget, &old);
+        if (now.width > 1 && (now.width != old.width || now.height != old.height || now.x != old.x || now.y != old.y))
+            gtk_widget_size_allocate(chosen->edit.widget, &now);
+        const bool focused = gtk_widget_has_focus(g.view->edit.widget);
+        gtk_stack_set_visible_child(GTK_STACK(g.stack), chosen->edit.widget);
+        g.view = chosen;
+        if (focused) gtk_widget_grab_focus(chosen->edit.widget);
+    }
+    chosen->used = ++view_clock;
+    g.shown = target;
+    if (target && !target->setup_done) setup(chosen->edit, target);
+    apply_look(g, false);
+    set_margins(g);
+    if (target && target->base) chosen->edit.shape_removals();
+    if (target && (target->base_stale || target->diffed != target->revision)) {
+        target->changes_after = g_get_monotonic_time() + 500000;
+        schedule_changes(false);
+    }
+    chosen->edit.send(SCI_SETWRAPMODE, target && target->wrap && !target->reduced ? SC_WRAP_WORD : SC_WRAP_NONE);
+    sync_vbar(g);
+    minimap_follow(g);
+    if (g.index == focus) mark_words(g);
+    return fresh;
+}
+
+void Window::save_state(Group &g) {
+    if (g.active < 0 || g.active >= static_cast<int>(g.tabs.size())) return;
+    Tab &t = g.tabs[g.active];
+    if (!g.shown || g.shown != t.buf.get()) return;
+    t.state.anchor = g.view->edit.send(SCI_GETANCHOR);
+    t.state.caret = g.view->edit.send(SCI_GETCURRENTPOS);
+    t.state.line = g.view->edit.send(SCI_GETFIRSTVISIBLELINE);
+    t.state.x = g.view->edit.send(SCI_GETXOFFSET);
+    t.placed = true;
+}
+
+void Window::restore_state(Group &g, Tab &t) {
+    Buffer *b = t.buf.get();
+    if (b->repl) {
+        // Output may have come since, so an old place means nothing.
+        t.placed = true;
+        g.view->edit.send(SCI_SETXOFFSET, 0);
+        g.view->edit.send(SCI_GOTOPOS, g.view->edit.send(SCI_GETLENGTH));
+        repl_guard(b);
+        return;
+    }
+    if (b->jump) {
+        const auto [line, column] = *b->jump;
+        b->jump.reset();
+        const sptr_t pos = g.view->edit.send(SCI_FINDCOLUMN, std::max<sptr_t>(0, line - 1), std::max<sptr_t>(0, column - 1));
+        g.view->edit.send(SCI_GOTOPOS, pos);
+        if (b->jump_select) g.view->edit.send(SCI_SETSEL, pos, pos + b->jump_select);
+        b->jump_select = 0;
+        g.view->edit.send(SCI_VERTICALCENTRECARET);
+        t.placed = true;
+        return;
+    }
+    if (!t.placed) {
+        g.view->edit.send(SCI_GOTOPOS, 0);
+        g.view->edit.send(SCI_SETXOFFSET, 0);
+        t.placed = true;
+        return;
+    }
+    g.view->edit.send(SCI_SETSELECTION, t.state.caret, t.state.anchor);
+    g.view->edit.send(SCI_SETFIRSTVISIBLELINE, t.state.line);
+    g.view->edit.send(SCI_SETXOFFSET, t.state.x);
+}
+
+void Window::show(Group &g, int index) {
+    if (hover_card) hide_hover();
+    save_state(g);
+    if (index < 0 || index >= static_cast<int>(g.tabs.size())) {
+        g.active = -1;
+        attach(g, nullptr);
+    } else {
+        g.active = index;
+        BufferPtr b = g.tabs[index].buf;
+        if (!b->ready) {
+            attach(g, nullptr);
+            if (!b->loading && !b->failed) load(b);
+        } else {
+            const bool fresh = attach(g, b.get());
+            // A cached view kept its caret, selections and scroll position.
+            if (fresh || b->jump || !g.tabs[index].placed) restore_state(g, g.tabs[index]);
+        }
+        std::erase(g.recent, b.get());
+        g.recent.insert(g.recent.begin(), b.get());
+    }
+    for (size_t i = 0; i < g.tabs.size(); ++i) update_tab(g, static_cast<int>(i));
+    scroll_to_tab(g);
+    if (g.index == focus) {
+        title();
+        refresh();
+    }
+    schedule_session();
+}
+
+void Window::select(Group &g, int index) {
+    if (g.index != focus) {
+        focus = g.index;
+        for (auto &other : groups)
+            for (size_t i = 0; i < other->tabs.size(); ++i) update_tab(*other, static_cast<int>(i));
+    }
+    if (index != g.active || !g.shown) show(g, index);
+    gtk_widget_grab_focus(g.view->edit.widget);
+    title();
+    refresh();
+}
+
+int Window::add_tab(Group &g, BufferPtr b, int at) {
+    if (!tab_slots.empty()) clear_tab_slots();
+    Tab t;
+    t.buf = std::move(b);
+    t.box = gtk_event_box_new();
+    gtk_widget_set_name(t.box, "tab");
+    auto *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_margin_start(row, 14);
+    gtk_widget_set_margin_end(row, 4);
+    gtk_container_add(GTK_CONTAINER(t.box), row);
+    t.label = gtk_label_new("");
+    gtk_label_set_ellipsize(GTK_LABEL(t.label), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_max_width_chars(GTK_LABEL(t.label), 28);
+    t.close = gtk_button_new_with_label("×");
+    gtk_widget_set_name(t.close, "close");
+    gtk_button_set_relief(GTK_BUTTON(t.close), GTK_RELIEF_NONE);
+    gtk_widget_set_focus_on_click(t.close, false);
+    gtk_widget_set_valign(t.close, GTK_ALIGN_CENTER);
+    gtk_box_pack_start(GTK_BOX(row), t.label, true, true, 0);
+    gtk_box_pack_start(GTK_BOX(row), t.close, false, false, 0);
+    g_object_set_data(G_OBJECT(t.box), "group", &g);
+    g_object_set_data(G_OBJECT(t.close), "group", &g);
+    tab_drag_source(t.box);  // Before the press handler below, which takes the press.
+    g_signal_connect(t.box, "button-press-event", callback([](GtkWidget *w, GdkEventButton *ev, gpointer) -> gboolean {
+        auto *grp = static_cast<Group *>(g_object_get_data(G_OBJECT(w), "group"));
+        for (size_t i = 0; i < grp->tabs.size(); ++i) {
+            if (grp->tabs[i].box != w) continue;
+            if (ev->button == 3) {
+                grp->win->tab_menu(*grp, static_cast<int>(i), ev);
+            } else if (ev->button == 2) {
+                grp->win->close_tab(*grp, static_cast<int>(i));
+            } else if (ev->button == 1 && ev->type == GDK_2BUTTON_PRESS) {
+                grp->win->keep_tab(grp->tabs[i].buf.get());
+            } else if (ev->button == 1) {
+                grp->win->select(*grp, static_cast<int>(i));
+            }
+            return true;
+        }
+        return false;
+    }), nullptr);
+    g_signal_connect(t.close, "clicked", callback([](GtkButton *button, gpointer) {
+        auto *grp = static_cast<Group *>(g_object_get_data(G_OBJECT(button), "group"));
+        for (size_t i = 0; i < grp->tabs.size(); ++i)
+            if (grp->tabs[i].close == GTK_WIDGET(button)) {
+                grp->win->close_tab(*grp, static_cast<int>(i));
+                return;
+            }
+    }), nullptr);
+    gtk_box_pack_start(GTK_BOX(g.strip), t.box, false, false, 0);
+    if (at < 0 || at > static_cast<int>(g.tabs.size())) at = static_cast<int>(g.tabs.size());
+    gtk_box_reorder_child(GTK_BOX(g.strip), t.box, at);
+    gtk_widget_show_all(t.box);
+    g.tabs.insert(g.tabs.begin() + at, std::move(t));
+    if (g.active >= at) ++g.active;
+    update_tab(g, at);
+    schedule_session();
+    return at;
+}
+
+void Window::update_tab(Group &g, int index) {
+    Tab &t = g.tabs[index];
+    const Buffer *b = t.buf.get();
+    set_text(t.label, b->name());
+    // Shrunk tabs keep enough of the name to tell them apart; then the bar scrolls.
+    gtk_label_set_width_chars(GTK_LABEL(t.label), std::min<int>(7, static_cast<int>(g_utf8_strlen(b->name().c_str(), -1))));
+    set_text(gtk_bin_get_child(GTK_BIN(t.close)), b->dirty ? "●" : "×");
+    const bool active = index == g.active;
+    set_name(t.box, !active ? "tab" : g.index == focus ? "tab-active" : "tab-current");
+    // Unsaved changes underline the tab in orange, selected or not.
+    auto *box_style = gtk_widget_get_style_context(t.box);
+    if (b->dirty != bool(gtk_style_context_has_class(box_style, "dirty"))) {
+        if (b->dirty) gtk_style_context_add_class(box_style, "dirty");
+        else gtk_style_context_remove_class(box_style, "dirty");
+    }
+    auto *style = gtk_widget_get_style_context(t.label);
+    if (t.transient != bool(gtk_style_context_has_class(style, "transient"))) {
+        if (t.transient) gtk_style_context_add_class(style, "transient");
+        else gtk_style_context_remove_class(style, "transient");
+    }
+    const std::string tip = b->repl ? b->repl->command : b->path.empty() ? b->name() : b->path.string();
+    gchar *old = gtk_widget_get_tooltip_text(t.box);
+    if (!old || tip != old) gtk_widget_set_tooltip_text(t.box, tip.c_str());
+    g_free(old);
+}
+
+void Window::update_tabs(Buffer *b) {
+    for (auto &g : groups)
+        for (size_t i = 0; i < g->tabs.size(); ++i)
+            if (g->tabs[i].buf.get() == b) update_tab(*g, static_cast<int>(i));
+    if (active_buffer() == b) title();
+}
+
+void Window::scroll_to_tab(Group &g) {
+    if (g.active < 0) return;
+    g_idle_add_full(GDK_PRIORITY_REDRAW + 10, [](gpointer data) -> gboolean {
+        auto *grp = static_cast<Group *>(data);
+        if (grp->win->closed || grp->active < 0 || grp->active >= static_cast<int>(grp->tabs.size()))
+            return G_SOURCE_REMOVE;
+        GtkAllocation a;
+        gtk_widget_get_allocation(grp->tabs[grp->active].box, &a);
+        GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(grp->scroller));
+        const double value = gtk_adjustment_get_value(adj), page = gtk_adjustment_get_page_size(adj);
+        if (a.x < value) gtk_adjustment_set_value(adj, a.x);
+        else if (a.x + a.width > value + page) gtk_adjustment_set_value(adj, a.x + a.width - page);
+        return G_SOURCE_REMOVE;
+    }, groups[g.index].get(), nullptr);
+}
+
+void Window::close_tab(Group &g, int index) {
+    if (index < 0 || index >= static_cast<int>(g.tabs.size())) return;
+    BufferPtr b = g.tabs[index].buf;
+    int views = 0;
+    for (auto &other : groups)
+        for (auto &t : other->tabs) views += t.buf == b;
+    if (views == 1 && b->dirty) {
+        if (!b->ready) {
+            select(g, index);
+            message("Review the recovered text in " + b->name() + " before closing it.");
+            return;
+        }
+        if (!confirm_close(b)) return;
+    }
+    if (views == 1 && !b->path.empty() && b->label.empty()) {
+        std::erase(closed_files, b->path);
+        closed_files.push_front(b->path);
+        if (closed_files.size() > 30) closed_files.pop_back();
+    }
+    drop_tab(g, index);
+    if (views == 1) forget(b.get());
+}
+
+void Window::drop_tab(Group &g, int index) {
+    if (!tab_slots.empty()) clear_tab_slots();
+    const bool was_active = index == g.active;
+    if (was_active) save_state(g);
+    Buffer *b = g.tabs[index].buf.get();
+    gtk_widget_destroy(g.tabs[index].box);
+    g.tabs.erase(g.tabs.begin() + index);
+    std::erase(g.recent, b);
+    if (g.active > index) {
+        --g.active;
+    } else if (was_active) {
+        int next = -1;
+        for (Buffer *r : g.recent) {
+            for (size_t i = 0; i < g.tabs.size() && next < 0; ++i)
+                if (g.tabs[i].buf.get() == r) next = static_cast<int>(i);
+            if (next >= 0) break;
+        }
+        if (next < 0 && !g.tabs.empty()) next = std::min(index, static_cast<int>(g.tabs.size()) - 1);
+        g.active = -1;
+        show(g, next);
+    }
+    release_views(g, b);
+    if (g.index == focus) {
+        title();
+        refresh();
+    }
+    schedule_session();
+}
+
+void Window::reorder_tab(Group &g, int from, int to) {
+    const int count = static_cast<int>(g.tabs.size());
+    to = std::clamp(to, 0, count - 1);
+    if (from == to || from < 0 || from >= count) return;
+    Buffer *active = g.active >= 0 ? g.tabs[g.active].buf.get() : nullptr;
+    Tab t = std::move(g.tabs[from]);
+    g.tabs.erase(g.tabs.begin() + from);
+    g.tabs.insert(g.tabs.begin() + to, std::move(t));
+    gtk_box_reorder_child(GTK_BOX(g.strip), g.tabs[to].box, to);
+    for (int i = 0; i < count; ++i)
+        if (g.tabs[i].buf.get() == active) g.active = i;
+    for (int i = 0; i < count; ++i) update_tab(g, i);
+    schedule_session();
+}
+
+void Window::move_tab(int from, int index, int to) {
+    if (from == to || index < 0) return;
+    if (to >= columns) ensure_groups(to + 1);
+    Group &source = *groups[from];
+    Group &target = ensure_group(to);
+    BufferPtr b = source.tabs[index].buf;
+    save_state(source);
+    const Tab copy = source.tabs[index];
+    int at = -1;
+    for (size_t i = 0; i < target.tabs.size(); ++i)
+        if (target.tabs[i].buf == b) at = static_cast<int>(i);
+    if (at < 0) {
+        at = add_tab(target, b);
+        target.tabs[at].state = copy.state;
+        target.tabs[at].placed = copy.placed;
+    }
+    drop_tab(source, index);
+    select(target, at);
+}
+
+void Window::cycle_tab(int step) {
+    Group &g = current();
+    const int n = static_cast<int>(g.tabs.size());
+    if (!n) return;
+    show(g, ((g.active < 0 ? 0 : g.active) + step % n + n) % n);
+}
+
+Buffer *Window::active_buffer() {
+    Group &g = current();
+    if (g.active < 0 || g.active >= static_cast<int>(g.tabs.size())) return nullptr;
+    return g.tabs[g.active].buf.get();
+}
+
+Group *Window::group_showing(Buffer *b) {
+    for (auto &g : groups)
+        if (g->shown == b) return g.get();
+    return nullptr;
+}
+
+void Window::title() {
+    const Buffer *b = active_buffer();
+    std::string text = b ? b->name() : "";
+    if (b && b->dirty) text = "* " + text;
+    if (!project_root.empty()) {
+        const std::string folder = project_root.filename().string();
+        text = text.empty() ? folder : text + " (" + folder + ")";
+    }
+    gtk_window_set_title(GTK_WINDOW(window), ((text.empty() ? "" : text + " - ") + "STC").c_str());
+    follow_file();
+}
+
+void Window::refresh() {
+    Group &g = current();
+    Buffer *b = g.shown;
+    if (b != status_shown) {
+        schedule_python_status();
+        if (b && b->lang == Language::LaTeX) schedule_spell(60);
+    }
+    if (!b) {
+        const Buffer *pending = active_buffer();
+        set_text(mode, pending ? language_name(pending->lang) : "");
+        set_text(indent_label, "");
+        set_text(position, "");
+        return;
+    }
+    std::string m = language_name(b->reduced || force_plain ? Language::Plain : b->lang);
+    if (b->results) m = "Find Results";
+    else if (b->repl) m = b->repl->ended ? "Python REPL · ended" : "Python REPL";
+    else if (b->preview) m += " · read-only";
+    if (trace && m != gtk_label_get_text(GTK_LABEL(mode))) std::fprintf(stderr, "mode %s\n", m.c_str());
+    set_text(mode, m);
+    const auto tab = g.view->edit.send(SCI_GETTABWIDTH);
+    set_text(indent_label, g.view->edit.send(SCI_GETUSETABS) ? "Tab Size: " + std::to_string(tab)
+                                                       : "Spaces: " + std::to_string(tab));
+    const auto pos = g.view->edit.send(SCI_GETCURRENTPOS);
+    const auto count = g.view->edit.send(SCI_GETSELECTIONS);
+    set_text(position, count > 1 ? std::to_string(count) + " selections"
+        : "Ln " + std::to_string(1 + g.view->edit.send(SCI_LINEFROMPOSITION, pos))
+            + ", Col " + std::to_string(1 + g.view->edit.send(SCI_GETCOLUMN, pos)));
+    set_text(encoding, b->bom ? "UTF-8 with BOM" : "UTF-8");
+    set_text(eol_label, b->eol == SC_EOL_CRLF ? "CRLF" : b->eol == SC_EOL_CR ? "CR" : "LF");
+}
+
+void Window::message(const std::string &text) {
+    gtk_label_set_text(GTK_LABEL(status), text.c_str());
+    gtk_widget_set_tooltip_text(status, text.c_str());
+    if (trace) std::fprintf(stderr, "message %s\n", text.c_str());
+}
+
+void Window::set_dirty(Buffer *b, bool dirty) {
+    if (b->dirty == dirty || b->repl) return;
+    if (dirty) keep_tab(b);  // An edited preview stays open.
+    b->dirty = dirty;
+    update_tabs(b);
+    if (!dirty) {
+        journal_clean(b);
+    } else if (!b->gen) {
+        b->need_base = true;
+        schedule_flush();
+    }
+}
+
+void Window::notify(Group &g, View &view, SCNotification *n) {
+    // Hidden views share documents with visible ones; only the visible view
+    // of each group reports changes.
+    if (&view != g.view) return;
+    switch (n->nmhdr.code) {
+    case SCN_SAVEPOINTLEFT:
+        if (g.shown) set_dirty(g.shown, true);
+        break;
+    case SCN_SAVEPOINTREACHED:
+        if (g.shown) set_dirty(g.shown, false);
+        break;
+    case SCN_UPDATEUI:
+        if (hover_card && (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT | SC_UPDATE_V_SCROLL | SC_UPDATE_H_SCROLL)))
+            hide_hover();
+        if (g.index == focus && (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT))) refresh();
+        if (n->updated & (SC_UPDATE_V_SCROLL | SC_UPDATE_CONTENT)) {
+            minimap_sync(g);
+            sync_vbar(g);
+        }
+        if (n->updated & SC_UPDATE_SELECTION) {
+            minimap_selection(g);
+            if (g.index == focus) mark_words(g);
+        }
+        if ((n->updated & SC_UPDATE_SELECTION) && g.shown && g.shown->repl) repl_guard(g.shown);
+        if ((n->updated & SC_UPDATE_V_SCROLL) && g.shown && g.shown->lang == Language::LaTeX) schedule_spell(120);
+        break;
+    case SCN_MODIFIED:
+        minimap_changed(g, *n);
+        if (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT)) {
+            Buffer *b = g.shown;
+            if (!b || group_showing(b) != &g) break;  // Record each change once.
+            ++b->revision;
+            ++revision;
+            if (Repl *r = b->repl.get()) {
+                if (r->writing) break;
+                // Text dropped or pasted into the output moves the input along.
+                if (n->position < r->output_end)
+                    r->output_end += n->modificationType & SC_MOD_INSERTTEXT ? n->length
+                                                                             : -std::min(n->length, r->output_end - n->position);
+            }
+            // Results streaming into Find Results are not typing; leave the key trace to the edit.
+            if (!b->results) changed = true;
+            journal_record(b, n);
+            last_typed_us = g_get_monotonic_time();
+            if (b->base) schedule_changes(false);
+            if (b->workspace) lsp_record(b, view.edit, n);
+            else if (!b->diagnostics.empty() || !b->fields.empty()) shift_positions(b, n);
+            if (b->lang == Language::LaTeX) schedule_spell(400);
+            if (latex_fresh_shown && (b->lang == Language::LaTeX || b->lang == Language::BibTeX)) {
+                latex_fresh_shown = false;
+                schedule_python_status();  // The PDF is now stale.
+            }
+            // Keep frame scheduling alive through short pauses in typing,
+            // without queueing redraws (milestone 1 latency fix).
+            view.last_edit = g_get_monotonic_time();
+            if (!view.tick) {
+                view.tick = gtk_widget_add_tick_callback(view.edit.widget,
+                    [](GtkWidget *, GdkFrameClock *, gpointer data) -> gboolean {
+                        auto *v = static_cast<View *>(data);
+                        if (g_get_monotonic_time() - v->last_edit < 100000) return G_SOURCE_CONTINUE;
+                        return G_SOURCE_REMOVE;
+                    }, &view, [](gpointer data) {
+                        // Also runs when the widget is destroyed at quit.
+                        static_cast<View *>(data)->tick = 0;
+                    });
+            }
+        }
+        break;
+    case SCN_CHARADDED:
+        if (g.shown && g.shown->workspace && settings.python.auto_complete) {
+            const int ch = n->ch;
+            const bool word = g_ascii_isalnum(ch) || ch == '_' || ch >= 0x80;
+            if (view.edit.send(SCI_AUTOCACTIVE) && word) {
+                completion_typed(g, n);  // Narrow the list already shown.
+            } else if (ch == '.' || word) {
+                // Ask shortly after typing pauses, or at once after a dot.
+                if (completion_timer) g_source_remove(completion_timer);
+                completion_timer = g_timeout_add(ch == '.' ? 1 : 120, [](gpointer data) -> gboolean {
+                    auto *w = static_cast<Window *>(data);
+                    w->completion_timer = 0;
+                    w->complete(false);
+                    return G_SOURCE_REMOVE;
+                }, this);
+            }
+        } else if (g.shown && g.shown->lang == Language::LaTeX && settings.latex.auto_complete) {
+            latex_char_added(g, n->ch);
+        }
+        break;
+    case SCN_AUTOCSELECTION:
+        completion_selected(g, n);
+        break;
+    case SCN_USERLISTSELECTION:
+        spell_selected(g, n);
+        break;
+    case SCN_AUTOCCANCELLED:
+        completion_shown.clear();
+        break;
+    case SCN_DWELLSTART:
+        if (n->position >= 0 && g.shown && g.shown->lang == Language::Python &&
+            gtk_window_has_toplevel_focus(GTK_WINDOW(window))) {
+            show_hover(g, n->position, true);
+        } else if (n->position >= 0 && g.shown && !g.shown->diagnostics.empty()) {
+            // Build problems in LaTeX and BibTeX files.
+            for (const auto &d : g.shown->diagnostics) {
+                if (n->position < d.start || n->position > std::max(d.end, d.start + 1)) continue;
+                const std::string tip = d.message + "  (" + d.source + ")";
+                view.edit.send(SCI_CALLTIPSHOW, n->position, tip);
+                if (trace) std::fprintf(stderr, "hover tip %s\n", tip.c_str());
+                break;
+            }
+        }
+        break;
+    case SCN_DWELLEND:
+        if (view.edit.send(SCI_CALLTIPACTIVE)) view.edit.send(SCI_CALLTIPCANCEL);
+        break;
+    case SCN_PAINTED:
+        painted = true;
+        if (!first_paint) {
+            first_paint = true;
+            first_paint_us = g_get_monotonic_time();
+            // A second face takes about 10 ms to load: the first frame does
+            // without it, and it comes in the first quiet moment after.
+            slant_timer = g_timeout_add_full(G_PRIORITY_LOW, 150, [](gpointer data) -> gboolean {
+                auto *w = static_cast<Window *>(data);
+                if (g_get_monotonic_time() - w->last_key_us < 150000) return G_SOURCE_CONTINUE;
+                w->slant_timer = 0;
+                w->slanted = true;
+                for (auto &g : w->groups)
+                    for (auto &v : g->views)
+                        if (v->styled && v->style_lang != Language::Plain) v->edit.italics();
+                if (w->trace) std::fprintf(stderr, "italics on\n");
+                return G_SOURCE_REMOVE;
+            }, this, nullptr);
+            schedule_menu_fill();
+            schedule_changes(false);
+            start_monitor();
+            if (!track_queue.empty()) {
+                Buffer *any = nullptr;
+                for (auto &b : buffers)
+                    if (b->serial == track_queue.front()) any = b.get();
+                if (any) python_track(any);
+            }
+        }
+        update_hscroll(g);
+        break;
+    case SCN_DOUBLECLICK:
+        if (g.shown && g.shown->results) jump_to_result(n->line);
+        if (g.shown && g.shown->repl && n->line >= 0) {
+            const sptr_t start = view.edit.send(SCI_POSITIONFROMLINE, n->line);
+            std::string text(static_cast<size_t>(view.edit.send(SCI_LINELENGTH, n->line)), '\0');
+            for (size_t i = 0; i < text.size(); ++i) text[i] = static_cast<char>(view.edit.send(SCI_GETCHARAT, start + static_cast<sptr_t>(i)));
+            repl_open_location(g.shown, text, false);
+        }
+        break;
+    case SCN_FOCUSIN:
+        if (focus != g.index && g.index < columns) {
+            focus = g.index;
+            for (auto &other : groups)
+                for (size_t i = 0; i < other->tabs.size(); ++i) update_tab(*other, static_cast<int>(i));
+            title();
+            refresh();
+        }
+        if (g.shown && g.shown->repl)
+            for (auto &b : buffers)
+                if (b.get() == g.shown) last_repl = b;
+        break;
+    }
+}
+
+void Window::after_paint() {
+    const auto now = g_get_monotonic_time();
+    if (palette_changed) {
+        palette_changed = false;
+        if (palette_key) {
+            std::fprintf(stderr, "palette us=%ld frame=%ld rows=%zu query=%s\n", long(now - palette_key),
+                         long(now - frame_start), palette_visible_rows, palette_query.c_str());
+            if (key_time == palette_key) key_time = 0;
+            palette_key = 0;
+        }
+    }
+    if (!painted) return;
+    painted = false;
+    Editor &e = current().view->edit;
+    if (loaded_time) {
+        std::fprintf(stderr, "frame since_start_us=%ld since_attach_us=%ld lexer=%ld style0=%ld\n",
+                     long(now - process_started), long(now - loaded_time), long(e.send(SCI_GETLEXER)),
+                     long(e.send(SCI_GETSTYLEAT, 0)));
+        loaded_time = 0;
+    }
+    if (key_time && changed) {
+        std::fprintf(stderr, "edit us=%ld frame=%ld selections=%ld revision=%zu\n", long(now - key_time),
+                     long(now - frame_start), long(e.send(SCI_GETSELECTIONS)), revision);
+        key_time = 0;
+        changed = false;
+    } else if (key_time) {
+        // A command that repainted without editing, such as a tab switch.
+        std::fprintf(stderr, "paint us=%ld frame=%ld\n", long(now - key_time), long(now - frame_start));
+        key_time = 0;
+    }
+}
+
+bool Window::key(GdkEventKey *event) {
+    last_key_us = g_get_monotonic_time();
+    if (trace) {
+        key_time = g_get_monotonic_time();
+        changed = false;
+    }
+    if (hover_card && !event->is_modifier) {
+        hide_hover();
+        if (event->keyval == GDK_KEY_Escape) return true;
+    }
+    GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
+    const bool in_entry = focused && GTK_IS_ENTRY(focused);
+    const unsigned mods = event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK);
+    if (focused && IS_SCINTILLA(focused) && !mods) {
+        // Lists and tips belong to Scintilla while they are open.
+        auto *sci = SCINTILLA_OBJECT(focused);
+        const guint k = event->keyval;
+        if (scintilla_object_send_message(sci, SCI_AUTOCACTIVE, 0, 0) &&
+            (k == GDK_KEY_Return || k == GDK_KEY_KP_Enter || k == GDK_KEY_Tab || k == GDK_KEY_Escape ||
+             k == GDK_KEY_Up || k == GDK_KEY_Down || k == GDK_KEY_Page_Up || k == GDK_KEY_Page_Down))
+            return false;
+        if (k == GDK_KEY_Escape && scintilla_object_send_message(sci, SCI_CALLTIPACTIVE, 0, 0)) {
+            scintilla_object_send_message(sci, SCI_CALLTIPCANCEL, 0, 0);
+            return true;
+        }
+        // Tab visits the fields of a snippet.
+        if (k == GDK_KEY_Tab && focused == current().view->edit.widget && next_field(1)) return true;
+    }
+    if (focused && focused == current().view->edit.widget && mods == GDK_SHIFT_MASK &&
+        event->keyval == GDK_KEY_ISO_Left_Tab && next_field(-1))
+        return true;
+    if (event->keyval == GDK_KEY_F10) fill_menus(SIZE_MAX);  // GTK opens the menu bar next.
+    // Like Sublime, typing into a group without tabs starts a new file there.
+    if (focused && focused == current().view->edit.widget && current().tabs.empty() && !keymap.waiting()) {
+        const guint k = event->keyval;
+        const bool plain = !(mods & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK));
+        const guint32 ch = gdk_keyval_to_unicode(k);
+        const bool types = plain && ((ch >= 0x20 && ch != 0x7f) || k == GDK_KEY_Return ||
+                                     k == GDK_KEY_KP_Enter || k == GDK_KEY_Tab);
+        const bool pastes = mods == GDK_CONTROL_MASK && gdk_keyval_to_lower(k) == GDK_KEY_v;
+        if (types || pastes) {
+            new_file();
+            if (trace) std::fprintf(stderr, "typed into empty group %d\n", focus);
+        }
+    }
+    if (focused && focused == current().view->edit.widget && current().shown && current().shown->repl &&
+        !keymap.waiting() && repl_key(gdk_keyval_to_lower(event->keyval), mods))
+        return true;
+    std::string id;
+    switch (keymap.feed(event, id)) {
+    case Keymap::Prefix:
+        return true;
+    case Keymap::Run: {
+        auto it = command_index.find(id);
+        if (it == command_index.end()) {
+            message("Unknown command in [keys]: " + id);
+            return true;
+        }
+        const Command &c = commands[it->second];
+        if (in_entry && c.text) return false;
+        c.run();
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+}  // namespace stc

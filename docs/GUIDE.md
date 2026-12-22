@@ -1,0 +1,98 @@
+# Using STC
+
+How each part of STC behaves. [CONFIGURATION.md](CONFIGURATION.md) lists every setting, command and file location.
+
+## Opening and saving
+
+```sh
+./stc examples/orbit.py examples/orbit.tex
+./stc notes.tex:40:3        # Open at line 40, column 3. A missing file opens as a new one.
+./stc ~/paper               # Open a folder in the side bar.
+./stc ~/paper ~/paper/main.tex
+./stc --new-instance a.py   # A separate process with no session.
+```
+
+Opening a file or folder while STC runs reuses the existing window. A window has one project folder, and opening another folder replaces it while the tabs stay open. Saving replaces the file in place: STC writes a temporary file beside it, flushes it, then renames it over the original, so a crash leaves either the old or the new contents. It keeps permissions and the owner, saves through symbolic links to their target, and asks first if the file changed on disk or has other hard links.
+
+Unsaved text is journaled to `~/.local/state/stc/recovery/` within a second of typing. Closing the window keeps unsaved buffers without asking (`hot_exit`), and the next launch restores tabs, layout, carets and those buffers. After a crash the next launch recovers the journaled text. If the file changed on disk in the meantime, STC opens the disk version beside the recovered text and asks before overwriting.
+
+## The window
+
+The menu bar lists every command with its keys, and the gear button at the bottom left opens the settings, key bindings, view toggles, the pane commands and About. A new pane splits the focused one in half on the side you choose and starts with an empty tab, as the Origami package does in Sublime; View > Layout and the tab's right-click menu list the pane commands. The + at the right of each tab bar, or a double click on the bar's empty part, opens a new tab in that pane. Drag a tab along its bar to reorder it, or onto another pane's tab bar or text to move it there; the tabs slide apart where it would land. Files dropped from a file manager open in the pane they are dropped on, and a folder joins the project. The colours are Mariana, Sublime's default scheme. The selected tab is teal in the pane with the focus and lighter than the rest in the others, and a tab with unsaved changes is underlined in orange. The side bar is shown from the start; without a folder it offers "Add Folder…" and recent folders. Its foot shows the processor and memory use of the whole computer; View > CPU and Memory in Side Bar hides it. Each group shows a minimap beside its text, drawn as coloured bars rather than tiny letters, with the selection, find highlights, occurrences of a double-clicked word and diagnostics marked: click or drag it to scroll. The scrollbar sits right of the minimap, at the window's edge. Groups narrower than 420 pixels and large files show none. Typing or pasting into a group without tabs starts a new file there. The side bar's visibility and side, the minimap, the menu bar and the layout are remembered with the session. JetBrains Mono comes with STC as the editor font; `font_face` picks another. See [CONFIGURATION.md](CONFIGURATION.md#the-window).
+
+## Projects
+
+"Project: Add Folder to Project…", "File: Open Folder…" or a folder on the command line opens it in the side bar. Adding more folders lists them below the first; Go to File, Find in Files and the language tools cover all of them, and the right-click menu of an added folder takes it out again. Files have an icon by type. Its tree reads folders as they are expanded and follows changes on disk, re-reading a changed folder on a background thread. Clicking or arrowing to a file previews it in an italic tab that the next preview replaces. Right-clicking a file or folder opens a menu instead: open, new file or folder, rename (open tabs follow), move to the trash, copy the path, open in the file manager, find in the folder, and for folders browse into it or make it the project. The buttons above the tree go up a folder, to the home folder and back to the project, so the side bar can show any folder on the disk; browsing does not change the project or its index. "Hide Hidden Files" in that menu, or View > Hidden Files in Side Bar, leaves out names that start with a dot. Editing it, double-clicking the tab or pressing Enter keeps it. A background index lists the project's files for Go to File. Go to File answers from the folders read so far while the scan runs and keeps the old list during a rescan. It favors open and recent files and previews the selected result. Escape returns to the file you started from. The index skips version-control folders, caches, generated TeX output and anything `.gitignore` or `.git/info/exclude` ignores. Images, PDFs and other binary formats stay in the tree but are left out of Go to File and Find in Files. The index lists a file reached through symlinked folders once and skips symlink loops. Go to Symbol lists Python classes and functions, LaTeX sections and labels, and BibTeX keys.
+
+## Find in Files
+
+Ctrl+Shift+F opens a panel laid out as Sublime's, with Find, Where and Replace fields. The toggles at its left are for regular expressions, case, whole words and two lines of context around each match. While a search runs, its Find button reads Stop. Where works as in Sublime. Empty, it means the project. It takes folders of the project (`src/`), any other folder (`~/data`, `/etc`), globs (`*.py`), things to leave out (`-tests/`), `<open files>`, `<current file>` and `<open folders>`, separated by commas: `~/papers, src/, *.tex` searches the `.tex` files of both folders. The "…" button next to it adds these for you, and "Find in Folder…" in the side bar's menu fills in that folder. Results stream into a Find Results tab while the search runs. A new search or "Find: Cancel Find in Files" stops the current one. Unsaved buffers are searched as edited, not as saved. Enter or a double-click on a result opens it with the match selected, and F6 steps through results from anywhere. Replace asks first, checks each match is still there, applies each file's changes as one undo step and leaves the files unsaved. Matches that changed since the search are reported and skipped.
+
+Lines that differ from the version in git's index have a mark left of their number: green for added, orange for modified, and a red wedge where lines were removed. For files git does not know, the comparison is with the file as last saved. `mini_diff=false` turns the marks off.
+
+Double-click a word, or select it whole, and its other occurrences are outlined in the text and marked on the minimap; Alt+F3 selects them all. While a search is highlighted, its matches are shown instead.
+
+In the find bar, Enter and Shift+Enter step through matches, Alt+Enter selects all of them, Tab moves to the replace field, and Ctrl+Alt+Enter replaces all as one undo step. The status line shows language, indentation, caret position, encoding and line endings. The palette sets the syntax, indentation and line endings.
+
+## Python
+
+Opening a Python file starts [ty](https://docs.astral.sh/ty/) for types, completion and navigation and [Ruff](https://docs.astral.sh/ruff/) for lint, quick fixes, import sorting and formatting. They start after the first frame and run one pair per project root, the open folder or else the nearest folder with `pyproject.toml`, `.git` or `.venv`. The interpreter is the one chosen with "Python: Select Interpreter" for the project, otherwise the environment named by `python_venv_path` in the settings, otherwise the nearest `.venv` in the file's folder or any folder above it, otherwise `python3` on PATH. The picker lists the project's environments, `VIRTUAL_ENV`, `~/.virtualenvs`, conda environments, uv-managed Pythons and the interpreters on PATH. The same interpreter resolves imports and runs files, and the status bar shows it with the servers' state and the error and warning counts. Click it to switch. "Python: Choose Type Checker" picks Pyright instead of ty for one project, or neither. A missing tool turns off only its own features, and its tooltip says how to install it. A server that crashes restarts with backoff and gives up after five crashes in three minutes. Editing, saving and running never wait for a server.
+
+Problems are underlined and marked in the margin, and the marks update when typing pauses. Rest the pointer on a name where it is used and a card shows its problem, its definition with the arguments, and its documentation. Click the definition or "Go to Definition" to go there, or "Find References". Without a type checker, the card and F12 look the name up in the file, the open files and the project's Python files, and list every definition when several share it. Completion opens as you type and after a dot. Ruff sorts the imports and formats before each save; `sort_imports_on_save=false` or `format_on_save=false` turns that off. If it takes longer than `format_timeout_ms`, the text is saved as it was and the message about the save says so, as it does when Ruff is missing or the file has a syntax error. "Python: Install ty and Ruff…" installs both for your user with uv or pipx, after asking. ty, Ruff and Pyright copies inside the project folder, such as `.venv/bin/ruff`, run only after you allow them for that project, because a cloned project could ship anything under those names. The status bar then says "Ruff: allow…"; click it and pick "Use this project's tools", or choose an interpreter. `venv_tools=always` in the settings allows them everywhere. Until then Pyright is not given the project's interpreter either, since it runs it.
+
+## Running Python
+
+Runs and prompts open in tabs, as in the pythonREPL package for Sublime. F5 saves every changed file and runs the current one with `python -u` in its folder, in a tab named REPL. F4 or Ctrl+F4, or F5 in a tab without a file, opens a prompt in a tab named `REPL >>`. Each run gets a new tab, in the next pane if there is one; `open_repl_in_group` changes that. The first line says which Python runs and why it was chosen. Python gets the environment of a bash login shell, so what `~/.profile` sets is there even when STC starts from the desktop.
+
+The output in the tab cannot be edited. Type after it and press Enter to answer `input()`, pdb at a `breakpoint()`, or the prompt. Up and Down recall earlier lines that start like the one being typed, Escape clears the input, and Ctrl+L clears the output. "Python: Interrupt REPL" raises `KeyboardInterrupt`, and "Python: Kill REPL" ends the process; both are in the tab's right-click menu. When the process ends the tab says so and stays readable, or closes with `view_auto_close=true`. Closing the tab ends the process. Double-click a `File "…", line N` or pdb `> file(N)` line to open it, or use "Python: Go to Traceback Location" for the innermost frame outside the standard library. Python is on pipes rather than a terminal, so programs that draw on a terminal, such as curses, do not work there. REPL tabs are not saved with the session.
+
+## LaTeX
+
+Ctrl+B builds the main document with latexmk. STC finds the main document from a "LaTeX: Set Main Document" choice, a `% !TEX root = ../main.tex` comment, the file's own `\documentclass`, or the document in the same or a parent folder that includes the file. When several documents include it, Ctrl+B asks once. Before building, STC saves the open files that take part and checks for latexmk, the engine, Biber and BibTeX. Pressing Ctrl+B during a build saves at once and runs one more build afterwards, and Ctrl+Break or Ctrl+Alt+C cancels it. Errors and warnings from the TeX and bibliography logs are underlined in the text and listed in a build panel below the editors. The panel opens without taking the keyboard when a build fails. Double-click a problem or press F6 to go to it. The status bar shows the main document, the build result and "PDF stale" once the text changes. `pdflatex` is the default engine. A `% !TEX program = xelatex` comment, "LaTeX: Choose Engine" or `engine` in settings picks XeLaTeX or LuaLaTeX. Builds run with `-no-shell-escape`, and a project's `latexmkrc` is used only after "LaTeX: Trust Project Build Configuration".
+
+After a successful Ctrl+B, and with Ctrl+Alt+J, the PDF viewer shows the caret's line without taking the focus. STC uses Okular, either installed natively or as a Flatpak, or zathura, or a `viewer_command` such as `sioyek --forward-search-file {tex} --forward-search-line {line} {pdf}`. Without them it opens the PDF with the desktop's default application, without SyncTeX. For the way back, run "LaTeX: Set Up Inverse Search". It copies the command to paste into Okular's editor setting, and a Shift+click in the PDF then opens the source line in STC. STC never changes other programs' settings.
+
+Typing `\cite{` lists the bibliography's keys with author, year and title, `\ref{` lists the labels with their file and line, and `\begin{` lists environments that insert their body and `\end`. Ctrl+Space after a backslash lists common commands. Tab and Shift+Tab move between a snippet's fields. Misspelled prose is underlined once typing pauses, skipping commands, math, comments, citation keys and code environments. Ctrl+. lists suggestions. "Add to the dictionary" keeps a word in `~/.config/stc/dictionary.txt`. The language is `spell_language` (default `en_US`), or `% !TEX spellcheck = es_ES` in the file's first lines. Spelling needs the Enchant 2 library and a Hunspell dictionary.
+
+## Settings and keys
+
+Run "Preferences: Settings" or "Preferences: Key Bindings" from the palette. Both open the one file STC has for you to edit, `~/.config/stc/settings.ini`, the second at its `[keys]` section. It is created with every default listed and applied when saved. The `keymap.ini` of earlier versions is moved into it at the first start. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]` and `[Plain text]` sections override the `[editor]` defaults. `[Python]` also sets the type checker, Ruff, format on save and the tool paths. `[LaTeX]` also sets the engine, the latexmk path, the PDF viewer, when the build panel opens, spelling and completion. In `[files]`, `exclude_patterns` hides more paths, `binary_patterns` keeps more paths out of Go to File and Find in Files, and `gitignore=false` stops STC from reading ignore files. Pattern lists are separated by semicolons and use `.gitignore` syntax. A line in `[keys]` such as `save = ctrl+s, ctrl+k ctrl+s` replaces that command's keys. Indentation is detected from the file unless `detect_indentation=false`.
+
+The editor preserves a UTF-8 BOM and the existing line endings. NUL bytes and invalid UTF-8 are rejected. Files over 10 MiB open without highlighting or wrap. A line over 256 KiB opens a read-only preview with lines clipped to 4 KiB. The file-size limit is 128 MiB.
+
+## Main shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+Shift+P | Command palette: every command with its keys |
+| Ctrl+P | Go to a project, open or recent file: `name:line`, `@symbol`, `:line` |
+| Ctrl+R / Ctrl+G | Go to a symbol / go to line |
+| Ctrl+Shift+F, F6 / Shift+F6 | Find in files, next / previous result |
+| Ctrl+K Ctrl+B | Show or hide the side bar. View > Side Bar on the Right moves it. |
+| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | New, open, save, save as |
+| Ctrl+W / Ctrl+Shift+T | Close tab / reopen the last closed file |
+| Ctrl+Tab, Alt+1…9 | Next tab, tab by number |
+| Ctrl+K Ctrl+arrow | New pane on that side of this one, with an empty tab. The focus stays. |
+| Ctrl+K arrow / Ctrl+K Shift+arrow / Ctrl+K Alt+arrow | Go to the pane on that side / move the file there / show it there too. Each makes the pane if there is none. |
+| Ctrl+K Ctrl+Alt+arrow / Ctrl+K Ctrl+Shift+arrow | Move the file to a new pane on that side / remove the pane on that side |
+| Ctrl+1…3 / Ctrl+Shift+1…3 | Focus a pane / move the tab to it |
+| Ctrl+F, Ctrl+H, F3, Ctrl+F3 | Find, replace, next match, find the word under the caret |
+| Ctrl+D, Ctrl+K Ctrl+D, Alt+F3 | Add next match, skip it, select all matches |
+| Ctrl+Shift+L, Ctrl+Alt+Up/Down | Split the selection into lines, add a caret above or below |
+| Ctrl+/ or Ctrl+4 | Toggle line comments (`#` or `%`) |
+| Ctrl+Shift+D, Ctrl+Shift+K, Ctrl+Shift+Up/Down | Duplicate, delete or move lines |
+| Ctrl+L, Ctrl+J, Ctrl+] / Ctrl+[ | Select line, join lines, indent / unindent |
+| Ctrl+Shift+B | Insert `breakpoint()` in Python |
+| F5 / F4 | Save all files and run the Python file / open a Python prompt, each in a new tab |
+| Up, Down / Escape / Ctrl+L in a REPL tab | History / clear the input / clear the output |
+| Escape | Close the build panel |
+| Ctrl+Space, Ctrl+K Ctrl+I | Complete, show the type and documentation |
+| F12 / Shift+F12 | Go to definition, or a `\ref`/`\cite` key's label or entry / find references |
+| F8 / Shift+F8 | List problems / go to the next one |
+| Ctrl+. , Ctrl+K Ctrl+F | Quick fix or spelling suggestions, format the file with Ruff |
+| Ctrl+B or F7 / Ctrl+Break or Ctrl+Alt+C | Save and build the LaTeX document / cancel the build |
+| Ctrl+Alt+J | Show the caret's line in the PDF (SyncTeX) |
+| Alt+Z or Super+Shift+W | Toggle soft wrap |
+| Ctrl+Q | Quit, keeping unsaved buffers |
+
+The full list, with the command names used in `[keys]`, is in [CONFIGURATION.md](CONFIGURATION.md#commands).

@@ -1,0 +1,811 @@
+#include "app/window.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <utility>
+
+namespace stc {
+namespace {
+constexpr uint64_t checkpoint_bytes = 8 * 1024 * 1024;
+
+fs::path normalize(const fs::path &path) {
+    std::error_code ec;
+    auto absolute = fs::absolute(path, ec);
+    return (ec ? path : absolute).lexically_normal();
+}
+
+const char *trace_status(SaveJob::Status s) {
+    switch (s) {
+    case SaveJob::Ok: return "ok";
+    case SaveJob::Conflict: return "conflict";
+    case SaveJob::Exists: return "exists";
+    case SaveJob::HardLinked: return "hardlinked";
+    default: return "failed";
+    }
+}
+}  // namespace
+
+BufferPtr Window::make_buffer() {
+    auto b = std::make_shared<Buffer>();
+    b->serial = ++serial;
+    b->id = Journal::new_id();
+    buffers.push_back(b);
+    return b;
+}
+
+BufferPtr Window::find_buffer(const fs::path &path) {
+    for (auto &b : buffers)
+        if (!b->path.empty() && b->path == path) return b;
+    const Stamp stamp = Stamp::of(path);
+    if (!stamp.exists) return nullptr;
+    for (auto &b : buffers)
+        if (!b->path.empty() && b->disk.exists && b->disk.dev == stamp.dev && b->disk.ino == stamp.ino)
+            return b;
+    return nullptr;
+}
+
+void Window::remember_recent(const fs::path &path) {
+    std::erase(recent_files, path);
+    recent_files.push_front(path);
+    if (recent_files.size() > 50) recent_files.pop_back();
+}
+
+void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
+    path = normalize(path);
+    if (group >= columns) group = -1;
+    Group &g = group >= 0 ? ensure_group(group) : current();
+    if (BufferPtr b = find_buffer(path)) {
+        Group *where = nullptr;
+        int index = -1;
+        for (auto *candidate : shown_groups(&g)) {
+            for (size_t i = 0; i < candidate->tabs.size() && index < 0; ++i)
+                if (candidate->tabs[i].buf == b) index = static_cast<int>(i);
+            if (index >= 0) {
+                where = candidate;
+                break;
+            }
+        }
+        if (!where) {
+            where = &g;
+            index = add_tab(g, b);
+        }
+        if (line > 0) b->jump = {line, column};
+        keep_tab(b.get());  // Opening a previewed file keeps it.
+        select(*where, index);
+        if (line > 0 && b->ready && where->shown == b.get()) restore_state(*where, where->tabs[index]);
+        return;
+    }
+    auto b = make_buffer();
+    b->path = path;
+    b->lang = language_for(path);
+    b->wrap = settings.get(b->lang).wrap || force_wrap;
+    if (line > 0) b->jump = {line, column};
+    const int index = add_tab(g, b);
+    remember_recent(path);
+    select(g, index);
+}
+
+void Window::new_file(Group *into) {
+    auto b = make_buffer();
+    b->untitled = ++untitled_count;
+    b->doc = util.send(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT);
+    b->ready = true;
+    b->wrap = settings.get(Language::Plain).wrap || force_wrap;
+    Group &g = into ? *into : current();
+    select(g, add_tab(g, b));
+    if (trace) std::fprintf(stderr, "new file group=%d tabs=%zu\n", g.index, g.tabs.size());
+}
+
+void Window::setup(Editor &e, Buffer *b) {
+    const Values &v = settings.get(b->lang);
+    int tab = v.tab_size;
+    bool spaces = v.spaces;
+    if (v.detect && b->indent.tabs >= 0) {
+        spaces = b->indent.tabs == 0;
+        if (spaces && b->indent.width) tab = b->indent.width;
+    }
+    if (b->repl) spaces = false;  // Tab types a tab, as Python's prompt takes it.
+    e.setup_document(b->lang, !b->reduced && !force_plain, b->eol, tab, spaces);
+    e.send(SCI_SETREADONLY, b->preview);
+    if (b->results) e.send(SCI_SETUNDOCOLLECTION, 0);
+    if (b->from_journal) {
+        // Recovered text differs from the disk version, with no undo history.
+        e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(-1));
+        b->from_journal = false;
+        b->dirty = true;
+        update_tabs(b);
+    }
+    b->setup_done = true;
+}
+
+void Window::load(const BufferPtr &b) {
+    if (trace) std::fprintf(stderr, "load %s\n", b->name().c_str());
+    b->loading = true;
+    if (b != nullptr && active_buffer() == b.get()) message("Opening " + b->name() + "…");
+    std::weak_ptr<Buffer> weak = b;
+    auto *loader = reinterpret_cast<Scintilla::ILoader *>(util.send(SCI_CREATELOADER, 0, 0));
+    if (!loader) {
+        b->loading = false;
+        b->failed = true;
+        message("The editor could not allocate a document.");
+        return;
+    }
+    if (b->from_journal) {
+        journal->recover(b->meta, loader, [this, weak, loader](std::string error) {
+            auto b = weak.lock();
+            if (!b || closed) {
+                loader->Release();
+                return;
+            }
+            b->loading = false;
+            if (!error.empty()) {
+                loader->Release();
+                b->failed = true;
+                b->dirty = false;
+                b->gen = 0;  // Closing the tab must not delete what could not be read.
+                update_tabs(b.get());
+                message(b->name() + ": " + error);
+                return;
+            }
+            b->doc = reinterpret_cast<sptr_t>(loader->ConvertToDocument());
+            b->bom = b->meta.bom;
+            b->eol = b->meta.eol;
+            b->disk = b->meta.disk;
+            Stamp now;
+            if (!b->path.empty()) {
+                now = Stamp::of(b->path);
+                b->conflict = b->disk.exists ? !now.same(b->disk) : now.exists;
+            }
+            loaded(b);
+            auto report = [this](const BufferPtr &b) {
+                if (trace)
+                    std::fprintf(stderr, "recovered %s conflict=%d\n", b->name().c_str(), int(b->conflict));
+                if (b->conflict) {
+                    message("Recovered unsaved text for " + b->name()
+                            + ". The file on disk changed since; saving will ask before overwriting.");
+                    if (b->crashed) compare_with_disk(b);
+                } else if (b->crashed) {
+                    message("Recovered unsaved text for " + b->name() + ".");
+                }
+            };
+            size_t length = b->bom ? 3 : 0;
+            with_doc(b.get(), [&](Editor &e) { length += e.send(SCI_GETLENGTH); });
+            if (!b->conflict || !now.exists || now.size != length) {
+                report(b);
+                return;
+            }
+            // A crash between the rename and clearing the journal leaves the
+            // recovered text already on disk; that buffer is simply saved.
+            auto text = std::make_shared<std::string>(b->bom ? "\xef\xbb\xbf" : "");
+            with_doc(b.get(), [&](Editor &e) { *text += e.text(); });
+            auto same = std::make_shared<bool>(false);
+            background([text, same, file = b->path] {
+                std::ifstream in(file, std::ios::binary);
+                std::string data(text->size(), '\0');
+                *same = in.read(data.data(), data.size()) && in.peek() == EOF && data == *text;
+            }, [this, weak, same, now, report] {
+                auto b = weak.lock();
+                if (!b || closed) return;
+                if (!*same || !Stamp::of(b->path).same(now)) {
+                    report(b);
+                    return;
+                }
+                b->disk = now;
+                b->conflict = false;
+                with_doc(b.get(), [](Editor &e) { e.send(SCI_SETSAVEPOINT); });
+                set_dirty(b.get(), false);
+                if (trace) std::fprintf(stderr, "recovered %s saved=1\n", b->name().c_str());
+                message(b->name() + " was saved before STC stopped.");
+            });
+        });
+        return;
+    }
+    auto job = std::make_shared<LoadJob>();
+    job->file = b->path.empty() ? b->origin : b->path;
+    job->loader = loader;
+    background([job] { job->run(); }, [this, job, weak] {
+        auto b = weak.lock();
+        if (!b || closed) return;
+        b->loading = false;
+        if (!job->error.empty()) {
+            std::error_code ec;
+            const auto folder = job->file.parent_path();
+            if (job->error == "File not found." && !b->path.empty() && fs::is_directory(folder, ec)) {
+                // Like Sublime, a missing name becomes a new file saved on request.
+                b->doc = reinterpret_cast<sptr_t>(job->take());
+                b->disk = {};
+                loaded(b);
+                message(b->name() + " is a new file.");
+                return;
+            }
+            b->failed = true;
+            message(b->name() + ": " + job->error);
+            if (trace) std::fprintf(stderr, "open failed %s\n", job->error.c_str());
+            for (auto &g : groups)
+                for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
+                    if (g->tabs[i].buf == b) drop_tab(*g, i);
+            forget(b.get());
+            return;
+        }
+        b->doc = reinterpret_cast<sptr_t>(job->take());
+        b->bom = job->bom;
+        b->eol = job->eol;
+        b->reduced = job->reduced;
+        b->preview = job->preview || !b->label.empty();
+        b->indent = job->indent;
+        b->disk = job->stamp;
+        loaded(b);
+        if (active_buffer() == b.get())
+            message(b->preview ? "Read-only preview · Long lines clipped to 4 KiB"
+                    : b->reduced ? "Large file · Highlighting and wrap off"
+                                 : "Ctrl+Shift+P  Commands     Ctrl+P  Go to file");
+    });
+}
+
+void Window::loaded(const BufferPtr &b) {
+    b->ready = true;
+    bool shown = false;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (auto &g : groups) {
+            if ((pass == 0) != (g->index == focus)) continue;
+            if (g->active >= 0 && g->active < static_cast<int>(g->tabs.size()) && g->tabs[g->active].buf == b) {
+                if (g->index == focus) loaded_time = g_get_monotonic_time();
+                show(*g, g->active);
+                shown = true;
+            }
+        }
+    }
+    if (!shown) with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
+    painted = false;
+    python_track(b.get());
+    latex_loaded(b.get());
+    for (auto &fn : std::exchange(b->when_ready, {})) fn();
+}
+
+void Window::forget(Buffer *b) {
+    python_untrack(b);
+    for (auto &fn : std::exchange(b->after_save, {})) fn(false);
+    journal_clean(b);
+    for (auto &g : groups) release_views(*g, b);
+    for (auto &g : groups) std::erase(g->recent, b);
+    std::erase_if(buffers, [&](const BufferPtr &p) { return p.get() == b; });
+}
+
+std::optional<fs::path> Window::choose_path(bool saving, const Buffer *b) {
+    if (trace) std::fprintf(stderr, "dialog file\n");
+    dialog_open = true;
+    auto *picker = gtk_file_chooser_dialog_new(saving ? "Save As" : "Open File", GTK_WINDOW(window),
+        saving ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
+        "Cancel", GTK_RESPONSE_CANCEL, saving ? "Save" : "Open", GTK_RESPONSE_ACCEPT, nullptr);
+    auto *chooser = GTK_FILE_CHOOSER(picker);
+    gtk_file_chooser_set_do_overwrite_confirmation(chooser, true);
+    fs::path folder;
+    if (b && !b->path.empty()) folder = b->path.parent_path();
+    else if (const Buffer *a = active_buffer(); a && !a->path.empty()) folder = a->path.parent_path();
+    if (!folder.empty()) gtk_file_chooser_set_current_folder(chooser, folder.c_str());
+    if (saving) {
+        const std::string name = b && !b->path.empty() ? b->path.filename().string()
+                                 : b && !b->label.empty() ? b->label : "untitled.txt";
+        gtk_file_chooser_set_current_name(chooser, name.c_str());
+    }
+    std::optional<fs::path> result;
+    if (gtk_dialog_run(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT) {
+        char *path = gtk_file_chooser_get_filename(chooser);
+        if (path) result = fs::path(path);
+        g_free(path);
+    }
+    gtk_widget_destroy(picker);
+    dialog_open = false;
+    gtk_widget_grab_focus(current().view->edit.widget);
+    return result;
+}
+
+int Window::ask(const std::string &heading, const std::string &detail,
+                std::initializer_list<std::pair<const char *, int>> buttons, int fallback) {
+    if (trace) std::fprintf(stderr, "dialog %s\n", heading.c_str());
+    dialog_open = true;
+    auto *dialog = gtk_message_dialog_new(GTK_WINDOW(window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
+                                          GTK_BUTTONS_NONE, "%s", heading.c_str());
+    if (!detail.empty())
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s", detail.c_str());
+    for (const auto &[text, id] : buttons) gtk_dialog_add_button(GTK_DIALOG(dialog), text, id);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), fallback);
+    int result = gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+    dialog_open = false;
+    if (result < 0) result = fallback;
+    if (trace) std::fprintf(stderr, "answer %d\n", result);
+    if (!closed) gtk_widget_grab_focus(current().view->edit.widget);
+    return result;
+}
+
+bool Window::confirm_close(const BufferPtr &b) {
+    const int answer = ask("Save changes to “" + b->name() + "” before closing?",
+                           "Your changes will be lost if you don't save them.",
+                           {{"_Don't Save", 1}, {"_Cancel", 0}, {"_Save", 2}}, 0);
+    if (answer == 2) {
+        b->close_when_saved = true;
+        save(b);
+        return false;
+    }
+    if (answer == 1) {
+        journal_clean(b.get());
+        return true;
+    }
+    return false;
+}
+
+void Window::save(const BufferPtr &b, bool as) {
+    auto abandon = [&] {
+        for (auto &fn : std::exchange(b->after_save, {})) fn(false);
+    };
+    if (!b->ready) {
+        message("Wait until " + b->name() + " has loaded.");
+        return abandon();
+    }
+    if (b->preview || b->repl) {
+        message(b->repl ? "A REPL tab is not a file. Copy its text to a new tab to save it."
+                        : "Read-only previews cannot be saved.");
+        return abandon();
+    }
+    if (b->saving) {
+        if (!as) b->save_again = true;
+        return;
+    }
+    fs::path target = b->path;
+    bool overwrite = false;
+    if (as || target.empty()) {
+        auto chosen = choose_path(true, b.get());
+        if (!chosen) {
+            b->close_when_saved = false;
+            return abandon();
+        }
+        target = normalize(*chosen);
+        overwrite = true;
+    }
+    // Format on save goes through Ruff first, for Python files it tracks.
+    if (formats_on_save(b.get(), target)) {
+        if (target == b->path) python_track_now(b.get());  // Saved before its turn.
+        b->save_note = unformatted_reason(b.get());
+        if (b->save_note.empty()) {
+            save_with_format(b, target, overwrite);
+            return;
+        }
+    }
+    start_save(b, target, overwrite, false);
+}
+
+void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, bool break_links,
+                        const std::string *text, size_t text_revision) {
+    auto job = std::make_shared<SaveJob>();
+    const Values &v = settings.get(b->lang);
+    if (text) {
+        if (b->bom) job->bytes = "\xef\xbb\xbf";
+        job->bytes += *text;
+    } else {
+        with_doc(b.get(), [&](Editor &e) {
+            if (v.trim) e.trim_trailing_whitespace();
+            if (v.final_newline) e.ensure_newline(b->eol);
+            if (b->bom) job->bytes = "\xef\xbb\xbf";
+            job->bytes += e.text();
+        });
+    }
+    job->target = target;
+    job->expected = target == b->path ? b->disk : Stamp{};
+    job->overwrite = overwrite;
+    job->break_links = break_links;
+    const size_t revision_at = text ? text_revision : b->revision;
+    b->saving = true;
+    message("Saving " + b->name() + "…");
+    auto finished = [this, job, b, revision_at, target, break_links] {
+        b->saving = false;
+        if (closed) return;
+        if (trace) std::fprintf(stderr, "save %s bytes=%zu\n", trace_status(job->status), job->bytes.size());
+        bool keep_quitting = false, retried = false;
+        switch (job->status) {
+        case SaveJob::Ok: {
+            const bool moved = b->path != target;
+            b->path = target;
+            b->label.clear();
+            b->disk = job->result;
+            b->conflict = false;
+            if (moved) {
+                python_untrack(b.get());
+                const Language lang = language_for(target);
+                if (lang != b->lang || b->untitled) {
+                    b->lang = lang;
+                    b->setup_done = false;
+                    with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
+                    for (auto &g : groups)
+                        if (g->shown == b.get()) apply_look(*g, false);
+                }
+                b->untitled = 0;
+                python_track(b.get());
+            }
+            if (b->revision == revision_at) {
+                with_doc(b.get(), [](Editor &e) { e.send(SCI_SETSAVEPOINT); });
+                set_dirty(b.get(), false);
+            } else if (moved) {
+                b->need_base = true;  // Journal metadata must name the new path.
+                schedule_flush();
+            }
+            remember_recent(target);
+            note_saved(target);
+            b->base_stale = true;
+            b->changes_after = g_get_monotonic_time() + 500000;
+            schedule_changes(false);
+            latex_saved(b.get());
+            update_tabs(b.get());
+            title();
+            refresh();
+            schedule_session();
+            if (const std::string note = std::exchange(b->save_note, {}); !note.empty())
+                job->warning += (job->warning.empty() ? "" : " · ") + note;
+            message("Saved " + (job->warning.empty() ? target.string() : target.filename().string() + " · " + job->warning));
+            if (trace) std::fprintf(stderr, "saved bytes=%zu\n", job->bytes.size());
+            if (target == config_dir / "settings.ini") {
+                const PythonPrefs before = settings.python;
+                settings.load(target);
+                const PythonPrefs &now = settings.python;
+                if (before.type_checker != now.type_checker || before.ruff != now.ruff ||
+                    before.venv_tools != now.venv_tools || before.ty_command != now.ty_command || before.ruff_command != now.ruff_command ||
+                    before.pyright_command != now.pyright_command || before.python_venv_path != now.python_venv_path)
+                    for (auto &w : workspaces) restart_python_servers(*w);
+                apply_settings();
+                keymap.load(target);
+                if (!settings.error.empty()) message(settings.error);
+                else if (!keymap.error().empty()) message(keymap.error());
+            }
+            keep_quitting = true;
+            if (b->close_when_saved && !b->dirty) {
+                b->close_when_saved = false;
+                for (auto &g : groups)
+                    for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
+                        if (g->tabs[i].buf == b) drop_tab(*g, i);
+                forget(b.get());
+            }
+            break;
+        }
+        case SaveJob::Conflict: {
+            const int answer = ask("“" + b->name() + "” changed on disk",
+                "Another program modified this file after STC opened it. Overwrite it with your "
+                "version, or compare the two first.",
+                {{"Co_mpare", 1}, {"_Cancel", 0}, {"_Overwrite", 2}}, 0);
+            if (answer == 2) {
+                retried = true;
+                start_save(b, target, true, break_links);
+            } else if (answer == 1) {
+                compare_with_disk(b);
+            }
+            break;
+        }
+        case SaveJob::Exists: {
+            const int answer = ask("“" + target.filename().string() + "” already exists",
+                                   "Replace it with this text?", {{"_Cancel", 0}, {"_Replace", 2}}, 0);
+            if (answer == 2) {
+                retried = true;
+                start_save(b, target, true, break_links);
+            }
+            break;
+        }
+        case SaveJob::HardLinked: {
+            const int answer = ask("“" + b->name() + "” has other hard links",
+                "Saving replaces this name with a new file. The other links keep the previous text.",
+                {{"_Cancel", 0}, {"Save _Anyway", 2}}, 0);
+            if (answer == 2) {
+                retried = true;
+                start_save(b, target, job->overwrite, true);
+            }
+            break;
+        }
+        default:
+            message("Could not save " + b->name() + ": " + job->error);
+            ask("Could not save “" + b->name() + "”", job->error + " Your text is still open and unsaved.",
+                {{"_OK", 0}}, 0);
+            break;
+        }
+        if (!keep_quitting) {
+            quit_requested = false;
+            b->close_when_saved = false;
+        }
+        if (!retried && !b->save_again)  // A queued save reports instead.
+            for (auto &fn : std::exchange(b->after_save, {})) fn(job->status == SaveJob::Ok);
+        if (b->save_again) {
+            b->save_again = false;
+            save(b);
+        } else if (quit_requested) {
+            request_quit(quit_signal);
+        }
+    };
+    auto begin = [job, finished] { background([job] { job->run(); }, finished); };
+    if (journal && journal->ok() && b->dirty) {
+        // Edits reach the journal before the file can change, so a crash during
+        // the save still recovers the unsaved text.
+        flush_journal();
+        journal->then(begin);
+    } else {
+        begin();
+    }
+}
+
+void Window::save_all() {
+    for (auto b : std::vector<BufferPtr>(buffers))
+        if (b->dirty && b->ready && !b->preview) save(b);
+}
+
+void Window::revert(const BufferPtr &b) {
+    if (b->path.empty() || !b->ready) return;
+    if (b->dirty && ask("Discard unsaved changes to “" + b->name() + "”?", "The file reloads from disk.",
+                        {{"_Cancel", 0}, {"_Discard", 1}}, 0) != 1)
+        return;
+    auto job = std::make_shared<LoadJob>();
+    job->file = b->path;
+    job->loader = reinterpret_cast<Scintilla::ILoader *>(util.send(SCI_CREATELOADER, 0, 0));
+    std::weak_ptr<Buffer> weak = b;
+    background([job] { job->run(); }, [this, job, weak] {
+        auto b = weak.lock();
+        if (!b || closed) return;
+        if (!job->error.empty()) {
+            message(b->name() + ": " + job->error);
+            return;
+        }
+        for (auto &g : groups)
+            if (g->shown == b.get()) save_state(*g);
+        const sptr_t old = b->doc;
+        b->doc = reinterpret_cast<sptr_t>(job->take());
+        b->bom = job->bom;
+        b->eol = job->eol;
+        b->reduced = job->reduced;
+        b->preview = job->preview;
+        b->indent = job->indent;
+        b->disk = job->stamp;
+        b->conflict = false;
+        b->setup_done = false;
+        b->measured = SIZE_MAX;
+        b->base_stale = true;
+        b->diffed = SIZE_MAX;
+        clear_words();
+        for (auto &g : groups) {
+            if (g->shown != b.get()) continue;
+            g->shown = nullptr;
+            attach(*g, b.get());
+            if (g->active >= 0) restore_state(*g, g->tabs[g->active]);
+        }
+        if (!b->setup_done) with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
+        for (auto &g : groups) release_views(*g, b.get());  // Hidden views of the old text.
+        python_replaced(b.get());
+        reinterpret_cast<Scintilla::IDocumentEditable *>(old)->Release();
+        set_dirty(b.get(), false);
+        update_tabs(b.get());
+        refresh();
+        message("Reloaded " + b->name() + " from disk.");
+    });
+}
+
+void Window::compare_with_disk(const BufferPtr &b) {
+    if (b->path.empty()) return;
+    auto copy = make_buffer();
+    copy->origin = b->path;
+    copy->label = b->name() + " (on disk)";
+    copy->lang = b->lang;
+    copy->wrap = b->wrap;
+    ensure_groups(2);
+    const int other = focus == 0 ? 1 : 0;
+    Group &g = *groups[other];
+    const int index = add_tab(g, copy);
+    show(g, index);
+    message("Showing the disk version of " + b->name() + " beside your unsaved text.");
+}
+
+void Window::check_disk() {
+    if (closed || dialog_open) return;
+    for (auto b : std::vector<BufferPtr>(buffers)) {
+        if (!b->ready || b->path.empty() || b->saving || !b->disk.exists) continue;
+        const Stamp now = Stamp::of(b->path);
+        if (now.same(b->disk)) continue;
+        if (!now.exists) {
+            if (!b->conflict) message(b->name() + " was deleted or moved on disk. Save to recreate it.");
+            b->conflict = true;
+        } else if (!b->dirty && !b->preview) {
+            b->disk = now;  // Avoid repeating the reload while it runs.
+            revert(b);
+        } else if (!b->conflict) {
+            b->conflict = true;
+            message(b->name() + " changed on disk. Your unsaved edits are kept; saving will ask first.");
+        }
+    }
+}
+
+void Window::request_quit(bool signal) {
+    quit_signal = quit_signal || signal;
+    quit_requested = true;
+    if (quitting) return;
+    for (auto &b : buffers)
+        if (b->saving) {
+            message("Waiting for saves to finish…");
+            return;
+        }
+    if (!quit_signal && !settings.hot_exit) {
+        std::vector<BufferPtr> dirty;
+        for (auto &b : buffers)
+            if (b->dirty) dirty.push_back(b);
+        if (!dirty.empty()) {
+            std::string names;
+            for (size_t i = 0; i < dirty.size() && i < 8; ++i) names += (i ? ", " : "") + dirty[i]->name();
+            const int answer = ask("Save changes to " + std::to_string(dirty.size()) + " file"
+                                       + (dirty.size() > 1 ? "s" : "") + " before closing?",
+                                   names, {{"_Don't Save", 1}, {"_Cancel", 0}, {"_Save", 2}}, 0);
+            if (answer == 0) {
+                quit_requested = false;
+                return;
+            }
+            if (answer == 2) {
+                for (auto &b : dirty) {
+                    if (!b->ready) {
+                        message("Open " + b->name() + " to review its recovered text before saving.");
+                        quit_requested = false;
+                        return;
+                    }
+                    save(b);
+                }
+                return;  // Each completed save calls request_quit again.
+            }
+            for (auto &b : dirty) {
+                journal_clean(b.get());
+                b->dirty = false;
+            }
+        }
+    }
+    if (!quit_signal && settings.hot_exit && journal && journal->ok()) {
+        // Hot exit keeps unsaved text only through the journal. Write it now
+        // and ask before quitting if that failed, such as on a full disk.
+        journal_failures();
+        flush_journal();
+        journal->drain();
+        std::string lost;
+        for (const auto &f : journal->take_failures())
+            for (auto &b : buffers)
+                if (b->id == f.id && b->dirty && lost.find(b->name()) == std::string::npos)
+                    lost += (lost.empty() ? "" : ", ") + b->name();
+        if (!lost.empty()) {
+            const int answer = ask("Unsaved changes cannot be kept",
+                                   "The recovery journal could not be written for " + lost +
+                                       ". Quitting now loses those changes. Save them elsewhere with Save As first.",
+                                   {{"_Cancel", 0}, {"_Quit Anyway", 1}}, 0);
+            if (answer != 1) {
+                quit_requested = false;
+                for (auto &b : buffers)
+                    if (b->dirty) b->need_base = true;
+                return;
+            }
+        }
+    }
+    finish_quit();
+}
+
+void Window::finish_quit() {
+    quitting = true;
+    if (journal_timer) {
+        g_source_remove(journal_timer);
+        journal_timer = 0;
+    }
+    flush_journal();
+    if (start_guard_timer) start_guard_done();  // Quitting early is not a failed start.
+    if (session_enabled) journal->write_file(state_dir / "session.ini", session_data(true));
+    if (!(quit_signal && !settings.hot_exit)) journal->mark_closed();
+    journal->drain();
+    for (auto &b : buffers) b->repl.reset();  // Stops what runs in REPL tabs.
+    if (trace) std::fprintf(stderr, "quit\n");
+    if (dialog_open) std::_Exit(0);  // Everything is on disk; avoid tearing down a nested loop.
+    closed = true;
+    // Language servers and their callbacks go before the widgets they update.
+    for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
+                          &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &search_timer, &search_idle,
+                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer})
+        if (*source) g_source_remove(std::exchange(*source, 0));
+    if (file_search) {
+        // Results must not reach the widgets destroyed below.
+        file_search->cancel();
+        std::thread([search = std::move(file_search)] {}).detach();
+    }
+    stop_name_search();
+    search_places.clear();
+    for (auto &b : buffers) b->workspace = nullptr;
+    workspaces.clear();
+    tool_install.reset();
+    latex_roots.clear();  // Stops running builds; the PDF viewer keeps running.
+    build_shown = last_latex_root = nullptr;
+    gtk_widget_destroy(window);
+}
+
+JournalMeta Window::meta_for(Buffer *b) {
+    JournalMeta m;
+    m.id = b->id;
+    m.path = b->path;
+    m.untitled = b->untitled;
+    m.bom = b->bom;
+    m.eol = b->eol;
+    m.disk = b->disk;
+    m.gen = b->gen;
+    return m;
+}
+
+void Window::journal_record(Buffer *b, const SCNotification *n) {
+    if (!journal || !journal->ok() || b->preview || b->repl) return;
+    if (!b->gen || b->need_base) {
+        b->need_base = true;
+    } else if ((n->modificationType & SC_MOD_INSERTTEXT) && n->text) {
+        record_insert(b->pending, n->position, n->text, n->length);
+    } else if (n->modificationType & SC_MOD_DELETETEXT) {
+        record_delete(b->pending, n->position, n->length);
+    } else {
+        b->need_base = true;
+    }
+    schedule_flush();
+}
+
+void Window::schedule_flush() {
+    if (journal_timer || quitting) return;
+    journal_timer = g_timeout_add(1000, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        w->journal_timer = 0;
+        w->flush_journal();
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
+void Window::flush_journal() {
+    if (!journal || !journal->ok()) return;
+    journal_failures();
+    for (auto &b : buffers) {
+        if (!b->ready || !b->dirty || b->preview || !b->setup_done) {
+            b->pending.clear();
+            continue;
+        }
+        if (b->need_base || !b->gen || b->logged > checkpoint_bytes) {
+            checkpoint(b.get());
+        } else if (!b->pending.empty()) {
+            b->logged += b->pending.size();
+            journal->append(b->id, b->gen, std::move(b->pending));
+            b->pending.clear();
+        }
+    }
+    journal->then([this] { if (!closed && !quitting) journal_failures(); });
+}
+
+void Window::journal_failures() {
+    const auto failed = journal->take_failures();
+    if (failed.empty()) return;
+    std::string names;
+    for (const auto &f : failed)
+        for (auto &b : buffers)
+            if (b->id == f.id && !b->need_base) {
+                b->need_base = true;  // The next flush writes the whole text again.
+                names += (names.empty() ? "" : ", ") + b->name();
+            }
+    if (names.empty()) return;
+    message("Unsaved changes to " + names + " are not protected against a crash: the recovery journal in " +
+            display_path(journal->dir()) + " could not be written (" + failed.back().error + ").");
+}
+
+void Window::checkpoint(Buffer *b) {
+    std::string text;
+    with_doc(b, [&](Editor &e) { text = e.text(); });
+    ++b->gen;
+    journal->checkpoint(meta_for(b), std::move(text));
+    b->need_base = false;
+    b->pending.clear();
+    b->logged = 0;
+}
+
+void Window::journal_clean(Buffer *b) {
+    if (b->gen && journal) journal->remove(b->id);
+    b->gen = 0;
+    b->need_base = false;
+    b->pending.clear();
+    b->logged = 0;
+}
+
+}  // namespace stc

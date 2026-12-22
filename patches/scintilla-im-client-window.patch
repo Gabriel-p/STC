@@ -1,0 +1,17 @@
+--- a/gtk/ScintillaGTK.cxx
++++ b/gtk/ScintillaGTK.cxx
+@@ -378,6 +378,14 @@
+ 			gtk_widget_unrealize(PWidget(scrollbarh));
+ 		gtk_widget_unrealize(PWidget(wPreedit));
+ 		gtk_widget_unrealize(PWidget(wPreeditDraw));
++		// STC patch: detach the input method from the window while the window
++		// still names this widget. ibus hooks the widget's button-press-event
++		// and unhooks it only by looking the widget up from its client window.
++		// If its context outlives this release (a pending D-Bus create holds a
++		// reference), it would otherwise look up the destroyed window later,
++		// fail to unhook, and the next click would use the freed context.
++		if (im_context)
++			gtk_im_context_set_client_window(im_context.get(), nullptr);
+ 		im_context.reset();
+ 		if (GTK_WIDGET_CLASS(parentClass)->unrealize)
+ 			GTK_WIDGET_CLASS(parentClass)->unrealize(widget);

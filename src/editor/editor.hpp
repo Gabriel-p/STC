@@ -1,0 +1,95 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+#include <gtk/gtk.h>
+#include <Scintilla.h>
+#include <ScintillaWidget.h>
+
+namespace stc {
+
+enum class Language { Plain, Python, LaTeX, BibTeX, Ini, Markdown };
+
+// Indicators shared by every view.
+constexpr int find_indicator = 8;     // Find bar matches.
+constexpr int result_indicator = 9;   // Matches in Find Results.
+constexpr int heading_indicator = 10;  // File names in Find Results.
+constexpr int dim_indicator = 11;      // Line numbers and summaries in Find Results.
+constexpr int info_indicator = 12, warning_indicator = 13, error_indicator = 14;  // Diagnostics.
+constexpr int spell_indicator = 15;  // Misspelled words.
+constexpr int word_indicator = 16;   // Where the selected word appears.
+// Lines that differ from the saved or committed text.
+constexpr int added_marker = 16, modified_marker = 17, removed_marker = 18, removed_end_marker = 19;
+constexpr int change_margin = 0, number_margin = 1, symbol_margin = 2;
+constexpr int info_marker = 20, warning_marker = 21, error_marker = 22;
+const char *language_name(Language language);
+namespace theme { struct Page; }
+const theme::Page &page_for(Language language);  // The colours its files are shown in.
+Language language_for(const std::filesystem::path &path);
+
+// View appearance that can vary by language.
+struct Look {
+    std::string font = "JetBrains Mono";  // Bundled in data/fonts.
+    int size = 11;
+    int ruler = 88;
+    bool caret_line = true, guides = true, numbers = true, past_end = true;
+};
+
+// Thin adapter over one Scintilla view. Document-level state (text, undo,
+// lexer, indentation) moves with the document between views.
+struct Editor {
+    GtkWidget *widget = scintilla_object_new();
+    bool word_mode = false;
+    int removal_shape = 0;  // Line height the marks were made for.
+
+    sptr_t send(unsigned msg, uptr_t w = 0, sptr_t l = 0) const {
+        return scintilla_object_send_message(SCINTILLA_OBJECT(widget), msg, w, l);
+    }
+    sptr_t send(unsigned msg, uptr_t w, const std::string &text) const {
+        return send(msg, w, reinterpret_cast<sptr_t>(text.c_str()));
+    }
+
+    // View level.
+    void configure(const Look &look, Language language = Language::Plain);
+    void colors(Language language, bool slant = true);
+    void shape_removals();  // Fits the marks for removed lines to the line height.
+    void show_numbers(bool numbers, bool changes);
+    void markdown_colors(bool slant);
+    void italics();  // Slants the styles Mariana shows in italics.
+    // Document level. Run once per document while it is attached.
+    void setup_document(Language language, bool lexer, int eol, int tab, bool spaces);
+
+    std::string text() const;
+    std::string text_head(sptr_t limit) const;  // The first bytes, up to limit.
+    std::string selected() const;
+    sptr_t line_of(sptr_t pos) const { return send(SCI_LINEFROMPOSITION, pos); }
+
+    // Editing commands. Each is a single undo step.
+    void select_next(bool skip);
+    void select_all_matches();
+    bool single_selection();
+    void toggle_comment(Language language);
+    void delete_lines();
+    void select_lines();
+    void join_lines();
+    void indent(bool more);
+    void split_into_lines();
+    void add_caret(int direction);
+    void newline(Language language, bool auto_indent);
+    void open_line(bool above, Language language, bool auto_indent);
+    void insert(const std::string &text);
+    void trim_trailing_whitespace();
+    void ensure_newline(int eol);
+    void change_case(bool upper);
+
+private:
+    struct LineSpan {
+        sptr_t first, last;
+    };
+    std::vector<LineSpan> selected_lines() const;
+    int indent_width() const;
+    void indent_new_line(size_t selection, Language language);
+};
+
+}  // namespace stc

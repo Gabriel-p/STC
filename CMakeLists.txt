@@ -1,0 +1,63 @@
+cmake_minimum_required(VERSION 3.20)
+project(stc VERSION 0.6.9 LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(desktop INTERFACE)
+if(STC_HEADERS)
+  # Local development headers, with the host Ubuntu desktop runtime.
+  set(inc "${STC_HEADERS}/usr/include")
+  target_include_directories(desktop SYSTEM INTERFACE
+    ${inc} ${inc}/gtk-3.0 ${inc}/glib-2.0 ${inc}/pango-1.0 ${inc}/cairo
+    ${inc}/atk-1.0 ${inc}/gdk-pixbuf-2.0 ${inc}/harfbuzz ${inc}/freetype2
+    ${STC_HEADERS}/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/glib-2.0/include)
+  target_link_libraries(desktop INTERFACE
+    -l:libgtk-3.so.0 -l:libgdk-3.so.0 -l:libpangocairo-1.0.so.0
+    -l:libpango-1.0.so.0 -l:libcairo.so.2 -l:libcairo-gobject.so.2 -l:libatk-1.0.so.0
+    -l:libgdk_pixbuf-2.0.so.0 -l:libgio-2.0.so.0 -l:libgobject-2.0.so.0
+    -l:libglib-2.0.so.0 -l:libgmodule-2.0.so.0 -l:libfontconfig.so.1)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0 gmodule-no-export-2.0 fontconfig)
+  target_link_libraries(desktop INTERFACE PkgConfig::GTK3)
+endif()
+
+set(sci ${PROJECT_SOURCE_DIR}/.local/src/scintilla)
+set(lex ${PROJECT_SOURCE_DIR}/.local/src/lexilla)
+file(GLOB editor_sources ${sci}/src/*.cxx ${sci}/gtk/*.cxx)
+file(GLOB lexer_sources ${lex}/lexlib/*.cxx)
+# Lexilla 5.6.0's char overload calls itself for ASCII bibliography fields.
+# Qualify the library helper in a generated copy, keeping upstream untouched.
+file(READ "${lex}/lexers/LexBibTeX.cxx" bib)
+string(REPLACE "IsASCII(ch) && IsAlphaNumeric(ch)" "IsASCII(ch) && Lexilla::IsAlphaNumeric(ch)" bib "${bib}")
+file(CONFIGURE OUTPUT LexBibTeX.cxx CONTENT "${bib}" @ONLY)
+add_library(engine STATIC ${editor_sources} ${sci}/gtk/scintilla-marshal.c
+  ${lexer_sources} ${lex}/lexers/LexPython.cxx ${lex}/lexers/LexLaTeX.cxx ${lex}/lexers/LexProps.cxx
+  ${CMAKE_CURRENT_BINARY_DIR}/LexBibTeX.cxx)
+target_include_directories(engine PUBLIC ${sci}/include ${lex}/include ${lex}/lexlib PRIVATE ${sci}/src)
+target_compile_definitions(engine PUBLIC GTK)
+target_link_libraries(engine PUBLIC desktop)
+add_executable(stc src/main.cpp src/app/process.cpp src/app/lifecycle.cpp
+  src/app/window.cpp src/app/files.cpp src/app/session.cpp src/app/commands.cpp
+  src/app/find.cpp src/app/palette.cpp src/app/settings.cpp src/app/keymap.cpp
+  src/app/project.cpp src/app/sidebar.cpp src/app/changes.cpp src/app/search_panel.cpp src/app/python.cpp src/app/repl.cpp src/app/latex.cpp
+  src/app/layout.cpp src/app/tabdrag.cpp src/app/hover.cpp src/app/minimap.cpp src/app/menu.cpp
+  src/editor/editor.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/io/disk.cpp src/io/journal.cpp src/io/worker.cpp
+  src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp
+  src/project/icons.cpp src/project/linediff.cpp
+  src/tools/json.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/spell.cpp)
+target_include_directories(stc PRIVATE src)
+target_compile_definitions(stc PRIVATE STC_VERSION="${PROJECT_VERSION}")
+target_compile_options(stc PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(stc PRIVATE engine)
+
+# Unit checks for the journal, saves, ignore rules, ranking, index and search.
+add_executable(stc-unit tests/unit.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/io/disk.cpp src/io/journal.cpp src/io/worker.cpp
+  src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp
+  src/project/icons.cpp src/project/linediff.cpp
+  src/tools/json.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/spell.cpp)
+target_include_directories(stc-unit PRIVATE src)
+target_compile_definitions(stc-unit PRIVATE STC_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_compile_options(stc-unit PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(stc-unit PRIVATE engine)

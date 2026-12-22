@@ -1,0 +1,366 @@
+#include "disk.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <random>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <glib.h>
+#include <Scintilla.h>
+
+namespace stc {
+namespace {
+constexpr size_t MiB = 1024 * 1024;
+constexpr std::string_view signature = "\xef\xbb\xbf";
+mode_t creation_mask = 022;
+
+Stamp from_stat(const struct stat &st) {
+    Stamp s;
+    s.exists = true;
+    s.dev = st.st_dev;
+    s.ino = st.st_ino;
+    s.size = st.st_size;
+    s.mtime_ns = int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+    s.mode = st.st_mode;
+    s.nlink = st.st_nlink;
+    s.uid = st.st_uid;
+    s.gid = st.st_gid;
+    return s;
+}
+
+// Removes temporary files left by saves that were killed before the rename.
+// A live save holds an exclusive lock on its temporary file, and the lock
+// disappears with the process, so a lockable file is abandoned. The age check
+// covers the moment between creating the file and locking it.
+void remove_abandoned(const fs::path &dir, const std::string &prefix) {
+    DIR *d = ::opendir(dir.c_str());
+    if (!d) return;
+    const time_t cutoff = ::time(nullptr) - 2;
+    while (const dirent *e = ::readdir(d)) {
+        if (std::strncmp(e->d_name, prefix.c_str(), prefix.size()) != 0) continue;
+        const fs::path file = dir / e->d_name;
+        const int fd = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) continue;
+        struct stat st;
+        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == ::geteuid()
+            && st.st_mtime < cutoff && ::flock(fd, LOCK_EX | LOCK_NB) == 0)
+            ::unlink(file.c_str());
+        ::close(fd);
+    }
+    ::closedir(d);
+}
+
+std::string suffix() {
+    static thread_local std::mt19937_64 rng{std::random_device{}()};
+    char text[24];
+    std::snprintf(text, sizeof text, "%012" PRIx64, static_cast<uint64_t>(rng() & 0xffffffffffffull));
+    return text;
+}
+
+bool oversized_line(std::string_view text) {
+    while (!text.empty()) {
+        const auto end = text.find_first_of("\r\n");
+        if (std::min(end, text.size()) > 256 * 1024) return true;
+        if (end == text.npos) break;
+        text.remove_prefix(end + 1);
+    }
+    return false;
+}
+
+std::string preview_text(std::string_view text) {
+    std::string result;
+    while (!text.empty()) {
+        const auto end = text.find_first_of("\r\n");
+        const auto length = std::min(end, text.size());
+        size_t keep = std::min<size_t>(length, 4096);
+        while (keep < length && (text[keep] & 0xc0) == 0x80) --keep;
+        result.append(text.substr(0, keep));
+        if (keep < length) result.append("  … [line clipped]");
+        if (end == text.npos) break;
+        result += text[end];
+        text.remove_prefix(end + 1);
+    }
+    return result;
+}
+}  // namespace
+
+void init_umask() {
+    creation_mask = ::umask(0);
+    ::umask(creation_mask);
+}
+
+std::string describe_errno(int error) {
+    switch (error) {
+    case ENOSPC: return "the disk is full";
+    case EDQUOT: return "the disk quota is exceeded";
+    case EACCES:
+    case EPERM: return "permission denied";
+    case EROFS: return "the file system is read-only";
+    case ENOENT: return "the folder no longer exists";
+    default: return std::strerror(error);
+    }
+}
+
+bool write_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        const auto count = ::write(fd, data.data(), data.size());
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) {
+            if (count == 0) errno = EIO;
+            return false;
+        }
+        data.remove_prefix(count);
+    }
+    return true;
+}
+
+uint64_t fnv1a(std::string_view data, uint64_t hash) {
+    for (unsigned char c : data) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+Stamp Stamp::of(const fs::path &path) {
+    struct stat st;
+    if (::stat(path.c_str(), &st)) return {};
+    return from_stat(st);
+}
+
+bool Stamp::same(const Stamp &o) const {
+    if (exists != o.exists) return false;
+    return !exists || (dev == o.dev && ino == o.ino && size == o.size && mtime_ns == o.mtime_ns);
+}
+
+std::string Stamp::encode() const {
+    if (!exists) return "none";
+    char text[128];
+    std::snprintf(text, sizeof text, "%" PRIu64 ":%" PRIu64 ":%" PRIu64 ":%" PRId64,
+                  dev, ino, size, mtime_ns);
+    return text;
+}
+
+Stamp Stamp::decode(std::string_view text) {
+    Stamp s;
+    std::string copy(text);
+    if (std::sscanf(copy.c_str(), "%" SCNu64 ":%" SCNu64 ":%" SCNu64 ":%" SCNd64,
+                    &s.dev, &s.ino, &s.size, &s.mtime_ns) == 4)
+        s.exists = true;
+    return s;
+}
+
+Indentation detect_indentation(std::string_view text) {
+    Indentation result;
+    size_t tabs = 0, spaces = 0, lines = 0;
+    int histogram[9] = {};
+    int previous = -1;
+    while (!text.empty() && lines < 4000) {
+        const auto end = text.find('\n');
+        const auto line = text.substr(0, end);
+        ++lines;
+        if (line.find_first_not_of(" \t\r") != line.npos) {
+            if (line[0] == '\t') {
+                ++tabs;
+                previous = -1;
+            } else {
+                const int width = static_cast<int>(line.find_first_not_of(' '));
+                if (width > 0) ++spaces;
+                if (previous >= 0) {
+                    const int delta = std::abs(width - previous);
+                    if (delta >= 2 && delta <= 8) ++histogram[delta];
+                }
+                previous = width;
+            }
+        }
+        if (end == text.npos) break;
+        text.remove_prefix(end + 1);
+    }
+    if (tabs >= 2 && tabs > spaces) {
+        result.tabs = 1;
+    } else if (spaces >= 2) {
+        result.tabs = 0;
+        int best = 0;
+        for (int d = 2; d <= 8; ++d)
+            if (histogram[d] > histogram[best]) best = d;
+        result.width = best;
+    }
+    return result;
+}
+
+LoadJob::~LoadJob() {
+    if (loader) loader->Release();
+}
+
+void *LoadJob::take() {
+    void *doc = loader->ConvertToDocument();
+    loader = nullptr;  // The loader's reference now belongs to the document.
+    return doc;
+}
+
+void LoadJob::run() {
+    const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        error = errno == ENOENT ? "File not found." : "Cannot read this file: " + describe_errno(errno) + ".";
+        return;
+    }
+    struct stat before;
+    if (::fstat(fd, &before) || !S_ISREG(before.st_mode)) {
+        ::close(fd);
+        error = "Select a readable, regular file.";
+        return;
+    }
+    if (before.st_size > static_cast<off_t>(128 * MiB)) {
+        ::close(fd);
+        error = "STC opens files up to 128 MiB.";
+        return;
+    }
+    std::string data(static_cast<size_t>(before.st_size) + 1, '\0');
+    size_t done = 0;
+    while (done < data.size()) {
+        const auto count = ::read(fd, data.data() + done, data.size() - done);
+        if (count < 0 && errno == EINTR) continue;
+        if (count < 0) {
+            ::close(fd);
+            error = "Read failed: " + describe_errno(errno) + ".";
+            return;
+        }
+        if (count == 0) break;
+        done += count;
+    }
+    struct stat after;
+    const bool changed = ::fstat(fd, &after) || done != static_cast<size_t>(before.st_size)
+        || after.st_size != before.st_size || after.st_mtim.tv_sec != before.st_mtim.tv_sec
+        || after.st_mtim.tv_nsec != before.st_mtim.tv_nsec;
+    ::close(fd);
+    if (changed) {
+        error = "The file changed while loading. Try again.";
+        return;
+    }
+    data.resize(done);
+    stamp = from_stat(after);
+    if (!g_utf8_validate(data.data(), data.size(), nullptr)) {
+        error = "Only UTF-8 text without embedded NUL bytes is supported.";
+        return;
+    }
+    std::string_view text(data);
+    bom = text.starts_with(signature);
+    if (bom) text.remove_prefix(signature.size());
+    const auto first = text.find_first_of("\r\n");
+    eol = SC_EOL_LF;
+    if (first != text.npos && text[first] == '\r')
+        eol = text.substr(first, 2) == "\r\n" ? SC_EOL_CRLF : SC_EOL_CR;
+    preview = oversized_line(text);
+    reduced = preview || data.size() > 10 * MiB;
+    if (preview) {
+        data = preview_text(text);
+        text = data;
+    } else {
+        indent = detect_indentation(text.substr(0, std::min<size_t>(text.size(), 512 * 1024)));
+    }
+    if (!text.empty() && loader->AddData(text.data(), text.size()) != SC_STATUS_OK)
+        error = "The editor could not allocate this document.";
+}
+
+void SaveJob::run() {
+    fs::path real = target;
+    struct stat st;
+    if (::lstat(target.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+        char *resolved = ::realpath(target.c_str(), nullptr);
+        if (!resolved) {
+            error = "The symbolic link points to a missing location.";
+            return;
+        }
+        real = resolved;
+        std::free(resolved);
+    }
+    const bool exists = ::stat(real.c_str(), &st) == 0;
+    if (!exists && errno != ENOENT) {
+        error = "Cannot inspect the file: " + describe_errno(errno) + ".";
+        return;
+    }
+    if (exists && !S_ISREG(st.st_mode)) {
+        error = "Only regular files can be saved.";
+        return;
+    }
+    const Stamp now = exists ? from_stat(st) : Stamp{};
+    result = now;
+    if (!overwrite && now.exists) {
+        if (!expected.exists) {
+            status = Exists;
+            return;
+        }
+        if (!now.same(expected)) {
+            status = Conflict;
+            return;
+        }
+    }
+    if (exists && st.st_nlink > 1 && !break_links) {
+        status = HardLinked;
+        return;
+    }
+    const fs::path dir = real.has_parent_path() ? real.parent_path() : fs::path(".");
+    fs::path temp;
+    int fd = -1;
+    const std::string prefix = "." + real.filename().string() + ".stc-";
+    remove_abandoned(dir, prefix);
+    for (int attempt = 0; attempt < 8 && fd < 0; ++attempt) {
+        temp = dir / (prefix + suffix());
+        fd = ::open(temp.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+        if (fd < 0 && errno != EEXIST) break;
+    }
+    if (fd >= 0) ::flock(fd, LOCK_EX | LOCK_NB);
+    if (fd < 0) {
+        error = "Cannot create a temporary file in the folder: " + describe_errno(errno)
+            + ". The original is unchanged. Try Save As.";
+        return;
+    }
+    auto abandon = [&](const std::string &why) {
+        const int saved = errno;
+        ::close(fd);
+        ::unlink(temp.c_str());
+        error = why + describe_errno(saved) + ". The original is unchanged.";
+    };
+    if (!write_all(fd, bytes)) return abandon("Write failed: ");
+    const mode_t mode = exists ? (st.st_mode & 07777) : (0666 & ~creation_mask);
+    if (::fchmod(fd, mode)) warning = "Permissions could not be preserved.";
+    if (exists && (st.st_uid != ::geteuid() || st.st_gid != ::getegid())
+        && ::fchown(fd, st.st_uid, st.st_gid))
+        warning = "The owner or group could not be preserved.";
+    if (::fsync(fd)) return abandon("Could not flush the file: ");
+    if (::close(fd)) {
+        const int saved = errno;
+        ::unlink(temp.c_str());
+        error = "Could not close the file: " + describe_errno(saved) + ". The original is unchanged.";
+        return;
+    }
+    if (exists && !overwrite && !Stamp::of(real).same(now)) {
+        ::unlink(temp.c_str());
+        status = Conflict;
+        return;
+    }
+    if (::rename(temp.c_str(), real.c_str())) {
+        const int saved = errno;
+        ::unlink(temp.c_str());
+        error = "Could not replace the file: " + describe_errno(saved) + ". The original is unchanged.";
+        return;
+    }
+    const int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd >= 0) {
+        ::fsync(dfd);
+        ::close(dfd);
+    }
+    result = Stamp::of(real);
+    written = real;
+    status = Ok;
+}
+
+}  // namespace stc
