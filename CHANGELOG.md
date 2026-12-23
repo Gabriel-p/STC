@@ -2,6 +2,16 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.5-alpha · 23 December 2026
+
+- The settings open in one window of their own, with the defaults on the left and your file on the right, without a side bar. What you save there holds in every open window at once. `stc --settings` opens it too.
+- The defaults no longer list the keys that every program has, such as Ctrl+S and Ctrl+Z. They are built in. If you give a command keys that another one has by default, yours win.
+- The side bar marks files: an orange dot for unsaved changes, M for changes that are not committed and N for new files. A closed folder shows a dot when it holds any.
+- A + above the folders in the side bar adds one to the project.
+- With the side bar on the right, the button that hides it is at the right too.
+- Starting STC without files opens the project shown last. "Project: Close Project" and `stc --no-project` go to the plain window.
+- Fixed: messages at the bottom, such as that of "New Project", stayed until the next one. They go after some seconds.
+
 ## 0.7.4-alpha · 22 December 2026
 
 - The menu bar is gone. The gear button at the bottom left, or F10, opens one menu with everything, each command once. Settings and Key Bindings are under Preferences.

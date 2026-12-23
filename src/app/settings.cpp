@@ -170,7 +170,7 @@ void read(Reader &in, const char *group, Values &v) {
 }
 }  // namespace
 
-std::string Settings::template_text() {
+std::string Settings::template_text(bool common_keys) {
     return std::string(R"(# STC's settings and their default values. This file is for reference, and STC
 # writes it anew: your own values go in settings-user.ini, where they win over these.
 #
@@ -238,7 +238,7 @@ follow_file=true
 
 [git]
 # Show the branch at the bottom, with how many files have changes that are not
-# committed.
+# committed, and mark those files in the side bar.
 show_status=true
 # The program that a click on the branch runs. Nothing by default. {repo} is the
 # folder of the repository, {file} the file being edited and {branch} the
@@ -309,7 +309,7 @@ show_hover=true
 # Tables have no ruler, whatever [editor] says.
 ruler=0
 
-)") + Keymap::template_text();
+)") + Keymap::template_text(common_keys);
 }
 
 std::string Settings::user_text() {
@@ -390,7 +390,7 @@ std::optional<std::string> Settings::only_changes(const std::string &text) {
     if (std::none_of(old.begin(), old.end(), [](const IniLine &l) { return l.text == kOldHead || Keymap::old_intro(l.text); })) return {};
     std::map<std::pair<std::string, std::string>, std::string> defaults;
     std::set<std::string> comments;
-    for (const IniLine &l : ini_lines(template_text())) {
+    for (const IniLine &l : ini_lines(template_text(true))) {
         if (l.comment) comments.insert(l.text);
         else if (!l.key.empty()) defaults[{l.section, l.key}] = l.value;
     }

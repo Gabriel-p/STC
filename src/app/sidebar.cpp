@@ -130,6 +130,7 @@ void Window::apply_sidebar_font() {
         monitor_row = std::max(kLowRow, high + 2);
     }
     gtk_widget_set_size_request(monitor, -1, 2 * monitor_row + 2 * kEdge);
+    size_marks();
     if (tree) gtk_tree_view_columns_autosize(GTK_TREE_VIEW(tree));
     if (trace) std::fprintf(stderr, "side bar font=%d row=%d\n", settings.sidebar_font, monitor_row);
 }

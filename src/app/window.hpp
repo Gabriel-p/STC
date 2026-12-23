@@ -27,9 +27,16 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace stc {
+
+// What a process shows. Only the first keeps the session, or its project.
+enum class WindowKind { Session, Separate, NewProject, Settings };
+
+// The columns of the side bar's tree.
+enum TreeColumn { kTreeName, kTreeRel, kTreeDir, kTreeLoaded, kTreeIgnored, kTreeColumns };
 
 struct ViewState {
     sptr_t anchor = 0, caret = 0, line = 0, x = 0;
@@ -233,10 +240,12 @@ struct ResultRef {
 };
 
 struct Window {
-    Window(GtkApplication *app, bool with_files, bool new_instance, const fs::path &project = {});
+    // place: where the settings open, a section such as "keys" or a line.
+    Window(GtkApplication *app, bool with_files, WindowKind kind, const fs::path &project = {}, const std::string &place = {});
     ~Window();
 
     GtkApplication *app;
+    const WindowKind kind;
     GtkWidget *window = nullptr, *overlay = nullptr;
     // Editor groups, laid out by a tree of dividers (layout.cpp).
     enum class Layout { Columns, Rows, Grid };  // Presets that build a tree.
@@ -361,7 +370,11 @@ struct Window {
     void cycle_tab(int step);
     void title();
     void refresh();
-    void message(const std::string &text);
+    void message(const std::string &text);  // At the bottom, for some seconds.
+    guint message_timer = 0;
+    int message_ms = 0;          // For how long, when it waits for the window to be looked at.
+    gint64 last_active_us = 0;   // When the window lost the focus.
+    void time_message();
     Buffer *active_buffer();
     Group *group_showing(Buffer *b);
     bool key(GdkEventKey *event);
@@ -470,6 +483,8 @@ struct Window {
     void recent_projects();
     void use_folder(const fs::path &dir);  // Open Folder: never replaces what a project has.
     bool launch(const std::vector<std::string> &args);  // Another STC process.
+    void remember_last();        // What the next start without files opens again.
+    bool project_closing = false;  // Close Project: the plain window takes this one's place.
 
     // Restarts, other builds, crash reports and the start guard (lifecycle.cpp).
     void build_notice(const std::string &build);
@@ -500,10 +515,13 @@ struct Window {
     void settings_alert();
     void alert_soon();
     void settings_changed_outside();
-    void open_settings(const char *section, sptr_t line = 0);
+    void open_settings(const std::string &place);  // In the window that all of STC shares for them.
+    void show_settings(const std::string &place);  // In this one.
     void write_defaults();
-    void settings_closed(Group &g);
-    Group *settings_pane = nullptr;  // Made to show settings-user.ini. Only compared.
+    // Follows what other windows and programs save.
+    GFileMonitor *settings_monitor = nullptr;
+    guint settings_watch_timer = 0;
+    void watch_settings(guint delay_ms);
 
     // Where the caret was (places.cpp).
     struct CaretPlace {
@@ -727,6 +745,17 @@ struct Window {
     static std::string home_path(const fs::path &path);  // ~/… in the home folder.
     std::string display_path(const fs::path &path) const;  // Project-relative or ~/…
     std::optional<std::string> project_relative(const fs::path &path) const;
+    std::optional<std::string> tree_key(const fs::path &path) const;  // Its row in the side bar.
+    // Marks for unsaved and uncommitted files (marks.cpp), by row.
+    std::unordered_map<std::string, unsigned char> tree_marks;
+    std::set<std::string> tree_fresh;  // Folders that are new to git, whose files all are.
+    GtkCellRenderer *mark_cell = nullptr;
+    guint marks_timer = 0;
+    void build_marks(GtkTreeViewColumn *column);
+    void size_marks();
+    unsigned char row_mark(GtkTreeIter *row, bool *is_dir) const;
+    void mark_tree_soon();
+    void mark_tree();
     void preview_file(const fs::path &path);
     void keep_tab(Buffer *b);  // Ends the transient state of b's tabs.
     void close_preview(Group &g, Buffer *b);
@@ -1026,16 +1055,23 @@ struct Window {
 
     // The git branch (branch.cpp).
     GtkWidget *branch_box = nullptr, *branch_name = nullptr, *branch_count = nullptr;
-    git::Status branch_status;
-    fs::path branch_shown;  // The folder it was asked for.
+    git::Status branch_status;  // As shown, without its files.
+    // Where a folder is and the repository that has it, by the folder's name
+    // here, and what git says of each repository, by its top folder.
+    struct RepoPlace {
+        fs::path folder, top;  // Through symbolic links. No top outside a repository.
+    };
+    std::map<std::string, RepoPlace> repo_places;
+    std::map<std::string, git::Status> repos;
     bool branch_stale = true, branch_busy = false;
     guint branch_timer = 0;
-    gint64 branch_after = 0;
+    gint64 branch_after = 0, branch_due = 0;
     void build_branch(GtkWidget *bar);
     fs::path branch_folder();
-    void schedule_branch(bool stale);
+    std::vector<std::string> git_folders();  // Of the file shown, first, and those listed in the side bar.
+    void schedule_branch(bool stale, guint delay_ms = 400);  // A file just opened is on the screen by then.
     void update_branch();
-    void show_branch(const git::Status &now, const fs::path &folder);
+    void show_branch(long took_us);
     void open_git_program();
     bool run_program(const char *setting, const std::string &command, const std::vector<std::pair<std::string, std::string>> &values, const fs::path &folder);
 
@@ -1072,6 +1108,7 @@ struct Window {
 
     // The menu behind the gear button (menu.cpp).
     GtkWidget *main_menu = nullptr, *gear = nullptr, *sidebar_button = nullptr;
+    GtkWidget *bottom_bar = nullptr, *gear_box = nullptr;  // The side bar's button is at its side.
     void build_menu();
     std::vector<std::pair<GtkWidget *, std::function<void()>>> menu_fills;  // Menus still to fill.
     guint menu_fill_idle = 0;
@@ -1113,6 +1150,9 @@ struct Window {
     void repl_traceback();
     void repl_menu(GdkEventButton *event);  // Right click in the text (menu.cpp).
 };
+
+constexpr const char *kHint = "Ctrl+Shift+P  Commands     Ctrl+P  Go to file";  // At the bottom, without a message.
+GtkWidget *plus_icon();  // The + of the tab bars and the side bar, drawn.
 
 Window *instance(GApplication *app, bool with_files);
 GApplication *second_name(const std::string &id);  // For a window that already has one (main.cpp).

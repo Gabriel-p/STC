@@ -230,7 +230,20 @@ void Window::save_project_as() {
     mark_project();
     title();
     if (trace) std::fprintf(stderr, "project taken %s\n", file.c_str());
+    remember_last();
     message("Saved as " + display_path(file) + ". This window is the project's now and keeps the file up to date.");
+}
+
+// The project shown last opens again when STC starts without files. The plain
+// window takes its place only if there was something in it.
+void Window::remember_last() {
+    if (kind != WindowKind::Session && project_file.empty()) return;
+    const fs::path last = state_dir / "last-project";
+    std::error_code ec;
+    if (!project_file.empty() && !project_closing && settings.remember_session) return journal->write_file(last, project_file.string() + "\n");
+    const bool used = !project_file.empty() || !project_root.empty() || !settings.remember_session ||
+                      std::any_of(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->label.empty() && (b->dirty || !b->path.empty()); });
+    if (used && fs::exists(last, ec)) journal->remove_file(last);
 }
 
 bool Window::open_project(const fs::path &path) {

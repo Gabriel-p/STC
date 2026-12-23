@@ -46,9 +46,15 @@ Window *instance(GApplication *app, bool with_files) {
     auto *w = static_cast<Window *>(g_object_get_data(G_OBJECT(app), "editor"));
     if (!w) {
         const auto *project = static_cast<const char *>(g_object_get_data(G_OBJECT(app), "project"));
-        w = new Window(GTK_APPLICATION(app), with_files, g_object_get_data(G_OBJECT(app), "new-instance") != nullptr, project ? project : "");
-        if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(app), "new-instance")) == 2)
-            w->message("New project: add its folders, then use Project: Save Project As.");
+        const auto *place = static_cast<const char *>(g_object_get_data(G_OBJECT(app), "place"));
+        const auto *gone = static_cast<const char *>(g_object_get_data(G_OBJECT(app), "gone"));
+        const auto kind = static_cast<WindowKind>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(app), "kind")));
+        w = new Window(GTK_APPLICATION(app), with_files, kind, project ? project : "", place ? place : "");
+        if (kind == WindowKind::NewProject) w->message("New project: add its folders, then use Project: Save Project As.");
+        if (gone) {
+            w->startup_text += (w->startup_text.empty() ? "" : " ") + Window::home_path(gone) + ", the project shown last, cannot be opened.";
+            w->message(w->startup_text);
+        }
         g_object_set_data_full(G_OBJECT(app), "editor", w, [](gpointer p) { delete static_cast<Window *>(p); });
     }
     return w;
@@ -70,13 +76,15 @@ void parse_location(std::string path, std::string &file, long &line, long &colum
 }
 
 void usage() {
-    std::puts("Usage: stc [--new-instance | --new-project] [NAME.project.stc] [folder] [file[:line[:column]] ...]\n\n"
+    std::puts("Usage: stc [--new-instance | --new-project | --no-project | --settings] [NAME.project.stc] [folder] [file[:line[:column]] ...]\n\n"
               "  A folder opens in the side bar, for Go to File and Find in Files.\n"
               "  A project opens in a window of its own, with its folders, tabs and layout.\n"
               "  A file goes to the open project that has its folder, or to the running STC,\n"
-              "  unless --new-instance is given.\n\n"
+              "  unless --new-instance is given. Without any, the project shown last opens.\n\n"
               "  --new-instance  Start a separate process without restoring the session.\n"
               "  --new-project   The same, with an empty window for Save Project As.\n"
+              "  --no-project    Show the window without a project, not the project shown last.\n"
+              "  --settings      Show the settings and their defaults.\n"
               "  --version       Print the version.");
 }
 }  // namespace
@@ -160,9 +168,31 @@ void serve(GApplication *app) {
 }
 }  // namespace stc
 
+namespace {
+constexpr const char *kPlainId = "io.github.stc.Editor";
+
+// Whether another STC has the name on the session bus.
+bool running(const std::string &id) {
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus) return false;
+    gboolean has = false;
+    if (GVariant *reply = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                                      "NameHasOwner", g_variant_new("(s)", id.c_str()), G_VARIANT_TYPE("(b)"),
+                                                      G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr)) {
+        g_variant_get(reply, "(b)", &has);
+        g_variant_unref(reply);
+    }
+    g_object_unref(bus);
+    return has;
+}
+}  // namespace
+
 int main(int argc, char **argv) {
     stc::process::init(argc, argv);
-    bool new_instance = false, new_project = false;
+    using stc::WindowKind;
+    WindowKind kind = WindowKind::Session;
+    bool last_project = true;
+    std::string place;  // Where to open the settings.
     std::vector<char *> args{argv[0]};
     std::vector<std::filesystem::path> projects;
     bool options = true;
@@ -177,9 +207,14 @@ int main(int argc, char **argv) {
             usage();
             return 0;
         } else if (options && a == "--new-instance") {
-            new_instance = true;
+            kind = WindowKind::Separate;
         } else if (options && a == "--new-project") {
-            new_instance = new_project = true;
+            kind = WindowKind::NewProject;
+        } else if (options && a == "--no-project") {
+            last_project = false;
+        } else if (options && (a == "--settings" || a.starts_with("--settings="))) {
+            kind = WindowKind::Settings;
+            if (a.size() > 11) place = a.substr(11);
         } else if (options && a.starts_with("-") && a != "-") {
             std::fprintf(stderr, "stc: unknown option %s\n", argv[i]);
             usage();
@@ -201,9 +236,10 @@ int main(int argc, char **argv) {
     }
     // A project has a process of its own, named after its file.
     for (size_t i = 1; i < projects.size(); ++i) stc::process::start(projects[i].string());
-    if (!projects.empty()) new_instance = false;
+    if (!projects.empty()) kind = WindowKind::Session;
+    if (kind == WindowKind::Settings) args.resize(1);
     std::string project = projects.empty() ? "" : projects[0].string();
-    if (project.empty() && !new_instance && args.size() > 1) {
+    if (project.empty() && kind == WindowKind::Session && args.size() > 1) {
         std::string file;
         long line = 0, column = 0;
         parse_location(args[1], file, line, column);
@@ -212,22 +248,52 @@ int main(int argc, char **argv) {
         if (!std::filesystem::is_directory(path, ec))
             project = stc::project_file::owner_of(stc::process::info().state_dir, path).value_or("").string();
     }
+    // Without files the project shown last opens again, unless its window or
+    // the plain one is there.
+    std::string gone;
+    if (const auto last = stc::project_file::last(stc::process::info().state_dir);
+        last_project && !last.empty() && project.empty() && kind == WindowKind::Session && args.size() == 1 &&
+        stc::process::info().restarted_from.empty() && !running(kPlainId) && !running(stc::project_file::app_id(last))) {
+        std::error_code ec;
+        if (stc::project_file::problem(stc::project_file::read(last)).empty()) {
+            project = last.string();
+        } else {
+            gone = last.string();
+            // On a drive that is not there it may come back.
+            if (std::filesystem::is_directory(last.parent_path(), ec))
+                std::filesystem::remove(std::filesystem::path(stc::process::info().state_dir) / "last-project", ec);
+        }
+    }
     stc::start_fonts();
     stc::init_umask();
     // The desktop finds a window's menu entry, icon and dock place by this
     // name: Wayland's app_id is the program name, X11 has its window class.
     g_set_prgname("io.github.stc.Editor");
+    const bool own = kind == WindowKind::Separate || kind == WindowKind::NewProject;
     auto flags = static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN
-                                                | (new_instance ? G_APPLICATION_NON_UNIQUE : 0));
-    const std::string app_id = project.empty() ? "io.github.stc.Editor" : stc::project_file::app_id(project);
+                                                | (own ? G_APPLICATION_NON_UNIQUE : 0));
+    const std::string app_id = kind == WindowKind::Settings ? std::string(kPlainId) + ".settings" : project.empty() ? kPlainId : stc::project_file::app_id(project);
     auto *app = gtk_application_new(app_id.c_str(), flags);
     if (!project.empty()) g_object_set_data_full(G_OBJECT(app), "project", g_strdup(project.c_str()), g_free);
-    if (new_instance) g_object_set_data(G_OBJECT(app), "new-instance", GINT_TO_POINTER(new_project ? 2 : 1));
+    if (!gone.empty()) g_object_set_data_full(G_OBJECT(app), "gone", g_strdup(gone.c_str()), g_free);
+    g_object_set_data(G_OBJECT(app), "kind", GINT_TO_POINTER(static_cast<int>(kind)));
+    if (kind == WindowKind::Settings) {
+        // The window that is open already goes to the place.
+        g_object_set_data_full(G_OBJECT(app), "place", g_strdup(place.c_str()), g_free);
+        auto *show = g_simple_action_new("show", G_VARIANT_TYPE_STRING);
+        g_signal_connect(show, "activate", stc::callback([](GSimpleAction *, GVariant *value, GApplication *a) {
+            if (auto *w = static_cast<stc::Window *>(g_object_get_data(G_OBJECT(a), "editor")); w && !w->closed)
+                w->show_settings(g_variant_get_string(value, nullptr));
+        }), app);
+        g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(show));
+        g_object_unref(show);
+    }
     stc::serve(G_APPLICATION(app));
     const std::string build = stc::process::build_id();
-    if (!new_instance && g_application_register(G_APPLICATION(app), nullptr, nullptr) &&
+    if (!own && g_application_register(G_APPLICATION(app), nullptr, nullptr) &&
         g_application_get_is_remote(G_APPLICATION(app))) {
         auto *group = G_ACTION_GROUP(app);
+        if (kind == WindowKind::Settings) g_action_group_activate_action(group, "show", g_variant_new_string(place.c_str()));
         if (GVariant *state = g_action_group_has_action(group, "build") ? g_action_group_get_action_state(group, "build")
                                                                        : nullptr) {
             const std::string running = g_variant_get_string(state, nullptr);

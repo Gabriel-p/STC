@@ -63,6 +63,8 @@ private:
 std::optional<fs::path> owner_of(const fs::path &state_dir, const fs::path &file);
 // Project files opened here that still exist, the latest first.
 std::vector<fs::path> recent(const fs::path &state_dir);
+// The project shown when STC was last closed, or empty.
+fs::path last(const fs::path &state_dir);
 // Recovery folders of projects whose file is gone, each with that file.
 std::vector<std::pair<fs::path, fs::path>> abandoned(const fs::path &state_dir);
 

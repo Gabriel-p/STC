@@ -508,3 +508,25 @@ For launch the median of the paired differences was −3.5 ms, without the menu 
 Checking 2 MB of text with 391,025 words took about 0.2 s on a worker thread, and drawing 20,000 marks 14 ms on the main thread; it was 52 ms until Scintilla stopped reporting each mark. Typing went on at its usual speed meanwhile. Idle with a small Python file the PSS was 30 MiB against 28, and with a table, whose spelling is not checked, 16 against 14.
 
 The new tests found that "New Project" did nothing: its option was passed after `--` and read as the name of a file.
+
+## 0.7.5 Settings in their own window and marks in the side bar
+
+Seven requests from daily use. The settings open in one window with two panes, and the defaults no longer list the keys that every program has. The button for the side bar follows its side, a + adds a folder, and messages at the bottom go after some seconds. STC opens the project shown last, and the side bar marks files with unsaved or uncommitted changes.
+
+Measured on 23 December 2026 in alternation with the 0.7.4-alpha release `593ad225921d`. Edits, switches and files were measured with `35994ae62709`. The launches are those of the final binary, `c12dc17ed906`, which differs in that a window never starts to watch the settings file before its first frame. Other programs were in use on the computer, so the p95 values are above those of earlier sections. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.5 p50 | 0.7.5 p95 | 0.7.4 p50 | 0.7.4 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.37–16.39 | 18.14–18.24 | 16.36–16.37 | 18.30–18.56 |
+| LaTeX edit | 1000 per run, 2 runs | 16.34–16.35 | 18.14–18.23 | 16.38–16.39 | 18.37–18.40 |
+| Tab switch, every 40 ms | 100 per run, 2 runs | 14.6 | 17.6–18.4 | 10.1–11.9 | 16.4–17.5 |
+| Tab switch, at random moments | 56 per run, 5 runs | 11.7 | 15.0 | 11.4 | 14.6 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 133.8–137.6 | 151.7–157.0 | 137.5–139.1 | 153.3–155.0 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 137.5–137.7 | 155.0–158.4 | 134.6–143.0 | 154.4–160.6 |
+| Launch to first edit, no folder | 120 pairs | 142.3–142.4 | | 141.2–142.5 | |
+
+For launch the median of the paired differences was 0.1 and 0.4 ms in two runs of 60. Switches every 40 ms looked 3 to 4 ms slower. Their time depends on where in the screen's frame the key falls, which a fixed interval repeats: with random gaps the difference was 0.3 ms.
+
+The older tests found that the settings no longer wait for the window to get the focus: two of them changed the file and then opened the settings to have it read, which is not needed now.
+
+All suites and the Wayland tests passed on the final binary, `tests/branch.py` after such a change to the test itself. An AddressSanitizer build ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors. Tests that measure typing speed or memory missed their limits there, which that build is too slow and too large for.

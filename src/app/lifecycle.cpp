@@ -94,7 +94,7 @@ void Window::build_notice(const std::string &build) {
 
 void Window::restart() {
     if (!session_enabled) {
-        message("A window started with --new-instance cannot restart. Quit it and start STC again.");
+        message("Only a window that keeps its session or project can restart. Close this one and open it again.");
         return;
     }
     if (!settings.hot_exit) {

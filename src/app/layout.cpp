@@ -494,6 +494,20 @@ void Window::place_sidebar() {
         gtk_paned_pack2(pane, second, second == groups_area, false);
         for (GtkWidget *child : held) g_object_unref(child);
     }
+    // Its button is on the same side of the bar at the bottom.
+    if (GtkWidget *side = sidebar_right ? bottom_bar : gear_box; sidebar_button && side && gtk_widget_get_parent(sidebar_button) != side) {
+        g_object_ref(sidebar_button);
+        if (GtkWidget *now = gtk_widget_get_parent(sidebar_button)) gtk_container_remove(GTK_CONTAINER(now), sidebar_button);
+        auto *style = gtk_widget_get_style_context(sidebar_button);
+        if (sidebar_right) {
+            gtk_box_pack_end(GTK_BOX(side), sidebar_button, false, false, 0);
+            gtk_style_context_add_class(style, "right");
+        } else {
+            gtk_box_pack_start(GTK_BOX(side), sidebar_button, false, false, 0);
+            gtk_style_context_remove_class(style, "right");
+        }
+        g_object_unref(sidebar_button);
+    }
     if (!sidebar_right) {
         gtk_paned_set_position(pane, sidebar_width);
         sidebar_place_pending = false;

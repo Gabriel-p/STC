@@ -339,6 +339,7 @@ void Window::build_menu() {
         m.item(project, "Open Recent Project…", "open_recent_project");
         m.item(project, "Save Project", "save_project");
         m.item(project, "Save Project As…", "save_project_as");
+        m.item(project, "Close Project", "close_project");
         m.separator(project);
         m.item(project, "Add Folder to Project…", "add_folder");
         m.item(project, "Close Folder", "close_folder");

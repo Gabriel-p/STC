@@ -147,7 +147,7 @@ def save_and_reopen(v, home):
     assert len(list(state.glob("projects/*/recovery/*/*.meta"))) == 1
 
     # Plain STC starts without the project's tabs.
-    with start(v, home, [], "untitled - STC", name="plain") as app:
+    with start(v, home, ["--no-project"], "untitled - STC", name="plain") as app:
         app.wait("session restored=0 recovered=0 missing=0")
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
@@ -237,7 +237,7 @@ def side_by_side(v, home):
         # window brings its text back.
         os.kill(pids[1], signal.SIGKILL)
         wait_for(lambda: gone(pids[1]), "still there")
-        with start(v, home, [], "other.txt - STC", name="plain2") as plain:
+        with start(v, home, ["--no-project"], "other.txt - STC", name="plain2") as plain:
             plain.wait("session restored=0 recovered=0 missing=0")
             v.key(CTRL, "q")
             assert plain.process.wait(timeout=10) == 0
@@ -316,7 +316,7 @@ def moved(v, home):
     assert len(ids) == 2
     # Without its file, the unsaved text comes up in the plain window.
     lone.unlink()
-    with start(v, home, [], "a.py - STC", name="plain") as app:
+    with start(v, home, ["--no-project"], "a.py - STC", name="plain") as app:
         app.wait("Unsaved text of a project whose file is gone was opened here (lone).")
         assert app.clipboard() == b"a = 1\nkept"
         v.key(CTRL, "q")
@@ -466,7 +466,7 @@ def save_as_again(v, home):
             assert other.process.wait(timeout=10) == 0
         focus(v, "* a.py (fourth) - STC")
         # So is the plain window, and Open Folder leaves the project's folders.
-        with start(v, home, [], "untitled - STC", name="plain") as other:
+        with start(v, home, ["--no-project"], "untitled - STC", name="plain") as other:
             v.key(CTRL, "q")
             assert other.process.wait(timeout=10) == 0
         focus(v, "* a.py (fourth) - STC")
@@ -567,7 +567,65 @@ def new_project(v, home):
     print("new_project: an empty window of its own, saved as a project and opened again")
 
 
-TESTS = [new_project, other_ways_in, save_and_reopen, side_by_side, moved, outside_changes, damaged, save_as_again]
+def opened_last(v, home):
+    """A start without files opens the project shown last, unless it was closed or the plain window took its place."""
+    configure(home)
+    folder = make(home, "work", {"a.py": "a = 1\n"})
+    note = home / "notes.txt"
+    note.write_text("n\n")
+    file = home / "keep.project.stc"
+    last = home / ".local/state/stc/last-project"
+    with start(v, home, [folder, folder / "a.py"], "a.py (work) - STC", fresh=True) as app:
+        save_as(v, app, file)
+        app.wait("project taken")
+        wait_for(last.exists, "not remembered")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, title="a.py (keep) - STC") as app:
+        # Now a plain window is asked for, beside it, and closed empty.
+        with start(v, home, title="untitled - STC", name="plain") as plain:
+            v.key(CTRL, "q")
+            assert plain.process.wait(timeout=10) == 0
+        focus(v, "a.py (keep) - STC")
+        app.process.kill()  # As in a crash.
+        app.process.wait()
+    with start(v, home, title="a.py (keep) - STC") as app:
+        app.wait("start guard cleared")
+        # The file goes away, as with a drive, and comes back.
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    away = home / "drive"
+    away.mkdir()
+    file.rename(away / file.name)
+    last.write_text(str(away / file.name) + "\n")
+    away.rename(home / "elsewhere")
+    with start(v, home, title="untitled - STC") as app:
+        app.wait("keep.project.stc, the project shown last, cannot be opened.")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    (home / "elsewhere").rename(away)
+    with start(v, home, title="(keep) - STC") as app:
+        # Close Project leaves the plain window in its place.
+        sleep(0.3)
+        command(v, "close project")
+        assert app.process.wait(timeout=10) == 0
+        wait_for(lambda: not last.exists(), "still remembered", 5)
+        focus(v, "untitled - STC")
+        sleep(0.3)
+        v.key(CTRL, "q")
+        wait_for(lambda: not shown(v, "untitled - STC"), "the plain window stayed", 10)
+    # A plain window with a file takes the project's place.
+    last.write_text(str(away / file.name) + "\n")
+    with start(v, home, [note], "notes.txt - STC") as app:
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, title="notes.txt - STC") as app:
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    print("opened_last: after closing and a crash, not once closed or replaced, and told when it is gone")
+
+
+TESTS = [opened_last, new_project, other_ways_in, save_and_reopen, side_by_side, moved, outside_changes, damaged, save_as_again]
 
 
 def run():

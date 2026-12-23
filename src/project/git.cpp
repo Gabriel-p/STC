@@ -33,20 +33,31 @@ std::string run(const fs::path &folder, std::vector<std::string> args, int timeo
 }
 
 Status parse_status(std::string_view text) {
+    constexpr size_t most = 50000;
     Status out;
     std::string commit;
+    // What is left of a line after some fields. Only the path can have spaces.
+    auto after = [](std::string_view line, int fields) {
+        while (fields-- && !line.empty()) line.remove_prefix(std::min(line.find(' '), line.size() - 1) + 1);
+        return std::string(line);
+    };
     while (!text.empty()) {
-        const size_t end = std::min(text.find('\n'), text.size());
+        const size_t end = std::min(text.find('\0'), text.size());
         const std::string_view line = text.substr(0, end);
         text.remove_prefix(std::min(end + 1, text.size()));
         if (line.starts_with("# branch.oid ")) commit = line.substr(13);
         else if (line.starts_with("# branch.head ")) out.branch = line.substr(14);
-        else if (!line.empty() && line[0] != '#' && line[0] != '!') ++out.changes;
+        if (line.size() < 4 || line[0] == '#' || line[0] == '!') continue;
+        ++out.changes;
+        const char kind = line[0] == 'u' ? '!' : line[0] == '?' || line[2] == 'A' ? 'N' : 'M';
+        if (out.files.size() < most) out.files.emplace_back(after(line, line[0] == '1' ? 8 : line[0] == '2' ? 9 : line[0] == 'u' ? 10 : 1), kind);
+        if (line[0] == '2') text.remove_prefix(std::min(text.find('\0'), text.size() - 1) + (text.empty() ? 0 : 1));  // Its former name.
     }
     if (out.branch == "(detached)") {
         out.detached = true;
         out.branch = commit.substr(0, 7);
     }
+    std::sort(out.files.begin(), out.files.end());
     out.counted = true;
     return out;
 }
@@ -76,7 +87,7 @@ Status status(const fs::path &folder) {
     for (const auto &f : filters)
         for (const char *off : {".clean=", ".process=", ".required=false"}) args.insert(args.end(), {"-c", f + off});
     if (!safe) return none;
-    args.insert(args.end(), {"status", "--porcelain=v2", "--branch", "--ignore-submodules=dirty"});
+    args.insert(args.end(), {"status", "--porcelain=v2", "--branch", "-z", "--ignore-submodules=dirty"});
     const std::string text = run(here, std::move(args), 10000, error);
     Status out = parse_status(text);
     if (!error.empty()) {

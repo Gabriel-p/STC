@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <utility>
@@ -187,11 +188,11 @@ void Window::recheck_soon() {
 void Window::settings_alert() {
     if (settings_problems.empty() || closed || quitting || dialog_open) return;
     const size_t n = settings_problems.size();
-    const auto line = static_cast<sptr_t>(settings_problems[0].line) + 1;
+    const size_t line = settings_problems[0].line + 1;
     const int answer = ask(n == 1 ? "settings-user.ini has an invalid line" : "settings-user.ini has " + std::to_string(n) + " invalid lines",
                            listed(settings_problems) + "\nDefaults are used in their place. The rest of the file is in force.",
                            {{"_OK", 0}, {"_Go to Line", 1}}, 1, 0);
-    if (answer == 1 && !closed) open_settings(nullptr, line);
+    if (answer == 1 && !closed) open_settings(std::to_string(line));
 }
 
 // Another program may have written the file while STC runs.
@@ -216,9 +217,16 @@ void Window::alert_soon() {
     }, this);
 }
 
-// Shows the user's file, with the defaults to its left, as Sublime does. A
-// section opens both at that section, a line the user's file there.
-void Window::open_settings(const char *section, sptr_t line) {
+// One window for all of STC shows them. If it is open already, it comes forward.
+void Window::open_settings(const std::string &place) {
+    if (kind == WindowKind::Settings) return show_settings(place);
+    launch({place.empty() ? "--settings" : "--settings=" + place});
+    watch_settings(1000);  // The folder may be new.
+}
+
+// The defaults on the left and the user's file on the right, as Sublime does.
+// A section opens both at that section, a line the user's file there.
+void Window::show_settings(const std::string &at) {
     const fs::path mine = settings_path(), defaults = defaults_path();
     std::error_code ec;
     settings_changed_outside();
@@ -229,46 +237,58 @@ void Window::open_settings(const char *section, sptr_t line) {
         settings_stamp = Stamp::of(mine);
     }
     write_defaults();
+    const sptr_t line = std::atol(at.c_str());
     auto place = [&](const fs::path &path) -> sptr_t {
-        if (!section) return 0;
+        if (at.empty() || line) return 0;
         std::string text;
         const BufferPtr open = find_buffer(path);
         if (open && open->ready) with_doc(open.get(), [&](Editor &e) { text = e.text(); });
         else read_file(path, text);
         const std::vector<IniLine> lines = ini_lines(text);
         for (size_t i = 0; i < lines.size(); ++i)
-            if (lines[i].head && "[" + lines[i].section + "]" == section) return static_cast<sptr_t>(i) + 1;
+            if (lines[i].head && lines[i].section == at) return static_cast<sptr_t>(i) + 1;
         return 0;
     };
-    auto holder = [&](const fs::path &path) -> Group * {
-        for (Group *g : shown_groups(&current()))
-            for (const auto &t : g->tabs)
-                if (t.buf->path == path) return g;
-        return nullptr;
-    };
-    Group *right = holder(mine), *left = holder(defaults);
-    if (!right && !left) {
-        left = &current();
-        right = neighbour(*left, Direction::Right);
-        if (!right && (left = neighbour(current(), Direction::Left))) right = &current();
-        if (!right) {
-            left = &current();
-            right = settings_pane = create_pane(*left, Direction::Right, false);
-        }
-        if (!right) right = left;
-    } else if (!left) {
-        left = neighbour(*right, Direction::Left);
-        if (!left) left = neighbour(*right, Direction::Right);
-        if (!left) left = right;
-    } else if (!right) {
-        right = neighbour(*left, Direction::Right);
-        if (!right) right = neighbour(*left, Direction::Left);
-        if (!right) right = settings_pane = create_pane(*left, Direction::Right, false);
-        if (!right) right = left;
+    if (columns < 2) set_layout(Layout::Columns, 2, true);
+    open_path(defaults, place(defaults), 1, 0);
+    open_path(mine, line ? line : place(mine), 1, 1);
+    if (trace) std::fprintf(stderr, "settings opened place=%s\n", at.c_str());
+}
+
+// Applies what another window or program saved. The start calls this too, for
+// what changed since the file was read.
+void Window::watch_settings(guint delay_ms) {
+    if (closed || quitting || !first_paint) return;  // The first frame asks for it.
+    if (delay_ms) {
+        if (settings_watch_timer) g_source_remove(settings_watch_timer);
+        settings_watch_timer = g_timeout_add_full(G_PRIORITY_LOW, delay_ms, [](gpointer data) -> gboolean {
+            auto *w = static_cast<Window *>(data);
+            w->settings_watch_timer = 0;
+            w->watch_settings(0);
+            const Stamp now = Stamp::of(w->settings_path());
+            if (now.same(w->settings_stamp) || (!now.exists && !w->settings_stamp.exists)) return G_SOURCE_REMOVE;
+            if (!gtk_window_is_active(GTK_WINDOW(w->window))) {
+                // Errors are told when you come back to this window.
+                std::string text;
+                Settings unused;
+                Keymap keys;
+                read_file(w->settings_path(), text);
+                if (!w->read_settings(text, unused, keys).empty()) return G_SOURCE_REMOVE;
+            }
+            w->check_disk();
+            return G_SOURCE_REMOVE;
+        }, this, nullptr);
+        return;
     }
-    open_path(defaults, place(defaults), 1, left->index);
-    open_path(mine, line ? line : place(mine), 1, right->index);
-    if (trace) std::fprintf(stderr, "settings opened groups=%d,%d\n", left->index, right->index);
+    std::error_code ec;
+    if (settings_monitor || !fs::is_directory(config_dir, ec)) return;
+    GFile *file = g_file_new_for_path(settings_path().c_str());
+    settings_monitor = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
+    g_object_unref(file);
+    if (!settings_monitor) return;
+    g_signal_connect(settings_monitor, "changed", callback([](GFileMonitor *, GFile *, GFile *, GFileMonitorEvent, Window *w) {
+        w->watch_settings(120);
+    }), this);
 }
 
 // The file of defaults always says what this version does.
@@ -278,16 +298,6 @@ void Window::write_defaults() {
     if (read_file(defaults_path(), now) && now == text) return;
     if (const std::string error = write_file(defaults_path(), text); !error.empty())
         message("settings-default.ini could not be written: " + error);
-}
-
-// The tab of settings-user.ini closed: its defaults go with it, and so does the
-// pane that was made for it.
-void Window::settings_closed(Group &g) {
-    Group *pane = std::exchange(settings_pane, nullptr);
-    for (auto &other : groups)
-        for (int i = static_cast<int>(other->tabs.size()) - 1; i >= 0; --i)
-            if (other->tabs[i].buf->path == defaults_path()) close_tab(*other, i);
-    if (pane == &g && g.tabs.empty() && columns > 1 && g.index < columns) close_group(g.index);
 }
 
 }  // namespace stc

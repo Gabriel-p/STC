@@ -124,6 +124,12 @@ void Window::register_commands() {
     add_command("open_recent_project", "Project: Open Recent Project…", [this] { recent_projects(); });
     add_command("save_project", "Project: Save Project", [this] { save_project(true); });
     add_command("save_project_as", "Project: Save Project As…", [this] { save_project_as(); });
+    add_command("close_project", "Project: Close Project", [this] {
+        if (project_file.empty()) return message("This window does not show a project.");
+        project_closing = true;
+        request_quit(false);
+        if (!quit_requested) project_closing = false;  // Cancelled.
+    });
     add_command("quit", "File: Quit", [this] { request_quit(false); });
     add_command("restart", "STC: Restart", [this] { restart(); });
     add_command("about", "STC: About", [this] { show_about(); });
@@ -582,8 +588,8 @@ void Window::register_commands() {
     add_command("open_git_program", "Git: Open Repository in Program", [this] { open_git_program(); });
 
     // Preferences.
-    add_command("open_settings", "Preferences: Settings", [this] { open_settings(nullptr); });
-    add_command("open_keymap", "Preferences: Key Bindings", [this] { open_settings("[keys]"); });
+    add_command("open_settings", "Preferences: Settings", [this] { open_settings(""); });
+    add_command("open_keymap", "Preferences: Key Bindings", [this] { open_settings("keys"); });
 }
 
 std::vector<fs::path> Window::choose_folders(const char *title, const char *accept, bool several) {

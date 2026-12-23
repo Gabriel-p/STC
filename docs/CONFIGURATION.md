@@ -26,7 +26,7 @@ This page covers installing, updating and removing STC, every setting and comman
 
 The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
-**Updating while STC runs.** Installing a build does not touch the running process. When you next run `stc file.tex` and a different build is installed, the running window opens the file as usual and says that another build was started. Run "STC: Restart" to switch: STC saves the session, keeps unsaved buffers through hot exit and starts the new build in the same process. Each open project is a process of its own and restarts on its own. Restart is refused when the window was started with `--new-instance`, or when `hot_exit=false` and a buffer is unsaved. After a restart the window says which versions it switched between, for example "STC restarted: 0.6 → 0.7." "STC: About" shows the running version, its executable and the configuration and state folders.
+**Updating while STC runs.** Installing a build does not touch the running process. When you next run `stc file.tex` and a different build is installed, the running window opens the file as usual and says that another build was started. Run "STC: Restart" to switch: STC saves the session, keeps unsaved buffers through hot exit and starts the new build in the same process. Each open project is a process of its own and restarts on its own. Restart is refused in the settings' window and in one started with `--new-instance`, or when `hot_exit=false` and a buffer is unsaved. After a restart the window says which versions it switched between, for example "STC restarted: 0.6 → 0.7." "STC: About" shows the running version, its executable and the configuration and state folders.
 
 **Unsaved text across versions.** The recovery journal carries a format number. A build that finds journal files from a newer format, or files it cannot read, leaves them in `~/.local/state/stc/recovery/` and says how many buffers it kept. Rolling forward again recovers them. Builds older than 0.6 do not have this check, so roll back only after saving or after closing STC with no unsaved buffers you care about. Format 1 is written by 0.6 and read by 0.5, as the update test in `tests/beta.py` checks.
 
@@ -34,8 +34,8 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 | Path | Written by | Contents |
 | --- | --- | --- |
-| `~/.config/stc/settings-user.ini` | You | Your settings and key bindings, below: only what differs from the defaults. "Preferences: Settings" and "Preferences: Key Bindings" open it beside the defaults, and create it when there is none. It is the only file here to edit by hand. |
-| `~/.config/stc/settings-default.ini` | Opening the settings | Every setting and default key with its explanation, for reference. It opens read-only, and STC writes it anew, so changes to it are lost. |
+| `~/.config/stc/settings-user.ini` | You | Your settings and key bindings, below: only what differs from the defaults. "Preferences: Settings" and "Preferences: Key Bindings" open it beside the defaults, in a window for the two, and create it when there is none. It is the only file here to edit by hand. |
+| `~/.config/stc/settings-default.ini` | Opening the settings | Every setting with its explanation and the default keys, for reference. It opens read-only, and STC writes it anew, so changes to it are lost. |
 | `~/.config/stc/settings.ini.bak` | The first start of 0.7.2 | The settings file of 0.7.1 and before, as it was before STC reduced it to your changes |
 | `~/.config/stc/keymap.ini.bak` | The first start of 0.6.6 | The key bindings file of earlier versions, kept after its lines moved to `[keys]` in the settings |
 | `~/.config/stc/dictionary.txt` | "Add to the dictionary" | Personal word list, one word per line |
@@ -43,6 +43,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files and the minimap are shown |
 | `NAME.project.stc`, where you save it | Changes in a project's window, and closing it | The same for one [project](GUIDE.md#projects), except the recent folders. It can be edited by hand while the project is closed; `format=1` and `folder=.` under `[project]` are enough for a new one. |
 | `~/.local/state/stc/projects/ID/` | Projects | What a project has on this computer only: its unsaved text in `recovery/`, where its file was last, and `open` while it is. ID is the `id` in the file. |
+| `~/.local/state/stc/last-project` | A project's window | The project that the next start without files opens again |
 | `~/.local/state/stc/recovery/` | Typing | Journals of unsaved text, removed after a save or a discard |
 | `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices |
 | `~/.local/state/stc/latex.ini` | LaTeX commands | Per-file main document, engine and trust choices |
@@ -65,7 +66,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 ## Settings
 
-Settings are in two files, as in Sublime Text. `settings-default.ini` holds every setting with its default value and explanation. `settings-user.ini` is yours and holds only what you want different: a line in it wins over the default for the same setting, and removing the line brings the default back. "Preferences: Settings" opens both side by side, and closing yours closes the defaults with it. To change a setting, copy its line from the left to the right, under the same `[section]`, and save. New versions can improve a default or add settings without touching your file.
+Settings are in two files, as in Sublime Text. `settings-default.ini` holds every setting with its default value and explanation. `settings-user.ini` is yours and holds only what you want different: a line in it wins over the default for the same setting, and removing the line brings the default back. "Preferences: Settings", or `stc --settings`, opens both side by side in a window of their own, which all of STC shares; closing either file closes it, after asking about changes you have not saved. To change a setting, copy its line from the left to the right, under the same `[section]`, and save. Every open window follows at once. New versions can improve a default or add settings without touching your file.
 
 `[editor]` holds for every file. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[CSV]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
 
@@ -106,7 +107,7 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | `font_size` | `0` | Points, 6–32. 0 is the size the desktop uses for its own text. The processor and memory rows follow it. |
 | `follow_file` | `true` | Select the file being edited in the side bar, opening the folders it is in. Only for files in the project's folders; others leave the side bar as it is. |
 | **[git]** | | |
-| `show_status` | `true` | Show the branch at the bottom, with how many files have changes that are not committed. |
+| `show_status` | `true` | Show the branch at the bottom, with how many files have changes that are not committed, and mark those files in the side bar. |
 | `click_command` | empty | What a click on the branch runs. Empty: nothing. `{repo}` is the folder of the repository, `{file}` the file being edited and `{branch}` the branch. For Sublime Merge: `smerge {repo}`. |
 | **[Python]** | | |
 | `type_checker` | `ty` | `ty`, `pyright` or `none`. "Python: Choose Type Checker" overrides it for one project. |
@@ -139,13 +140,14 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 
 ## The window
 
-The gear button at the bottom left, or F10, opens the menu, with the commands by topic and their keys. The settings and the key bindings are under Preferences. The button beside it hides and shows the side bar. A click on the name of the syntax changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings-user.ini`:
+The gear button at the bottom left, or F10, opens the menu, with the commands by topic and their keys. The settings and the key bindings are under Preferences. The button beside it hides and shows the side bar; with the side bar on the right, it is at the right end of the bottom. A click on the name of the syntax changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings-user.ini`:
 
 | Choice | Default | Commands |
 | --- | --- | --- |
-| Side bar | Shown. Without a folder it offers "Add Folder…" and recent folders. Files have icons by type, from the FileIcons package for Sublime Text. | `toggle_sidebar` (Ctrl+K Ctrl+B, or the button beside the gear), `sidebar_left`, `sidebar_right`, `sidebar_switch_side` |
+| Side bar | Shown. Without a folder it offers "Add Folder…" and recent folders. Files have icons by type, from the FileIcons package for Sublime Text. | `toggle_sidebar` (Ctrl+K Ctrl+B, or the button at the bottom), `sidebar_left`, `sidebar_right`, `sidebar_switch_side` |
+| Marks in the side bar | An orange dot: unsaved changes. M: changed since the last commit. N: new to git. !: a conflict. A closed folder with such files has a dot in the colour of what is in it. Resting the pointer on a row says it in words. | |
 | Side bar folder | The project folder. The buttons above the tree go up a folder, to the home folder and back to the project; a folder's right-click menu can browse into it. Browsing changes neither the project nor its index. | `reveal_in_sidebar` |
-| Project folders | "Project: Add Folder to Project…" puts more folders in the side bar, as in Sublime Text; dropping a folder on the window does the same. Go to File and Find in Files cover all of them, and their files are listed under the folder's name. Right-click an added folder to take it out, which leaves the disk as it is. "File: Open Folder…" starts over with one folder. | `add_folder`, `open_folder`, `close_folder` |
+| Project folders | "Project: Add Folder to Project…" or the + above the folders puts more of them in the side bar, as in Sublime Text; dropping a folder on the window does the same. Go to File and Find in Files cover all of them, and their files are listed under the folder's name. Right-click an added folder to take it out, which leaves the disk as it is. "File: Open Folder…" starts over with one folder. | `add_folder`, `open_folder`, `close_folder` |
 | Processor and memory use | Shown at the foot of the side bar for the whole computer, read every two seconds. The bars turn orange at 80% and red at 95%. | `toggle_monitor` |
 | Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
 | Minimap | Shown, beside the text of each group at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results have one since 0.6.9; large files have none. | `toggle_minimap` |
@@ -155,7 +157,7 @@ Typing or pasting into a group that has no tabs starts a new untitled file there
 
 Drop files from a file manager on a pane's text or tab bar to open them there, even when another pane already shows them. On a tab bar they go where the tabs slide apart. A folder joins the project. The files are never moved or changed by the drop.
 
-The bottom of the window shows, from the right of the syntax: what the language tools and the last command say, the number of misspelled words, the git branch with the number of files that have changes, the indentation, the caret's place, the encoding and the line endings. A click on the misspelled words goes to the next one, and a click on the branch runs `click_command`. The branch is that of the repository of the file being edited; it is read again after a save and when you come back to the window.
+The bottom of the window shows, from the right of the syntax: what the language tools and the last command say, which goes after some seconds, the number of misspelled words, the git branch with the number of files that have changes, the indentation, the caret's place, the encoding and the line endings. A click on the misspelled words goes to the next one, and a click on the branch runs `click_command`. The branch is that of the repository of the file being edited; it is read again after a save, when files in the side bar change and when you come back to the window.
 
 ## Spelling
 
@@ -194,7 +196,7 @@ Places add up and patterns narrow them: `src/, ~/data, *.py, -old/` searches the
 
 ## Key bindings
 
-A line under `[keys]` in `settings-user.ini` says what keys a command has, in place of its default ones, which `settings-default.ini` lists:
+A line under `[keys]` in `settings-user.ini` says what keys a command has, in place of its default ones. `settings-default.ini` lists those, except the ones that every program has, such as Ctrl+S, Ctrl+Z, Ctrl+F or Alt+1 to 9; the table below has them all. If your keys are also the default of another command, yours win. For example:
 
 ```ini
 [keys]
@@ -236,6 +238,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `open_recent_project` | Project: Open Recent Project… |  |
 | `save_project` | Project: Save Project |  |
 | `save_project_as` | Project: Save Project As… |  |
+| `close_project` | Project: Close Project |  |
 | `quit` | File: Quit | `ctrl+q` |
 | `restart` | STC: Restart |  |
 | `about` | STC: About |  |

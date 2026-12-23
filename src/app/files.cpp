@@ -277,7 +277,7 @@ void Window::load(const BufferPtr &b) {
             message(b->path == defaults_path() ? "The defaults, for reference. Your own values go in settings-user.ini."
                     : b->preview ? "Read-only preview · Long lines clipped to 4 KiB"
                     : b->reduced ? "Large file · Highlighting and wrap off"
-                                 : "Ctrl+Shift+P  Commands     Ctrl+P  Go to file");
+                                 : kHint);
     });
 }
 
@@ -312,6 +312,7 @@ void Window::forget(Buffer *b) {
     for (auto &g : groups) release_views(*g, b);
     for (auto &g : groups) std::erase(g->recent, b);
     std::erase_if(buffers, [&](const BufferPtr &p) { return p.get() == b; });
+    mark_tree_soon();
 }
 
 std::optional<fs::path> Window::choose_path(bool saving, const Buffer *b) {
@@ -507,7 +508,6 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
                     for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
                         if (g->tabs[i].buf == b) drop_tab(*g, i);
                 forget(b.get());
-                if (target == settings_path()) settings_closed(current());
             }
             break;
         }
@@ -673,7 +673,8 @@ void Window::request_quit(bool signal) {
             message("Waiting for saves to finish…");
             return;
         }
-    if (!quit_signal && !settings.hot_exit) {
+    // The settings are not kept unsaved: their window has no session.
+    if (!quit_signal && (!settings.hot_exit || kind == WindowKind::Settings)) {
         std::vector<BufferPtr> dirty;
         for (auto &b : buffers)
             if (b->dirty) dirty.push_back(b);
@@ -732,6 +733,7 @@ void Window::request_quit(bool signal) {
 }
 
 void Window::finish_quit() {
+    if (project_closing) launch({"--no-project"});
     quitting = true;
     if (journal_timer) {
         g_source_remove(journal_timer);
@@ -740,6 +742,7 @@ void Window::finish_quit() {
     flush_journal();
     if (start_guard_timer) start_guard_done();  // Quitting early is not a failed start.
     write_session();
+    remember_last();
     if (!(quit_signal && !settings.hot_exit)) journal->mark_closed();
     journal->drain();
     for (auto &b : buffers) b->repl.reset();  // Stops what runs in REPL tabs.
@@ -750,7 +753,7 @@ void Window::finish_quit() {
     // Language servers and their callbacks go before the widgets they update.
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &search_timer, &search_idle,
-                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &alert_timer, &signature_timer, &detail_timer})
+                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &message_timer, &marks_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     if (file_search) {
         // Results must not reach the widgets destroyed below.

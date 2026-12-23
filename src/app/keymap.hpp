@@ -23,7 +23,9 @@ public:
     void reset() { pending.clear(); }
     bool waiting() const { return !pending.empty(); }  // Inside a chord such as ctrl+k.
     std::string label(const std::string &command) const;
-    static std::string template_text();  // The [keys] section of the defaults.
+    // The [keys] section of the defaults; with_common: also with the keys that every
+    // program has, which files up to 0.7.4 listed.
+    static std::string template_text(bool with_common = false);
     // Lines of [keys] in the settings.ini of 0.7.1 or before.
     static const char *const off_when_commented;
     static bool old_example(const std::string &line);

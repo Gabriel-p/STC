@@ -14,7 +14,7 @@
 
 namespace stc {
 namespace {
-enum Column { kName, kRel, kDir, kLoaded, kIgnored, kColumns };
+constexpr int kName = kTreeName, kRel = kTreeRel, kDir = kTreeDir, kLoaded = kTreeLoaded, kIgnored = kTreeIgnored, kColumns = kTreeColumns;
 constexpr size_t kMostEntries = 20000;  // Per folder in the tree.
 
 fs::path normalize(const fs::path &path) {
@@ -480,6 +480,7 @@ void Window::build_sidebar() {
             g_object_set(cell, "foreground", ignored ? shade.text : nullptr, "foreground-set", ignored,
                          "weight", top ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, nullptr);
         }, nullptr, nullptr);
+    build_marks(column);
     gtk_tree_view_append_column(GTK_TREE_VIEW(tree), column);
     gtk_container_add(GTK_CONTAINER(tree_scroller), tree);
     // Above the tree: the folder shown, and buttons to go up, home and back
@@ -512,6 +513,14 @@ void Window::build_sidebar() {
     tree_home = button("go-home-symbolic", "Home Folder", [](GtkButton *, Window *w) {
         if (const char *home = g_get_home_dir()) w->browse_folder(home);
     });
+    auto *add = gtk_button_new();
+    gtk_container_add(GTK_CONTAINER(add), plus_icon());
+    gtk_widget_set_name(add, "tree-button");
+    gtk_button_set_relief(GTK_BUTTON(add), GTK_RELIEF_NONE);
+    gtk_widget_set_focus_on_click(add, false);
+    gtk_widget_set_tooltip_text(add, "Add Folder to Project…");
+    g_signal_connect(add, "clicked", callback([](GtkButton *, Window *w) { w->run_command("add_folder"); }), this);
+    gtk_box_pack_start(GTK_BOX(head), add, false, false, 0);
     gtk_widget_set_no_show_all(tree_back, true);
     gtk_box_pack_start(GTK_BOX(tree_box), head, false, false, 0);
     gtk_box_pack_start(GTK_BOX(tree_box), tree_scroller, true, true, 0);
@@ -730,6 +739,7 @@ void Window::show_sidebar(bool visible) {
     }
     if (trace && was != visible) std::fprintf(stderr, "sidebar %s\n", visible ? "shown" : "hidden");
     if (visible) follow_file();
+    if (visible && !was) schedule_branch(false);
     gtk_widget_set_tooltip_text(sidebar_button, visible ? "Hide the side bar" : "Show the side bar");
     gtk_widget_queue_draw(sidebar_button);
     update_menu_checks();
@@ -964,6 +974,7 @@ void Window::watch_dir(const std::string &rel) {
         if (event == G_FILE_MONITOR_EVENT_CHANGED || event == G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED
             || event == G_FILE_MONITOR_EVENT_PRE_UNMOUNT || event == G_FILE_MONITOR_EVENT_UNMOUNTED)
             return;
+        w->schedule_branch(true, 1500);
         if (event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT) {
             // Content changes: open buffers may need a reload.
             if (!w->tree_timer)
@@ -988,6 +999,8 @@ void Window::watch_dir(const std::string &rel) {
         if (w->tree_in_project()) w->schedule_rescan(1000);
     }), this);
     monitors[rel] = monitor;
+    schedule_branch(false);  // Marks its files.
+    mark_tree_soon();
 }
 
 void Window::unwatch_below(const std::string &rel) {
@@ -1025,18 +1038,10 @@ void Window::follow_file() {
 }
 
 void Window::reveal(const fs::path &path, bool follow) {
-    auto inside = [&]() -> std::optional<std::string> {
-        if (tree_root.empty() || path.empty()) return std::nullopt;
-        if (const fs::path root = project_folder(path); !root.empty() && root != project_root && tree_root == project_root)
-            return path.lexically_normal().string();  // Its key in the tree.
-        const auto r = path.lexically_normal().lexically_relative(tree_root);
-        if (r.empty() || *r.begin() == "..") return std::nullopt;
-        return r == "." ? std::string() : r.string();
-    };
-    auto rel = inside();
+    auto rel = tree_key(path);
     if (!rel && tree && !project_folder(path).empty()) {
         show_tree(project_root);
-        rel = inside();
+        rel = tree_key(path);
     }
     if (!rel || !tree) {
         message("The file is not in the project folder.");
@@ -1446,6 +1451,7 @@ void Window::moved_on_disk(const fs::path &from, const fs::path &to) {
     schedule_session();
     title();
     refresh();
+    mark_tree_soon();
     if (tree_in_project() || !project_folder(to).empty()) schedule_rescan(300);
 }
 

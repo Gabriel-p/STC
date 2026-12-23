@@ -100,7 +100,7 @@ struct Settings {
     std::vector<IniProblem> load(const std::vector<IniLine> &lines);
     bool operator==(const Settings &) const = default;
     const Values &get(Language language) const;
-    static std::string template_text();  // Every setting and key with its default.
+    static std::string template_text(bool common_keys = false);  // Every setting and key with its default.
     static std::string user_text();      // A new settings-user.ini.
     // The text of a settings file with one setting changed or added.
     static std::string with_value(const std::string &text, const std::string &section, const std::string &key, const std::string &value);

@@ -106,6 +106,7 @@ const char *css = R"(
   #gear, #side-button {color:@grey; background:none; border:none; box-shadow:none; padding:0 4px; margin:-3px 0;
       min-height:20px; min-width:20px; -gtk-icon-shadow:none;}
   #gear {margin-left:-8px;}
+  #side-button.right {margin-right:-8px;}
   #gear:hover, #side-button:hover {color:@white; background:@hover;}
   #branch label, #branch {color:@grey;}
   #branch:hover label, #branch:hover {color:@white;}
@@ -193,7 +194,8 @@ std::string Buffer::name() const {
     return untitled > 1 ? "untitled " + std::to_string(untitled) : "untitled";
 }
 
-Window::Window(GtkApplication *application, bool with_files, bool new_instance, const fs::path &project) : app(application) {
+Window::Window(GtkApplication *application, bool with_files, WindowKind what, const fs::path &project, const std::string &place)
+    : app(application), kind(what) {
     trace = g_getenv("STC_TRACE");
     force_plain = g_getenv("STC_PLAIN");
     force_wrap = g_getenv("STC_WRAP");
@@ -203,7 +205,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     if (const std::string note = rename_settings(); !note.empty()) startup_notes.push_back(note);
     if (const std::string note = Keymap::move_into_settings(config_dir); !note.empty()) startup_notes.push_back(note);
     if (const std::string note = split_settings(); !note.empty()) startup_notes.push_back(note);
-    session_enabled = !new_instance;
+    session_enabled = kind == WindowKind::Session;
     own_state = state_dir;
     if (!project.empty()) load_project(project);
     register_commands();
@@ -212,6 +214,17 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     fonts_ready();
     window = gtk_application_window_new(app);
     gtk_window_set_default_size(GTK_WINDOW(window), 800, 600);
+    if (kind == WindowKind::Settings) {
+        // Two panes where the lines of the defaults fit, if the screen has the room.
+        GdkDisplay *display = gtk_widget_get_display(window);
+        GdkMonitor *screen = gdk_display_get_primary_monitor(display);
+        if (!screen) screen = gdk_display_get_monitor(display, 0);
+        GdkRectangle room{0, 0, 1000, 700};
+        if (screen) gdk_monitor_get_workarea(screen, &room);
+        gtk_window_set_default_size(GTK_WINDOW(window), std::min(1600, room.width * 9 / 10), std::min(900, room.height * 17 / 20));
+        sidebar_hidden = true;
+        minimap_visible = false;
+    }
     gtk_window_set_title(GTK_WINDOW(window), "STC");
     auto *provider = gtk_css_provider_new();
     gtk_css_provider_load_from_data(provider, style_sheet().c_str(), -1, nullptr);
@@ -255,7 +268,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     build_layout();
 
     body_box = body;
-    auto *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 17);
+    auto *bottom = bottom_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 17);
     gtk_widget_set_name(bottom, "bottom");
     gtk_box_pack_start(GTK_BOX(body), bottom, false, false, 0);
     // The menu button, at the bottom left as in T3 Code and VS Code, and one
@@ -314,7 +327,8 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     gtk_widget_set_focus_on_click(sidebar_button, false);
     gtk_button_set_relief(GTK_BUTTON(sidebar_button), GTK_RELIEF_NONE);
     g_signal_connect(sidebar_button, "clicked", callback([](GtkButton *, Window *w) { w->run_command("toggle_sidebar"); }), this);
-    auto *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    if (kind == WindowKind::Settings) gtk_widget_set_no_show_all(sidebar_button, true);
+    auto *buttons = gear_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_box_pack_start(GTK_BOX(buttons), gear, false, false, 0);
     gtk_box_pack_start(GTK_BOX(buttons), sidebar_button, false, false, 0);
     gtk_box_pack_start(GTK_BOX(bottom), buttons, false, false, 0);
@@ -355,7 +369,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
         w->toggle_build_panel();
         return true;
     }), this);
-    status = label(bottom, "status", "Ctrl+Shift+P  Commands     Ctrl+P  Go to file", true);
+    status = label(bottom, "status", kHint, true);
     build_branch(bottom);
     spell_label = gtk_event_box_new();
     gtk_widget_set_name(spell_label, "pylabel");
@@ -381,9 +395,15 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
         return w->key(ev);
     }), this);
     g_signal_connect(window, "focus-in-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
+        w->time_message();
+        w->watch_settings(0);
         w->check_disk();
         w->maybe_rescan();
         w->schedule_changes(true);  // Another program may have committed.
+        return false;
+    }), this);
+    g_signal_connect(window, "focus-out-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
+        w->last_active_us = g_get_monotonic_time();
         return false;
     }), this);
 
@@ -411,7 +431,9 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     crash_reports(startup_notes);
     restore_session(std::move(orphans), with_files);
     mark_project();
-    if (!with_files && current().tabs.empty() && columns == 1 && !left_empty) new_file();
+    if (!project_file.empty()) remember_last();
+    if (kind == WindowKind::Settings) show_settings(place);
+    else if (!with_files && current().tabs.empty() && columns == 1 && !left_empty) new_file();
     build_monitor();
     apply_sidebar_font();
     place_sidebar();
@@ -449,7 +471,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
         g_signal_connect(gtk_widget_get_frame_clock(window), "before-paint",
             callback([](GdkFrameClock *, Window *w) { w->frame_start = g_get_monotonic_time(); }), this);
     }
-    alert_soon();
+    if (kind != WindowKind::Settings) alert_soon();  // There they are underlined.
     if (!startup_notes.empty()) {
         for (const auto &note : startup_notes) startup_text += (startup_text.empty() ? "" : " ") + note;
         message(startup_text);
@@ -462,7 +484,7 @@ Window::~Window() {
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &start_guard_timer,
                           &search_timer, &search_idle, &menu_fill_idle, &slot_leave, &slant_timer, &hover_watch, &name_timer,
-                          &line_scan_timer, &word_idle, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &alert_timer, &signature_timer, &detail_timer})
+                          &line_scan_timer, &word_idle, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &message_timer, &marks_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -472,6 +494,10 @@ Window::~Window() {
     if (inverse_monitor) {
         g_file_monitor_cancel(inverse_monitor);
         g_object_unref(std::exchange(inverse_monitor, nullptr));
+    }
+    if (settings_monitor) {
+        g_file_monitor_cancel(settings_monitor);
+        g_object_unref(std::exchange(settings_monitor, nullptr));
     }
     for (auto &b : buffers) b->workspace = nullptr;
     workspaces.clear();  // Stops the language servers.
@@ -500,6 +526,24 @@ Window::~Window() {
     g_object_unref(util.widget);
 }
 
+// Drawn, like the settings button: a larger "+" in the UI font made Pango load
+// another size, about 20 ms of the first frame.
+GtkWidget *plus_icon() {
+    auto *cross = gtk_drawing_area_new();
+    gtk_widget_set_size_request(cross, 16, 16);
+    g_signal_connect(cross, "draw", callback([](GtkWidget *w, cairo_t *cr, gpointer) -> gboolean {
+        GdkRGBA color;
+        gtk_style_context_get_color(gtk_widget_get_style_context(w), gtk_widget_get_state_flags(w), &color);
+        gdk_cairo_set_source_rgba(cr, &color);
+        const double cx = gtk_widget_get_allocated_width(w) / 2.0, cy = gtk_widget_get_allocated_height(w) / 2.0;
+        cairo_rectangle(cr, cx - 7, cy - 1, 14, 2);
+        cairo_rectangle(cr, cx - 1, cy - 7, 2, 14);
+        cairo_fill(cr);
+        return false;
+    }), nullptr);
+    return cross;
+}
+
 Group &Window::ensure_group(int index) {
     while (static_cast<int>(groups.size()) <= index) {
         auto g = std::make_unique<Group>();
@@ -516,22 +560,8 @@ Group &Window::ensure_group(int index) {
         g->bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         gtk_widget_set_name(g->bar, "tabbar");
         gtk_box_pack_start(GTK_BOX(g->bar), g->scroller, true, true, 0);
-        // Drawn, like the settings button: a larger "+" in the UI font made
-        // Pango load another size, about 20 ms of the first frame.
         auto *plus = gtk_button_new();
-        auto *cross = gtk_drawing_area_new();
-        gtk_widget_set_size_request(cross, 16, 16);
-        gtk_container_add(GTK_CONTAINER(plus), cross);
-        g_signal_connect(cross, "draw", callback([](GtkWidget *w, cairo_t *cr, gpointer) -> gboolean {
-            GdkRGBA color;
-            gtk_style_context_get_color(gtk_widget_get_style_context(w), gtk_widget_get_state_flags(w), &color);
-            gdk_cairo_set_source_rgba(cr, &color);
-            const double cx = gtk_widget_get_allocated_width(w) / 2.0, cy = gtk_widget_get_allocated_height(w) / 2.0;
-            cairo_rectangle(cr, cx - 7, cy - 1, 14, 2);
-            cairo_rectangle(cr, cx - 1, cy - 7, 2, 14);
-            cairo_fill(cr);
-            return false;
-        }), nullptr);
+        gtk_container_add(GTK_CONTAINER(plus), plus_icon());
         gtk_widget_set_name(plus, "newtab");
         gtk_widget_set_tooltip_text(plus, "New Tab");
         gtk_widget_set_focus_on_click(plus, false);
@@ -1118,6 +1148,8 @@ void Window::scroll_to_tab(Group &g) {
 void Window::close_tab(Group &g, int index) {
     if (index < 0 || index >= static_cast<int>(g.tabs.size())) return;
     BufferPtr b = g.tabs[index].buf;
+    // The two files of the settings close with their window, which asks.
+    if (kind == WindowKind::Settings && (b->path == settings_path() || b->path == defaults_path())) return request_quit(false);
     int views = 0;
     for (auto &other : groups)
         for (auto &t : other->tabs) views += t.buf == b;
@@ -1136,7 +1168,6 @@ void Window::close_tab(Group &g, int index) {
     }
     drop_tab(g, index);
     if (views == 1) forget(b.get());
-    if (views == 1 && b->path == settings_path()) settings_closed(g);
 }
 
 void Window::drop_tab(Group &g, int index) {
@@ -1283,6 +1314,30 @@ void Window::message(const std::string &text) {
     gtk_label_set_text(GTK_LABEL(status), text.c_str());
     gtk_widget_set_tooltip_text(status, text.c_str());
     if (trace) std::fprintf(stderr, "message %s\n", text.c_str());
+    if (message_timer) g_source_remove(std::exchange(message_timer, 0));
+    message_ms = text == kHint ? 0 : 5000 + 60 * static_cast<int>(text.size());
+    // One that comes while you are in another window waits until you are back.
+    // A menu or a dialog has the focus for a moment only.
+    if (gtk_window_is_active(GTK_WINDOW(window)) || g_get_monotonic_time() - last_active_us < 2 * G_USEC_PER_SEC) time_message();
+}
+
+// Takes the message away once there was time to read it.
+void Window::time_message() {
+    if (closed || message_timer || !message_ms) return;
+    message_timer = g_timeout_add_full(G_PRIORITY_LOW, static_cast<guint>(message_ms), [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        if (w->typing_recently()) {
+            w->message_timer = 0;
+            w->message_ms = 300;
+            w->time_message();
+            return G_SOURCE_REMOVE;
+        }
+        w->message_timer = w->message_ms = 0;
+        gtk_label_set_text(GTK_LABEL(w->status), kHint);
+        gtk_widget_set_tooltip_text(w->status, nullptr);
+        if (w->trace) std::fputs("message gone\n", stderr);
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
 }
 
 void Window::set_dirty(Buffer *b, bool dirty) {
@@ -1290,6 +1345,7 @@ void Window::set_dirty(Buffer *b, bool dirty) {
     if (dirty) keep_tab(b);  // An edited preview stays open.
     b->dirty = dirty;
     update_tabs(b);
+    mark_tree_soon();
     if (!dirty) {
         journal_clean(b);
     } else if (!b->gen) {
@@ -1454,6 +1510,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             schedule_changes(false);
             schedule_branch(false);
             start_monitor();
+            watch_settings(500);
             if (!track_queue.empty()) {
                 Buffer *any = nullptr;
                 for (auto &b : buffers)

@@ -233,6 +233,12 @@ std::vector<fs::path> recent(const fs::path &state_dir) {
     return out;
 }
 
+fs::path last(const fs::path &state_dir) {
+    std::string text = read(state_dir / "last-project");
+    while (text.ends_with("\n")) text.pop_back();
+    return text;
+}
+
 std::vector<std::pair<fs::path, fs::path>> abandoned(const fs::path &state_dir) {
     std::vector<std::pair<fs::path, fs::path>> out;
     std::error_code ec;

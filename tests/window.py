@@ -12,6 +12,7 @@ from pathlib import Path
 
 from editor import APP, CTRL, desktop, sleep, wait_for
 from project import command, latencies, p95
+from projects import focus
 from python import FAKE, python_settings
 from workflow import ALT, SHIFT, configure, start, type_text
 
@@ -310,12 +311,12 @@ def folder_tree(v, home):
         display.wait_window(v, "n.py (proj)")
         assert (proj / "sub/n.py").exists()
         # Up to the parent folder, then back to the project.
-        v.click(198, 16)
+        v.click(172, 16)
         app.wait(f"tree root={home} project=0")
         sleep(0.3)
-        v.click(172, 16)
+        v.click(146, 16)
         app.wait(f"tree root={proj} project=1", count=2)
-        v.click(198, 16)
+        v.click(172, 16)
         app.wait(f"tree root={home} project=0", count=2)
         sleep(0.3)
         v.key(CTRL, "q")
@@ -325,7 +326,7 @@ def folder_tree(v, home):
         # Reveal in Side Bar finds the file in the folder shown.
         command(v, "reveal in side bar")
         app.wait("tree fill rel=proj/sub")
-        v.click(172, 16)  # Back to the project.
+        v.click(146, 16)  # Back to the project.
         app.wait(f"tree root={proj} project=1")
     print("folder_tree: menu without preview, rename, new file, up, back and restore")
 
@@ -612,6 +613,30 @@ def menu_contrast(v, home):
         print(f"menu_contrast: {theme or 'default'} theme, {bright} light label pixels")
 
 
+def messages(v, home):
+    """A message at the bottom goes after some seconds, also that of New Project."""
+    configure(home, keymap="new_project=f9\n")
+    (home / "a.txt").write_text("plain words\n")
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        app.wait("start guard cleared")
+        sleep(0.5)
+        bar = (90, 578, 200, 18)
+        hint = v.pixels(bar)
+        v.key("F9")
+        app.wait("message Opening an empty window")
+        wait_for(lambda: "message New project: " in app.text(), "no new window")
+        app.wait("message gone", timeout=11, count=1)
+        display.wait_window(v, "untitled - STC")
+        sleep(0.2)
+        v.key(CTRL, "q")
+        display.wait_window(v, "a.txt")
+        wait_for(lambda: v.pixels(bar) == hint, "the message is still there", 4)
+        leave = app.process
+        v.key(CTRL, "q")
+        assert leave.wait(timeout=10) == 0
+    print("messages: that of New Project goes too")
+
+
 def sidebar_and_menu(v, home):
     """The side bar's toggle and side are remembered; the buttons at the bottom left and F10 work."""
     configure(home)
@@ -623,8 +648,21 @@ def sidebar_and_menu(v, home):
         v.key(CTRL, "k")
         v.key(CTRL, "b")
         app.wait("sidebar shown", count=2)
+        width, height = geometry(v, "a.py")
+        corner = v.pixels((width - 28, height - 23, 28, 20))
         command(v, "side bar on the right")
         app.wait("sidebar side=right")
+        sleep(0.3)
+        # Its button went to the right with it, and works there.
+        right = v.pixels((width - 28, height - 23, 20, 20))
+        v.click(width - 18, height - 13)
+        app.wait("sidebar hidden", count=2)
+        v.move(400, 300)
+        wait_for(lambda: v.pixels((width - 28, height - 23, 20, 20)) != right, "the button is not on the right")
+        command(v, "side bar on the left")
+        app.wait("sidebar shown", count=3)
+        sleep(0.3)
+        wait_for(lambda: v.pixels((width - 28, height - 23, 28, 20)) == corner, "the button is still on the right")
         command(v, "toggle minimap")
         app.wait("minimap hidden group=0")
         # The settings button at the bottom left.
@@ -636,11 +674,13 @@ def sidebar_and_menu(v, home):
         # The button beside it hides the side bar and shows it again.
         shown = v.pixels((38, height - 23, 20, 20))
         v.click(48, height - 13)
-        app.wait("sidebar hidden", count=2)
+        app.wait("sidebar hidden", count=3)
         v.move(400, 300)
         wait_for(lambda: v.pixels((38, height - 23, 20, 20)) != shown, "the button looks the same")
         v.click(48, height - 13)
-        app.wait("sidebar shown", count=3)
+        app.wait("sidebar shown", count=4)
+        command(v, "side bar on the right")
+        app.wait("sidebar side=right", count=2)
         # F10 opens the menu; the View menu's first item toggles the side bar.
         v.key("F10")
         app.wait("main menu", count=2)
@@ -651,7 +691,7 @@ def sidebar_and_menu(v, home):
         v.key("Right")
         sleep(0.3)
         v.key("Return")
-        app.wait("sidebar hidden", count=3)
+        app.wait("sidebar hidden", count=4)
         # The last menu has the settings and the keys.
         v.key("F10")
         app.wait("main menu", count=3)
@@ -661,9 +701,10 @@ def sidebar_and_menu(v, home):
             sleep(0.2)
         v.key("Down")
         v.key("Return")
-        display.wait_window(v, "settings-user.ini")
+        focus(v, "settings-user.ini")
         v.key(CTRL, "w")
-        display.wait_window(v, "a.py")
+        sleep(0.5)
+        focus(v, "a.py")
         v.key(CTRL, "q")
         app.process.wait(timeout=10)
     with start(v, home, title="STC") as app:
@@ -983,6 +1024,15 @@ def added_folders(v, home):
         app.wait(f"folder added {home / 'two'}")
         app.wait(f"index folder={home / 'two'} files=2")  # .gitignore and b.py
         app.wait(f"tree fill rel={home / 'two'} rows=")
+        # The + above the folders asks for one, like the command.
+        v.click(224, 17)
+        app.wait("dialog folder Add Folder to Project", count=3)
+        title = ["xwininfo", "-name", "Add Folder to Project"]
+        wait_for(lambda: "IsViewable" in sp.run(title, env=v.env, capture_output=True, text=True).stdout, "no folder dialog")
+        display.wait_window(v, "Add Folder to Project")
+        sleep(0.4)
+        v.key("Escape")
+        display.wait_window(v, "z.py")
         choose(app, home / "two")  # Again.
         sleep(0.6)
         assert app.text().count("folder added") == 1, app.text()
@@ -1098,10 +1148,11 @@ def changes(v, home):
         shown("~..")
         v.key(CTRL, "z")
         shown("...")
-        # The setting turns them off.
-        (home / ".config/stc/settings-user.ini").write_text("[editor]\nmini_diff=false\n")
+        # The setting turns them off, at once.
         type_text(v, "y")
         shown("~..")
+        (home / ".config/stc/settings-user.ini").write_text("[editor]\nmini_diff=false\n")
+        shown("...")
         v.key(CTRL, "q")
         app.process.wait(timeout=10)
     with start(v, home, title="new.txt") as app:
@@ -1488,7 +1539,7 @@ def zoom_keys(v, home):
     print("zoom_keys: Ctrl++ with Shift, Ctrl+= and Ctrl+0")
 
 
-TESTS = [zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

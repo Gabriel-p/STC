@@ -1044,10 +1044,14 @@ void test_spelling(const fs::path &dir) {
 }
 
 void test_git(const fs::path &dir) {
-    const git::Status two = git::parse_status("# branch.oid 1234567890abcdef\n# branch.head develop\n# branch.upstream origin/develop\n# branch.ab +0 -0\n"
-                                              "1 .M N... 100644 100644 100644 aa bb a.py\n2 R. N... 100644 100644 100644 aa bb R100 new\told\n? c.txt\n! ignored\n");
-    CHECK(two.branch == "develop" && two.changes == 3 && two.counted && !two.detached);
-    const git::Status loose = git::parse_status("# branch.oid 1234567890abcdef\n# branch.head (detached)\n");
+    using namespace std::literals;
+    const git::Status two = git::parse_status(("# branch.oid 1234567890abcdef\0# branch.head develop\0# branch.upstream origin/develop\0# branch.ab +0 -0\0"
+                                              "1 .M N... 100644 100644 100644 aa bb sub/a b.py\0002 R. N... 100644 100644 100644 aa bb R100 new\0001 old\0? c/\0! ignored\0"
+                                              "1 A. N... 000000 100644 100644 00 bb added\0u UU N... 100644 100644 100644 100644 aa bb cc both\0"sv));
+    CHECK(two.branch == "develop" && two.changes == 5 && two.counted && !two.detached);
+    const decltype(two.files) want{{"added", 'N'}, {"both", '!'}, {"c/", 'N'}, {"new", 'M'}, {"sub/a b.py", 'M'}};
+    CHECK(two.files == want);
+    const git::Status loose = git::parse_status(("# branch.oid 1234567890abcdef\0# branch.head (detached)\0"sv));
     CHECK(loose.branch == "1234567" && loose.detached && !loose.changes);
     CHECK(git::top_of(dir).empty() && git::status(dir).top.empty());
     if (find_on_path("git").empty()) return;
@@ -1061,6 +1065,7 @@ void test_git(const fs::path &dir) {
     write(repo / "a.txt", "one\n");
     write(repo / "sub/b.txt", "two\n");
     CHECK(git::status(repo).changes == 2);
+    CHECK((git::status(repo / "sub").files == decltype(now.files){{"a.txt", 'N'}, {"sub/", 'N'}}));
     CHECK(sh("git add . && git commit -qm x && git checkout -qb feature/long-name"));
     write(repo / "a.txt", "other\n");
     now = git::status(repo / "sub");

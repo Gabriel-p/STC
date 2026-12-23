@@ -13,22 +13,17 @@ namespace stc {
 namespace {
 constexpr unsigned kMods = GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK;
 
-// Defaults follow Sublime Text on Linux plus the user's existing additions.
-// Without a command, the text heads the lines after it in settings-user.ini.
-const std::pair<const char *, const char *> defaults[] = {
-    {nullptr, "Files"},
+// Keys that every program has. They are built in: the file of defaults does not
+// list them, though a line in settings-user.ini can still change one.
+const std::pair<const char *, const char *> common[] = {
     {"new_file", "ctrl+n"},
     {"open_file", "ctrl+o"},
     {"save", "ctrl+s"},
     {"save_as", "ctrl+shift+s"},
     {"close_tab", "ctrl+w"},
-    {"reopen_closed", "ctrl+shift+t"},
     {"quit", "ctrl+q"},
-    {nullptr, "Tabs"},
     {"next_tab", "ctrl+tab, ctrl+page_down"},
     {"previous_tab", "ctrl+shift+tab, ctrl+page_up"},
-    {"move_tab_left", "ctrl+shift+page_up"},
-    {"move_tab_right", "ctrl+shift+page_down"},
     {"select_tab_1", "alt+1"},
     {"select_tab_2", "alt+2"},
     {"select_tab_3", "alt+3"},
@@ -38,6 +33,28 @@ const std::pair<const char *, const char *> defaults[] = {
     {"select_tab_7", "alt+7"},
     {"select_tab_8", "alt+8"},
     {"select_tab_9", "alt+9"},
+    {"undo", "ctrl+z"},
+    {"redo", "ctrl+shift+z, ctrl+y"},
+    {"escape", "escape"},
+    {"newline", "enter"},
+    {"find", "ctrl+f"},
+    {"replace", "ctrl+h"},
+    {"find_next", "f3"},
+    {"find_previous", "shift+f3"},
+    {"open_menu", "f10"},
+    {"zoom_in", "ctrl++, ctrl+=, ctrl+kp_add"},
+    {"zoom_out", "ctrl+minus, ctrl+kp_subtract"},
+    {"zoom_reset", "ctrl+0"},
+};
+
+// Defaults follow Sublime Text on Linux plus the user's existing additions.
+// Without a command, the text heads the lines after it in settings-user.ini.
+const std::pair<const char *, const char *> defaults[] = {
+    {nullptr, "Files"},
+    {"reopen_closed", "ctrl+shift+t"},
+    {nullptr, "Tabs"},
+    {"move_tab_left", "ctrl+shift+page_up"},
+    {"move_tab_right", "ctrl+shift+page_down"},
     {nullptr, "Panes"},
     {"layout_single", "alt+shift+1"},
     {"layout_columns", "alt+shift+2"},
@@ -80,10 +97,6 @@ const std::pair<const char *, const char *> defaults[] = {
     {"move_to_group_2", "ctrl+shift+2"},
     {"move_to_group_3", "ctrl+shift+3"},
     {nullptr, "Editing"},
-    {"undo", "ctrl+z"},
-    {"redo", "ctrl+shift+z, ctrl+y"},
-    {"escape", "escape"},
-    {"newline", "enter"},
     {"select_next", "ctrl+d"},
     {"skip_next", "ctrl+k ctrl+d"},
     {"select_all_matches", "alt+f3"},
@@ -106,10 +119,6 @@ const std::pair<const char *, const char *> defaults[] = {
     {"lower_case", "ctrl+k ctrl+l"},
     {"insert_breakpoint", "ctrl+shift+b"},
     {nullptr, "Finding and going to places"},
-    {"find", "ctrl+f"},
-    {"replace", "ctrl+h"},
-    {"find_next", "f3"},
-    {"find_previous", "shift+f3"},
     {"find_under", "ctrl+f3"},
     {"goto_line", "ctrl+g"},
     {"goto_anything", "ctrl+p"},
@@ -125,11 +134,7 @@ const std::pair<const char *, const char *> defaults[] = {
     {nullptr, "The window"},
     {"toggle_sidebar", "ctrl+k ctrl+b"},
     {"command_palette", "ctrl+shift+p"},
-    {"open_menu", "f10"},
     {"toggle_wrap", "alt+z, super+shift+w"},
-    {"zoom_in", "ctrl++, ctrl+=, ctrl+kp_add"},
-    {"zoom_out", "ctrl+minus, ctrl+kp_subtract"},
-    {"zoom_reset", "ctrl+0"},
     {nullptr, "Python"},
     {"python_run", "f5, ctrl+f5"},
     {"python_repl", "f4, ctrl+f4"},
@@ -187,8 +192,9 @@ guint key_named(const std::string &token) {
     return key == GDK_KEY_VoidSymbol ? 0 : normalize(key);
 }
 
-constexpr const char *intro = R"(# The keys of every command that has any: one or more sequences, separated by
+constexpr const char *intro = R"(# The keys of the commands that have any: one or more sequences, separated by
 # commas. The chords of a sequence are separated by spaces: ctrl+k ctrl+d.
+# The keys that every program has, such as Ctrl+S and Ctrl+Z, are not listed.
 # In settings-user.ini a line with nothing after the = takes a command's keys away.
 # Commands not listed here can be given keys too. Their names are in
 # docs/CONFIGURATION.md and, with what they do, in the Command Palette.
@@ -220,8 +226,10 @@ bool Keymap::old_default(const std::string &command, const std::string &keys) {
 
 bool Keymap::retired(const std::string &command) { return command == "new_python_file" || command == "toggle_menu"; }
 
-std::string Keymap::template_text() {
+std::string Keymap::template_text(bool with_common) {
     std::string out = std::string("[keys]\n") + intro;
+    if (with_common)
+        for (const auto &[command, spec] : common) out += std::string(command) + "=" + spec + "\n";
     for (const auto &[command, spec] : defaults) out += command ? std::string(command) + "=" + spec + "\n" : std::string("\n# ") + spec + "\n";
     return out;
 }
@@ -351,8 +359,10 @@ std::string Keymap::move_into_settings(const std::filesystem::path &config_dir) 
 std::vector<IniProblem> Keymap::load(const std::vector<IniLine> &lines, const std::function<bool(const std::string &)> &exists) {
     bindings.clear();
     pending.clear();
+    for (const auto &[command, spec] : common) bind(command, spec);
     for (const auto &[command, spec] : defaults)
         if (command) bind(command, spec);
+    std::vector<Binding> standard = std::exchange(bindings, {});
     std::vector<IniProblem> problems;
     for (size_t i = 0; i < lines.size(); ++i) {
         const IniLine &line = lines[i];
@@ -361,16 +371,18 @@ std::vector<IniProblem> Keymap::load(const std::vector<IniLine> &lines, const st
             problems.push_back({i, "There is no command " + line.key});
             continue;
         }
-        std::vector<Binding> before;
-        for (const auto &b : bindings)
-            if (b.command == line.key) before.push_back(b);
+        std::vector<Binding> before = bindings;
         std::erase_if(bindings, [&](const Binding &b) { return b.command == line.key; });
-        if (bind(line.key, line.value)) continue;
+        if (bind(line.key, line.value)) {
+            std::erase_if(standard, [&](const Binding &b) { return b.command == line.key; });
+            continue;
+        }
         // A typo must not leave the command without keys.
-        std::erase_if(bindings, [&](const Binding &b) { return b.command == line.key; });
-        bindings.insert(bindings.end(), before.begin(), before.end());
+        bindings = std::move(before);
         problems.push_back({i, line.key + " has keys STC does not know: " + line.value});
     }
+    // Yours come first: they win where a default has the same keys.
+    bindings.insert(bindings.end(), standard.begin(), standard.end());
     return problems;
 }
 

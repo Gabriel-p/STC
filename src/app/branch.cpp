@@ -10,8 +10,8 @@
 
 namespace stc {
 namespace {
-constexpr guint kPauseMs = 400;  // A file just opened is on the screen by then.
-constexpr gint64 kEvery = 10;  // A slow repository takes at most this part of the time.
+constexpr gint64 kEvery = 10;  // git runs at most this part of the time.
+constexpr size_t kMostFolders = 1000, kMostRepositories = 32;  // Looked at, of those in the side bar.
 
 gboolean draw_branch(GtkWidget *w, cairo_t *cr, gpointer) {
     GdkRGBA color;
@@ -67,12 +67,32 @@ fs::path Window::branch_folder() {
     return project_root;
 }
 
+std::vector<std::string> Window::git_folders() {
+    std::vector<std::string> out;
+    if (const fs::path active = branch_folder(); !active.empty()) out.push_back(active.string());
+    if (!tree || sidebar_hidden || tree_root.empty()) return out;
+    out.push_back(tree_root.string());
+    if (tree_root == project_root)
+        for (const auto &f : more_folders) out.push_back(f->path.string());
+    for (const auto &[rel, monitor] : monitors) {
+        if (out.size() >= kMostFolders) break;
+        if (!rel.empty()) out.push_back((tree_root / rel).string());
+    }
+    return out;
+}
+
 // stale: a file was saved, or another program may have changed the repository.
-void Window::schedule_branch(bool stale) {
+void Window::schedule_branch(bool stale, guint delay_ms) {
     if (closed) return;
     branch_stale |= stale;
-    if (!first_paint || branch_timer) return;
-    branch_timer = g_timeout_add_full(G_PRIORITY_LOW, kPauseMs, [](gpointer data) -> gboolean {
+    if (!first_paint) return;
+    const gint64 due = g_get_monotonic_time() + delay_ms * 1000;
+    if (branch_timer) {
+        if (due >= branch_due) return;
+        g_source_remove(branch_timer);
+    }
+    branch_due = due;
+    branch_timer = g_timeout_add_full(G_PRIORITY_LOW, delay_ms, [](gpointer data) -> gboolean {
         auto *w = static_cast<Window *>(data);
         if (w->typing_recently() || g_get_monotonic_time() < w->branch_after) return G_SOURCE_CONTINUE;
         w->branch_timer = 0;
@@ -81,32 +101,72 @@ void Window::schedule_branch(bool stale) {
     }, this, nullptr);
 }
 
+// Asks git about the repositories of the file shown and of the folders in the
+// side bar, unless it has said so already.
 void Window::update_branch() {
     if (closed || branch_busy) return;  // It looks again when it is done.
-    const fs::path folder = settings.git_status ? branch_folder() : fs::path();
-    if (folder.empty()) {
-        if (trace && !branch_shown.empty()) std::fputs("branch none changes=0 top= us=0\n", stderr);
-        return show_branch({}, {});
+    if (!settings.git_status) {
+        repo_places.clear();
+        repos.clear();
+        branch_stale = true;
+        return show_branch(0);
     }
-    if (folder == branch_shown && !branch_stale) return;
+    struct Look {
+        std::vector<std::string> folders;
+        std::set<std::string> known;
+        std::map<std::string, RepoPlace> places;
+        std::map<std::string, git::Status> found;
+    };
+    auto look = std::make_shared<Look>();
+    const bool all = std::exchange(branch_stale, false);
+    for (auto &f : git_folders())
+        if (all || !repo_places.count(f)) look->folders.push_back(std::move(f));
+    if (look->folders.empty()) return show_branch(0);
+    if (!all)
+        for (const auto &[top, status] : repos) look->known.insert(top);
     branch_busy = true;
-    branch_stale = false;
-    auto found = std::make_shared<git::Status>();
-    background([found, folder] { *found = git::status(folder); }, [this, found, folder, began = g_get_monotonic_time()] {
+    background([look] {
+        size_t asked = 0;
+        for (const auto &f : look->folders) {
+            RepoPlace &place = look->places[f];
+            std::error_code ec;
+            place.folder = fs::canonical(f, ec);
+            if (ec) continue;
+            place.top = git::top_of(place.folder);
+            const std::string top = place.top.string();
+            if (top.empty() || look->known.count(top) || look->found.count(top) || ++asked > kMostRepositories) continue;
+            look->found[top] = git::status(place.top);
+        }
+    }, [this, look, all, began = g_get_monotonic_time()] {
         if (closed) return;
         branch_busy = false;
         const gint64 took = g_get_monotonic_time() - began;
-        if (took > 300000) branch_after = g_get_monotonic_time() + kEvery * took;
-        show_branch(*found, folder);
-        if (trace) std::fprintf(stderr, "branch %s changes=%zu top=%s us=%ld\n", found->branch.empty() ? "none" : found->branch.c_str(),
-                                found->changes, found->top.c_str(), long(took));
-        if (branch_stale || folder != branch_folder()) schedule_branch(false);
+        branch_after = g_get_monotonic_time() + kEvery * took;
+        if (all) {
+            repo_places = std::move(look->places);
+            repos = std::move(look->found);
+        } else {
+            repo_places.merge(look->places);
+            repos.merge(look->found);
+        }
+        show_branch(long(took));
+        const auto wanted = git_folders();
+        if (branch_stale || std::any_of(wanted.begin(), wanted.end(), [&](const auto &f) { return !repo_places.count(f); })) schedule_branch(false);
     });
 }
 
-void Window::show_branch(const git::Status &now, const fs::path &folder) {
-    branch_shown = folder;
-    if (now == branch_status && !now.top.empty()) return;
+void Window::show_branch(long took_us) {
+    mark_tree_soon();
+    git::Status now;
+    if (const auto place = repo_places.find(branch_folder().string()); place != repo_places.end())
+        if (const auto repo = repos.find(place->second.top.string()); repo != repos.end()) {
+            const git::Status &s = repo->second;
+            now = {s.top, s.branch, s.detached, s.counted, s.changes, {}};
+        }
+    const bool same = now == branch_status;
+    if (trace && (took_us || !same))
+        std::fprintf(stderr, "branch %s changes=%zu top=%s us=%ld\n", now.branch.empty() ? "none" : now.branch.c_str(), now.changes, now.top.c_str(), took_us);
+    if (same) return;
     branch_status = now;
     gtk_widget_set_visible(branch_box, !now.top.empty());
     if (now.top.empty()) return;

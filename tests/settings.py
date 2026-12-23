@@ -6,10 +6,12 @@ X server and home, drives it with XTest and reads its STC_TRACE lines.
 
 import re
 import shutil
+import subprocess as sp
 import sys
 
 from editor import CTRL, desktop, sleep, wait_for
 from project import command
+from projects import focus
 from workflow import SHIFT, configure, start, type_text, wait_window
 
 
@@ -97,8 +99,14 @@ duplicate=ctrl+shift+d
     print("old_versions: the long file is reduced to its changes, keymap.ini moves into it")
 
 
+def windows(v):
+    """The titles of the STC windows on the screen."""
+    out = sp.run(["xwininfo", "-root", "-tree"], env=v.env, capture_output=True, text=True).stdout
+    return re.findall(r'"([^"]* - STC)"', out)
+
+
 def side_by_side(v, home):
-    """Settings opens the defaults, which cannot be changed, beside the user's file, and both close together."""
+    """One window for the settings: the defaults, which cannot be changed, and the user's file. What is saved holds in the others."""
     config = folder(home)
     (config / "settings-default.ini").write_text("[editor]\nfont_size=99\n")  # Of another version.
     code = home / "a.py"
@@ -107,18 +115,24 @@ def side_by_side(v, home):
         app.wait("start guard cleared")
         assert not (config / "settings-user.ini").exists()
         command(v, "preferences: settings")
-        app.wait("settings opened groups=0,1")
+        app.wait("settings opened place=\n")
+        app.wait("load settings-default.ini")
         app.wait("load settings-user.ini")
-        wait_window(v, "settings-user.ini")
-        sleep(0.4)
+        app.wait("groups=2")
+        focus(v, "settings-user.ini")
+        sleep(0.5)
+        assert sorted(windows(v)) == ["a.py - STC", "settings-user.ini - STC"], windows(v)
+        assert app.text().count("sidebar shown") == 1, "the settings have a side bar"
         defaults = (config / "settings-default.ini").read_text()
         assert "font_size=11" in defaults and "\npython_run=f5, ctrl+f5\n" in defaults and "font_size=99" not in defaults
-        # The user's file has the focus: a setting typed there holds once saved.
+        # The keys that every program has are not listed, though they work.
+        assert not re.search("^(undo|save|quit|find|select_tab_1|escape)=", defaults, re.M), defaults
+        # The user's file has the focus: a setting typed there holds once saved, in the other window too.
         v.key(CTRL, "End")
-        type_text(v, "[sidebar]\nfont_size=15\n[keys]\nduplicate=ctrl+shift+e\n")
+        type_text(v, "[sidebar]\nfont_size=15\n[keys]\nduplicate=ctrl+shift+e\ngoto_line=ctrl+f\n")
         app.save()
-        app.wait("side bar font=15")
-        assert (config / "settings-user.ini").read_text().endswith("[sidebar]\nfont_size=15\n[keys]\nduplicate=ctrl+shift+e\n")
+        app.wait("side bar font=15", count=2)
+        assert (config / "settings-user.ini").read_text().endswith("font_size=15\n[keys]\nduplicate=ctrl+shift+e\ngoto_line=ctrl+f\n")
         # Typing in the defaults does nothing.
         v.key(CTRL, "1")
         wait_window(v, "settings-default.ini")
@@ -126,29 +140,44 @@ def side_by_side(v, home):
         v.key(CTRL, "s")
         sleep(0.3)
         assert (config / "settings-default.ini").read_text() == defaults
-        # Closing the user's file closes the defaults and the pane it was in.
-        v.key(CTRL, "2")
-        wait_window(v, "settings-user.ini")
+        # Asked again from the other window, the same one goes to the place.
+        wait_window(v, "a.py")
+        command(v, "preferences: key bindings")
+        app.wait("settings opened place=keys")
+        focus(v, "settings-user.ini")
+        assert len(windows(v)) == 2, windows(v)
+        sleep(0.3)
+        type_text(v, "# here ")
+        # Closing it asks about what is not saved, and Escape stays.
         v.key(CTRL, "w")
+        app.wait("dialog Save changes to 1 file before closing?")
+        sleep(0.4)
+        v.key("Escape")
+        app.wait("answer 0")
+        sleep(0.2)
+        focus(v, "settings-user.ini")
+        app.save()
+        assert "\n# here [keys]\n" in (config / "settings-user.ini").read_text(), (config / "settings-user.ini").read_text()
+        v.key(CTRL, "w")
+        wait_for(lambda: windows(v) == ["a.py - STC"], lambda: str(windows(v)))
+        # The first window was left as it was, with the new keys. Those of the user win over the built-in ones.
         wait_window(v, "a.py")
         sleep(0.2)
         v.key(CTRL, "Home")
         v.key(CTRL, SHIFT, "e")
         assert app.clipboard() == b"x = 1\nx = 1\n", app.clipboard()
-        type_text(v, "y = 2")
+        v.key(CTRL, "f")
+        sleep(0.2)
+        type_text(v, "1")
+        v.key("Return")
+        sleep(0.2)
+        v.key("End")
+        type_text(v, "0")
         app.save()
-        assert code.read_text() == "x = 1\nx = 1\ny = 2", code.read_text()
-        # Key Bindings opens both at their section.
-        command(v, "preferences: key bindings")
-        app.wait("settings opened", count=2)
-        wait_window(v, "settings-user.ini")
-        sleep(0.4)
-        type_text(v, "# here ")
-        app.save()
-        assert "\n# here [keys]\n" in (config / "settings-user.ini").read_text(), (config / "settings-user.ini").read_text()
+        assert code.read_text() == "x = 10\nx = 1\n", code.read_text()
         leave(v, app)
     configure(home)
-    print("side_by_side: defaults rewritten and read-only beside the user's file, closed with it")
+    print("side_by_side: one window with the defaults, read-only, and the user's file, followed by the others")
 
 
 def refused(v, home):
@@ -206,9 +235,9 @@ def outside(v, home):
         app.wait("side bar font=10")
         sleep(0.4)
         v.key("Return")  # Go to Line.
-        app.wait("settings opened")
-        wait_window(v, "settings-user.ini")
-        sleep(0.4)
+        app.wait("settings opened place=2\n")
+        focus(v, "settings-user.ini")
+        sleep(0.6)
         v.key("Home")
         v.key(SHIFT, "End")
         type_text(v, "word_wrap=true")
@@ -219,11 +248,13 @@ def outside(v, home):
         app.save()
         assert file.read_text().startswith("[editor]\nword_wrap=true\nfont_size=12\n"), file.read_text()
         v.key(CTRL, "w")
+        wait_for(lambda: windows(v) == ["a.py - STC"], lambda: str(windows(v)))
+        # While it runs, a change by another program is noticed.
         wait_window(v, "a.py")
-        # While it runs, a change is noticed when the window gets the focus.
+        sleep(0.3)
+        told = app.text().count("settings-user.ini changed on disk")
         file.write_text("[sidebar]\nfont_size=18\nfollow_file=\n")
-        command(v, "preferences: settings")
-        app.wait("settings-user.ini changed on disk")
+        app.wait("settings-user.ini changed on disk", count=told + 1)
         app.wait("side bar font=18")
         app.wait("dialog settings-user.ini has an invalid line")
         sleep(0.4)
@@ -262,10 +293,19 @@ def renamed(v, home):
         app.wait("message Your settings file is now called settings-user.ini.")
         app.wait("start guard cleared")
         assert file.read_text() == text and not old.exists()
-        command(v, "preferences settings")
-        app.wait("settings opened")
-        v.key(CTRL, "q")
-        assert app.process.wait(timeout=10) == 0
+        v.key(CTRL, "o")
+        app.wait("dialog file")
+        focus(v, "Open File")
+        sleep(0.5)
+        v.key(CTRL, "a")
+        type_text(v, str(file))
+        sleep(0.4)
+        v.key("Delete")
+        v.key("Return")
+        app.wait("load settings-user.ini")
+        focus(v, "settings-user.ini")
+        sleep(0.3)
+        leave(v, app)
     # A session of 0.7.3 has the old name in its tabs.
     sessions = [p for p in (home / ".local/state/stc").rglob("*") if p.is_file() and b"settings-user.ini" in p.read_bytes()]
     assert sessions, "no session names the file"

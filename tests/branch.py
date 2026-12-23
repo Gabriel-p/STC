@@ -14,7 +14,8 @@ from pathlib import Path
 from editor import CTRL, desktop, sleep, wait_for
 from latex import fake_tool
 from project import command, latencies, p95
-from projects import focus, make
+from display import wait_window
+from projects import focus, make, run_stc
 from workflow import configure, start, type_text
 
 
@@ -92,6 +93,69 @@ def shows(v, home):
     print("shows: branch, saved changes, commits and checkouts of others, a detached commit, none outside and off")
 
 
+def marked(v, home):
+    """The side bar marks files with unsaved changes and those that git has not committed, and the folders that hide them."""
+    configure(home)
+    repo = make(home, "repo", {"a.txt": "one\n", "b.txt": "two\n", "c d.txt": "t\n", "sub/deep/e.txt": "e\n", "calm/f.txt": "f\n", ".gitignore": "*.log\n"})
+    other = make(home, "plain", {"g.txt": "g\n", "inner/h.txt": "h\n"})  # Not a repository, but inner is one.
+    git(v, repo, "init", "-q")
+    git(v, repo, "add", ".")
+    git(v, repo, "commit", "-qm", "first")
+    git(v, other / "inner", "init", "-q")
+
+    def marks():
+        found = re.findall(r"^tree marks(.*)$", app.text(), re.M)
+        return dict(part.rsplit("=", 1) for part in found[-1].replace("c d", "c_d").split()) if found else {}
+
+    def expect_marks(**want):
+        want = {k.replace("__", "/").replace("_txt", ".txt"): m for k, m in want.items()}
+        wait_for(lambda: {k: m for k, m in marks().items() if k != "."} == want, lambda: f"{marks()}, not {want}:\n{app.text()[-900:]}", 8)
+
+    with start(v, home, [repo, repo / "a.txt"], "a.txt", fresh=True) as app:
+        expect(app, "develop", 0)
+        sleep(0.6)
+        side = (200, 30, 39, 180)
+        clean = v.pixels(side)
+        type_text(v, "more ")
+        expect_marks(a_txt="*")
+        sleep(0.2)
+        assert v.pixels(side) != clean, "nothing drawn"
+        app.save()
+        expect_marks(a_txt="M")
+        (repo / "c d.txt").write_text("changed\n")
+        (repo / "sub/deep/e.txt").write_text("changed\n")
+        (repo / "new").mkdir()
+        (repo / "new/n.txt").write_text("n\n")
+        (repo / "x.log").write_text("ignored\n")
+        expect_marks(a_txt="M", c_d_txt="M", sub="M", new="N")
+        # A file in closed folders, opened without the side bar following it there.
+        v.key(CTRL, "p")
+        sleep(0.3)
+        type_text(v, "deep/e")
+        sleep(0.4)
+        v.key("Return")
+        wait_window(v, "e.txt")
+        app.wait("revealed sub/deep/e.txt")
+        type_text(v, "more ")
+        expect_marks(a_txt="M", c_d_txt="M", sub="*M", sub__deep="*M", sub__deep__e_txt="*M", new="N")
+        app.save()
+        git(v, repo, "add", ".")
+        git(v, repo, "commit", "-qm", "second")
+        focus(v, "e.txt")
+        v.key(CTRL, "s")
+        command(v, "refresh folders")
+        run_stc(v, home, "--no-project")  # Gives the window the focus again.
+        wait_for(lambda: marks() == {}, lambda: str(marks()), 8)
+        sleep(0.3)
+        # A second folder, whose subfolder is a repository of its own.
+        run_stc(v, home, other / "inner/h.txt")
+        wait_window(v, "h.txt")
+        leave = app.process
+        v.key(CTRL, "q")
+        assert leave.wait(timeout=10) == 0
+    print("marked: unsaved and uncommitted files, also in closed folders, and none once committed")
+
+
 def click(v, home):
     configure(home)
     repo = repository(v, home)
@@ -108,10 +172,8 @@ def click(v, home):
         app.wait("message No program is set.")
         ini = home / ".config/stc/settings-user.ini"
         ini.write_text(f"[git]\nclick_command='{tool}/merge' --new {{repo}} {{file}} {{branch}}\n")
-        command(v, "preferences settings")  # Reads the file again.
-        app.wait("settings opened")
-        v.key(CTRL, "w")
-        sleep(0.6)
+        app.wait("message settings-user.ini changed on disk; its settings are in force.")
+        sleep(0.3)
         assert not (home / "ran").exists()
         v.click(510, 587)
         app.wait("program click_command ok=1")
@@ -147,7 +209,7 @@ def slow(v, home):
 
 
 def run():
-    names = sys.argv[1:] or ["shows", "click", "slow"]
+    names = sys.argv[1:] or ["shows", "marked", "click", "slow"]
     for name in names:
         with desktop() as (v, home):
             v.env.update(STC_TRACE="1")

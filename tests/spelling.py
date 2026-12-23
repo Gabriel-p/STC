@@ -128,13 +128,6 @@ def dictionaries(v, home):
         assert "dictionaries=en_US;es_ES;Deutsch\n" in ini.read_text()
         # One that is not there is said, and the others go on.
         ini.write_text("[editor]\ndictionaries=en_US;es_ES;Deutsch;xx_YY\n")
-        command(v, "preferences settings")
-        app.wait("settings opened")
-        v.key(CTRL, "p")
-        sleep(0.1)
-        type_text(v, "a.txt")
-        sleep(0.2)
-        v.key("Return")
         app.wait("message There is no spelling dictionary xx_YY.")
     with start(v, home, [home / "a.txt"], "a.txt", name="again") as app:
         ini.write_text("[editor]\n[Plain text]\nspell_check=false\n")
