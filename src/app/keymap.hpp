@@ -11,12 +11,12 @@
 namespace stc {
 
 // Key bindings: built-in defaults overridden by the [keys] section of
-// settings.ini, written as `command = ctrl+k ctrl+d, alt+f3`.
+// settings-user.ini, written as `command = ctrl+k ctrl+d, alt+f3`.
 class Keymap {
 public:
     enum Result { None, Prefix, Run };
 
-    // Takes the keys from the lines of settings.ini and returns what is wrong
+    // Takes the keys from the lines of settings-user.ini and returns what is wrong
     // with them; those commands keep their keys. exists: whether there is such a command.
     std::vector<IniProblem> load(const std::vector<IniLine> &lines, const std::function<bool(const std::string &)> &exists);
     Result feed(const GdkEventKey *event, std::string &command);
@@ -24,14 +24,14 @@ public:
     bool waiting() const { return !pending.empty(); }  // Inside a chord such as ctrl+k.
     std::string label(const std::string &command) const;
     static std::string template_text();  // The [keys] section of the defaults.
-    // Lines of [keys] in a settings.ini from 0.7.1 or before.
+    // Lines of [keys] in the settings.ini of 0.7.1 or before.
     static const char *const off_when_commented;
     static bool old_example(const std::string &line);
     static bool old_intro(const std::string &line);
     static bool old_default(const std::string &command, const std::string &keys);  // Of 0.7.1 or before.
     static bool retired(const std::string &command);  // A command that is gone.
     // Up to 0.6.5 the keys had a file of their own, keymap.ini. Moves its lines
-    // into settings.ini and renames it. Returns what to tell the user, if anything.
+    // into settings-user.ini and renames it. Returns what to tell the user, if anything.
     static std::string move_into_settings(const std::filesystem::path &config_dir);
 
 private:

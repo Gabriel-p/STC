@@ -175,8 +175,10 @@ install() {
         chmod 755 "$tmp/stc"
         cp "${BASH_SOURCE[0]}" "$tmp/install.sh"
         cp "$data/$app_id.desktop.in" "$data/$app_id.svg" "$data/$app_id.xml" "$tmp/data/"
-        # JetBrains Mono, the default editor font, under its SIL Open Font License.
+        # DejaVu Sans Mono, the default editor font, under its own free license.
         if [[ -d $data/fonts ]]; then cp -r "$data/fonts" "$tmp/data/"; fi
+        # The dictionaries the spelling check starts with.
+        if [[ -d $data/dictionaries ]]; then cp -r "$data/dictionaries" "$tmp/data/"; fi
         # File icons for the side bar, from the FileIcons package (MIT).
         if [[ -d $data/icons ]]; then cp -r "$data/icons" "$tmp/data/"; fi
         for doc in README.md CHANGELOG.md LICENSE THIRD_PARTY.txt; do

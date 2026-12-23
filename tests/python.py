@@ -66,7 +66,7 @@ def command(v, name):
 def python_settings(home, **values):
     configure(home)
     lines = "".join(f"{k}={v}\n" for k, v in values.items())
-    (home / ".config/stc/settings.ini").write_text("[editor]\n[Python]\n" + lines)
+    (home / ".config/stc/settings-user.ini").write_text("[editor]\n[Python]\n" + lines)
 
 
 def map_keys(v):
@@ -670,8 +670,8 @@ def hover_paint(v, home):
             type_text(v, "a = 1  # x")
             v.key(CTRL, "Home")
             sleep(0.2)
-            v.move(500, top + 13 * 24)
-            v.move(326 + 5 * 9 + i, top + (6 + i) * 24 + 12)
+            v.move(500, top + 13 * 22)
+            v.move(326 + 5 * 9 + i, top + (6 + i) * 22 + 11)
             wait_for(lambda: app.text().count("hover shown") > i, "no card", 5)
             seen = app.text().count("hover closed")
             sleep(2.2)  # The answer to the edit comes in this time.
@@ -712,10 +712,10 @@ def hover_card(v, home):
         sleep(0.5)
         found = re.findall(r"minimap group=0 main\.py at x=(\d+) y=(\d+)", app.text())[-1]
         top = int(found[1])
-        # Line 3, `print(area(2), here(3))`: 9 px a character from x=326 with these settings.
-        left, line3 = 326, top + 2 * 24 + 12
+        # Line 3, `print(area(2), here(3))`: about 9 px a character from x=326 with these settings.
+        left, line3 = 326, top + 2 * 22 + 11
         # No card on the name in its own definition (line 6), only where it is used.
-        point(left + 5 * 9, top + 5 * 24 + 12)
+        point(left + 5 * 9, top + 5 * 22 + 11)
         app.wait("hover on a definition")
         sleep(0.4)
         assert "hover shown" not in app.text(), app.text()[-1500:]
@@ -725,16 +725,16 @@ def hover_card(v, home):
         # The pointer crosses onto the card, which stays; then leaves it, and it goes.
         v.move(left + 17 * 9, line3 + 16)
         sleep(0.1)
-        v.move(x + w // 2, 25 + y + h // 2)
+        v.move(x + w // 2, y + h // 2)
         sleep(1)
         assert "hover closed" not in app.text(), f"the card closed under the pointer:\n{app.text()[-1500:]}"
-        v.move(x + w // 2, 25 + y + h + 120)
+        v.move(x + w // 2, y + h + 120)
         app.wait("hover closed")
         # area is defined in another file of the project: its link opens that file.
         point(left + 8 * 9, line3)
         x, y, w, h = shown(2)
         app.wait("hover by name def area(radius: float")
-        v.click(x + 60, 25 + y + h - 14)  # Go to Definition.
+        v.click(x + 60, y + h - 14)  # Go to Definition.
         display.wait_window(v, "shapes.py")
         # Escape closes the card and nothing else; F12 finds definitions by name too.
         v.key(CTRL, "w")

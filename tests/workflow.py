@@ -123,7 +123,7 @@ def journals(home):
 def configure(home, settings="", keymap=""):
     config = home / ".config/stc"
     config.mkdir(parents=True, exist_ok=True)
-    (config / "settings.ini").write_text("[editor]\n" + settings + ("\n[keys]\n" + keymap if keymap else ""))
+    (config / "settings-user.ini").write_text("[editor]\n" + settings + ("\n[keys]\n" + keymap if keymap else ""))
 
 
 def kill_during_save(v, home):

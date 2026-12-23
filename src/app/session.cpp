@@ -59,7 +59,6 @@ std::string Window::session_data(bool with_tabs) {
         g_key_file_set_integer(key, "window", "focus", focus);
     }
     g_key_file_set_boolean(key, "window", "minimap", minimap_visible);
-    g_key_file_set_boolean(key, "window", "menu", menu_visible);
     // Numbered in the order written, so an unchanged session is the same text.
     std::map<const Buffer *, std::string> written;
     const bool everything = settings.remember_session || project;
@@ -202,8 +201,6 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
         }
         if (g_key_file_has_key(key, "window", "minimap", nullptr))
             minimap_visible = g_key_file_get_boolean(key, "window", "minimap", nullptr);
-        if (g_key_file_has_key(key, "window", "menu", nullptr))
-            menu_visible = g_key_file_get_boolean(key, "window", "menu", nullptr);
         std::map<std::string, BufferPtr> made;
         const int wanted = std::clamp(g_key_file_get_integer(key, "window", "columns", nullptr), 1, kMaxGroups);
         for (int gi = 0; gi < wanted; ++gi) {
@@ -224,7 +221,8 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                     char *path = g_key_file_get_string(key, bs, "path", nullptr);
                     char *journal_id = g_key_file_get_string(key, bs, "journal", nullptr);
                     const std::string id = journal_id ? journal_id : "";
-                    const fs::path where = resolve(path ? path : "");
+                    fs::path where = resolve(path ? path : "");
+                    if (where == config_dir / "settings.ini") where = settings_path();  // Its name up to 0.7.3.
                     g_free(path);
                     g_free(journal_id);
                     // The session may predate the journal of a later edit, so a

@@ -33,15 +33,16 @@ FLOOD = "import sys\nwhile True:\n    sys.stderr.write('stderr noise ' * 12 + '\
 
 APP = Path(os.environ.get("STC_APP", HERE.parent / "build/stc")).resolve()  # STC_APP compares another build.
 _VERSION = tuple(int(n) for n in sp.check_output([APP, "--version"], text=True).split()[1].split("-")[0].split("."))
-# From 0.6.1 a menu bar (25 pixels) and the side bar (240 pixels and a divider)
-# are shown by default, so the first line of text sits lower and further right.
+# From 0.6.1 the side bar (240 pixels and a divider) is shown by default, so the
+# first line of text sits further right, and up to 0.7.3 also a menu bar (25 pixels).
 # The narrower box stays inside the left group of two columns.
 CHROME = _VERSION >= (0, 6, 1)
 REPL_TABS = _VERSION >= (0, 6, 5)
-BOX = (309, 69, 180, 35) if CHROME else (68, 44, 300, 35)
+MENU = 25 if CHROME and _VERSION < (0, 7, 4) else 0
+BOX = (309, 44 + MENU, 180, 35) if CHROME else (68, 44, 300, 35)
 # Go to File result rows: file names and their highlighted matches, below the
 # query and its caret.
-ROWS = (130, 121, 200, 300) if CHROME else (130, 96, 200, 300)
+ROWS = (130, 96 + MENU, 200, 300)
 LOG = None  # This run's log; its .trace file keeps STC's traces.
 FAILURE_SHOT = None  # Set to the log's .png path; until() saves the screen there on a timeout.
 PARITY = "[editor]\nhot_exit=false\nremember_session=false\n"
@@ -76,7 +77,8 @@ def desktop(python_tools=False):
                     f"[Python]\nty_command={os.environ['TY']}\n"
                     f"ruff_command={os.environ['RUFF']}\nauto_complete=false\n"
                 )
-            (config / "settings.ini").write_text(settings)
+            for name in ("settings-user.ini", "settings.ini"):  # The second for builds before 0.7.4.
+                (config / name).write_text(settings)
             yield v, home
         finally:
             dbus.terminate()
@@ -528,8 +530,9 @@ def main():
             )
         )
         if "build" in args.background:
-            with (home / ".config/stc/settings.ini").open("a") as settings:
-                settings.write("[LaTeX]\nview_after_build=false\nbuild_panel=never\n")
+            for file in (home / ".config/stc").glob("settings*.ini"):
+                with file.open("a") as settings:
+                    settings.write("[LaTeX]\nview_after_build=false\nbuild_panel=never\n")
         try:
             with background(args.background, home, b.FIX, out):
                 run(v, home, args, out)

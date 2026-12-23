@@ -487,3 +487,24 @@ The differences are within the spread between runs. For launch the median of the
 The new tests found two faults while they were written. Unsaved text in a project folder that had moved went back to the old path. "Save Project As" failed to take the project's name on the session bus, because GTK allows one `GtkApplication` in a process, so opening the file again made a second window. Reading the changes again found two more: a save that failed once, as on a full disk, stopped all later ones, and a file or folder that may not be read could end STC at the start, which could happen with sessions as well.
 
 All suites and the Wayland tests passed on the final binary. The LaTeX suite missed its typing limit once while three other suites ran beside it, and passed alone with a p95 of 17.1 ms. An AddressSanitizer build ran the project file, workflow, window, project and editor suites without memory errors. Saving a window as a project and opening it again were also tried under Wayland.
+
+## 0.7.4 One menu, spelling in two languages and the git branch
+
+Eight requests from daily use. The menu bar is gone and everything is in the gear button's menu, beside a new button for the side bar. DejaVu Sans Mono is the default font. `settings.ini` is called `settings-user.ini`. "New Project" opens an empty window. Spelling covers plain text, Markdown and Python comments as well as LaTeX, in English and Spanish at once, with a count at the bottom and dictionaries that can be added. The bottom also shows the git branch and the number of changed files, and a click can run a program.
+
+Measured on 22 December 2026 in alternation with the 0.7.3-alpha release `5a2dfe97ebe3`, each with its own default font. The binary is the final one, `593ad225921d`; the launches were measured with `1d3f1c09fe63`, which differs in when the count and the branch are updated. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.4 p50 | 0.7.4 p95 | 0.7.3 p50 | 0.7.3 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.58 | 17.36–17.37 | 16.54–16.55 | 17.39–17.41 |
+| LaTeX edit | 1000 per run, 2 runs | 16.56–16.57 | 17.37–17.38 | 16.51–16.53 | 17.46–17.48 |
+| Tab switch | 100 per run, 2 runs | 14.4–14.5 | 16.1–16.5 | 13.8–14.4 | 15.8–16.5 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 140.8–140.9 | 155.9–156.0 | 138.9–140.3 | 152.3–154.5 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 139.6–141.8 | 156.7–156.9 | 141.2–143.3 | 155.9–156.4 |
+| Launch to first edit, no folder | 60 pairs | 139.6 | | 142.5 | |
+
+For launch the median of the paired differences was −3.5 ms, without the menu bar. Typing is the same. Tab switches and opening a Python file are at the slow end of the spread or just past it, by up to 0.5 and 2 ms; the runs are too few to tell that from noise. `1d3f1c09fe63` was slower in both, with switches at 14.2–14.7 ms: the count of misspelled words moved the bottom bar in the frame of the new tab, and `git status` started 120 ms after the window got the focus, as a large file was about to appear. Both now wait.
+
+Checking 2 MB of text with 391,025 words took about 0.2 s on a worker thread, and drawing 20,000 marks 14 ms on the main thread; it was 52 ms until Scintilla stopped reporting each mark. Typing went on at its usual speed meanwhile. Idle with a small Python file the PSS was 30 MiB against 28, and with a table, whose spelling is not checked, 16 against 14.
+
+The new tests found that "New Project" did nothing: its option was passed after `--` and read as the name of a file.

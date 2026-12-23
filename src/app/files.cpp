@@ -274,7 +274,7 @@ void Window::load(const BufferPtr &b) {
         b->disk = job->stamp;
         loaded(b);
         if (active_buffer() == b.get() && std::exchange(startup_text, "").empty())
-            message(b->path == defaults_path() ? "The defaults, for reference. Your own values go in settings.ini."
+            message(b->path == defaults_path() ? "The defaults, for reference. Your own values go in settings-user.ini."
                     : b->preview ? "Read-only preview · Long lines clipped to 4 KiB"
                     : b->reduced ? "Large file · Highlighting and wrap off"
                                  : "Ctrl+Shift+P  Commands     Ctrl+P  Go to file");
@@ -284,6 +284,7 @@ void Window::load(const BufferPtr &b) {
 void Window::loaded(const BufferPtr &b) {
     b->ready = true;
     b->user_settings = b->path == settings_path();
+    schedule_spell(60);
     if (b->user_settings) recheck_soon();
     csv_recognize(b.get());
     bool shown = false;
@@ -487,6 +488,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
             b->base_stale = true;
             b->changes_after = g_get_monotonic_time() + 500000;
             schedule_changes(false);
+            schedule_branch(true);
             latex_saved(b.get());
             update_tabs(b.get());
             title();
@@ -748,7 +750,7 @@ void Window::finish_quit() {
     // Language servers and their callbacks go before the widgets they update.
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &search_timer, &search_idle,
-                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &alert_timer, &signature_timer, &detail_timer})
+                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     if (file_search) {
         // Results must not reach the widgets destroyed below.

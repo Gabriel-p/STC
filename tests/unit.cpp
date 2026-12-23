@@ -9,6 +9,7 @@
 #include "io/encoding.hpp"
 #include "io/journal.hpp"
 #include "project/fuzzy.hpp"
+#include "project/git.hpp"
 #include "project/ignore.hpp"
 #include "project/icons.hpp"
 #include "project/index.hpp"
@@ -20,6 +21,7 @@
 #include "tools/json.hpp"
 #include "tools/lsp.hpp"
 #include "tools/pydef.hpp"
+#include "tools/prose.hpp"
 #include "tools/repl_text.hpp"
 #include "tools/spawn.hpp"
 #include "tools/spell.hpp"
@@ -957,18 +959,118 @@ void test_prose() {
     std::vector<bool> skip(20, false);
     for (size_t i = 6; i < 11; ++i) skip[i] = true;
     CHECK((words_of("alpha bravo charlie", skip) == V{"alpha", "charlie"}));
+}
 
-    std::string error;
-    if (auto speller = Speller::open("en_US", error)) {
-        CHECK(speller->check("quick") && !speller->check("Teh") && speller->check("quick"));
-        const auto suggestions = speller->suggest("Teh");
-        CHECK(std::find(suggestions.begin(), suggestions.end(), "The") != suggestions.end());
-        speller->accept("Teh");
-        CHECK(speller->check("Teh"));
-    } else {
-        std::fprintf(stderr, "note: spelling checks skipped: %s\n", error.c_str());
+std::string prose_of(std::string_view text, prose::Kind kind) {
+    std::string out;
+    for (const auto &w : prose::words(text, kind)) out += (out.empty() ? "" : " ") + std::string(text.substr(w.start, w.length));
+    return out;
+}
+
+void test_prose_kinds() {
+    using prose::Kind;
+    auto check = [](std::string_view text, Kind kind, const std::string &want) {
+        const std::string got = prose_of(text, kind);
+        if (got == want) return;
+        std::fprintf(stderr, "prose of:\n%s\ngave: %s\nnot:  %s\n", std::string(text).c_str(), got.c_str(), want.c_str());
+        ++failures;
+    };
+    check("Teh ñandú, and/or don't see http://x.org/abc, me@x.org, src/a/b.py or main.cpp.\nRun `teh code` with --verbose -v KEY=val end", Kind::Plain,
+          "Teh ñandú and or don't see or Run with end");
+    // LaTeX across lines.
+    check("\\documentclass[a4paper,\n  twoside]{artcl}\n% !TEX spellcheck = es_ES\nSee $a +\n b$ and \\$5 costs % commnt\n"
+          "\\begin{align*}\n x &= yy \\text{wrod}\n\\end{align*}\nAfter \\[ zz \\] it \\cite{one,\n two} ends.\n"
+          "\\newcommand{\\foo}[2]{%\n  bodyy text}\nMore \\verb|co$de| done.\n\\begin{verbatim}\n$ hidden\n\\end{verbatim}\nLast $stray\n\nnext",
+          Kind::LaTeX, "See and costs After it ends More done Last stray next");
+    CHECK(tex::spell_language("\\x\n% !TeX spellcheck = de-DE \n") == "de-DE" && tex::spell_language("spellcheck = x").empty());
+    check("---\ntitle: xx\n---\n# Headng one\n\nSome `code` and [link txt](http://a.b/cc \"titel here\") <b class=\"zz\">bold</b> &nbsp; $x_1 yy$.\n\n"
+          "```python\nimprt os\n```\n\n    indented code\n\n- item one\n\n    more of itt\n\n[ref]: http://zz.yy\n$$\nmath aa\n$$\nend\n",
+          Kind::Markdown, "Headng one Some and link txt titel here bold item one more of itt end");
+    check("#!/usr/bin/env python\n\"\"\"Modul docstring with `code`.\n\n>>> doctest here\n:param widht: the widthh\n\"\"\"\nimport os  # noqa: F401\n"
+          "def area(widht, h):\n    '''Retuns the area of widht.'''\n    s = \"not checkd\"\n    # A coment about area and foo.bar(x)\n"
+          "    # s = widht * h\n    # print(widht)\n    return widht * h  # teh result  # type: ignore\nx = \"\"\"sql txt\"\"\"\ncall(\n    \"argment\",\n)\n",
+          Kind::Python, "Modul with the widthh Retuns the of coment about and teh result");
+}
+
+void test_spelling(const fs::path &dir) {
+    const fs::path bundled = fs::path(STC_SOURCE_DIR) / "data/dictionaries", mine = dir / "dictionaries";
+    fs::create_directories(mine / "Klingon");
+    // Latin-1, as many older dictionaries are, and one folder down as in a Sublime package.
+    write(mine / "Klingon/Klingon (Qo'noS).aff", "SET ISO8859-1\nSFX S Y 1\nSFX S 0 s .\n");
+    write(mine / "Klingon/Klingon (Qo'noS).dic", "2\nzz\xf1or/S\nqapla\n");
+    write(mine / "hyph_en.dic", "UTF-8\n");
+    write(mine / "alone.dic", "1\nword\n");
+    const std::vector<fs::path> folders{mine, bundled, dir / "none"};
+    const auto all = find_dictionaries(folders);
+    CHECK(all.size() == 3 && all[0].name == "Klingon (Qo'noS)" && all[1].name == "en_US" && all[2].name == "es_ES");
+    CHECK(dictionary_named(all, "es-AR") == &all[2] && dictionary_named(all, "en") == &all[1] && dictionary_named(all, "EN-us") == &all[1]);
+    CHECK(!dictionary_named(all, "xx_NOPE") && !dictionary_named(all, ""));
+    CHECK(spoken_language("es_AR") == "Spanish" && spoken_language("Klingon").empty());
+
+    Spelling spelling(folders);
+    std::string text = "The quikc brown fox salta sobre la habitacion y zzñors";
+    const std::vector<std::string> both{"en_US", "es_ES"};
+    auto wrong = [&](const std::vector<std::string> &names) {
+        std::string out;
+        const auto result = spelling.check(text, prose::words(text, prose::Kind::Plain), names);
+        if (!result.problem.empty()) out = "! ";
+        for (const auto &w : result.wrong) out += text.substr(w.start, w.length) + " ";
+        return out;
+    };
+    if (spelling.check(text, prose::words(text, prose::Kind::Plain), both).problem.starts_with("Spelling needs")) {
+        std::fprintf(stderr, "note: spelling checks skipped: there is no Hunspell library\n");
+        return;
     }
-    CHECK(!Speller::open("xx_NOPE", error) && !error.empty());
+    CHECK(wrong(both) == "quikc habitacion zzñors ");
+    CHECK(wrong({"en_US"}).starts_with("quikc salta sobre "));
+    CHECK(wrong({"en_US", "es_ES", "Klingon (Qo'noS)"}) == "quikc habitacion ");
+    CHECK(wrong({"en_US", "es_ES", "xx_NOPE"}) == "! quikc habitacion zzñors ");
+    CHECK(wrong({}).empty());
+    // The language around the word decides which suggestions come first.
+    auto first = spelling.suggest("habitacion", "", "sobre la mesa hay una habitacion grande", both);
+    CHECK(!first.empty() && first[0] == "habitación");
+    first = spelling.suggest("teh", "", "this is teh end of the story", both);
+    CHECK(!first.empty() && first[0] == "the" && first.size() <= 12);
+    first = spelling.suggest("zznor", "", "", {"Klingon (Qo'noS)"});
+    CHECK(!first.empty() && first[0] == "zzñor");
+    spelling.accept({"quikc", "habitacion"});
+    CHECK(wrong(both) == "zzñors ");
+    // One that comes later is found after look_again.
+    write(mine / "xx_NOPE.aff", "SET UTF-8\n");
+    write(mine / "xx_NOPE.dic", "1\nzzñors\n");
+    CHECK(wrong({"en_US", "es_ES", "xx_NOPE"}) == "! zzñors ");
+    spelling.look_again();
+    CHECK(wrong({"en_US", "es_ES", "xx_NOPE"}).empty());
+}
+
+void test_git(const fs::path &dir) {
+    const git::Status two = git::parse_status("# branch.oid 1234567890abcdef\n# branch.head develop\n# branch.upstream origin/develop\n# branch.ab +0 -0\n"
+                                              "1 .M N... 100644 100644 100644 aa bb a.py\n2 R. N... 100644 100644 100644 aa bb R100 new\told\n? c.txt\n! ignored\n");
+    CHECK(two.branch == "develop" && two.changes == 3 && two.counted && !two.detached);
+    const git::Status loose = git::parse_status("# branch.oid 1234567890abcdef\n# branch.head (detached)\n");
+    CHECK(loose.branch == "1234567" && loose.detached && !loose.changes);
+    CHECK(git::top_of(dir).empty() && git::status(dir).top.empty());
+    if (find_on_path("git").empty()) return;
+    const fs::path repo = dir / "repo with space";
+    fs::create_directories(repo / "sub");
+    const std::string in = "cd '" + repo.string() + "' && export HOME='" + dir.string() + "' && ";
+    auto sh = [&](const std::string &line) { return std::system((in + line).c_str()) == 0; };
+    CHECK(sh("git init -q -b first . && git config user.name n && git config user.email e@x"));
+    git::Status now = git::status(repo / "sub");
+    CHECK(now.branch == "first" && now.changes == 0 && now.top == fs::canonical(repo));
+    write(repo / "a.txt", "one\n");
+    write(repo / "sub/b.txt", "two\n");
+    CHECK(git::status(repo).changes == 2);
+    CHECK(sh("git add . && git commit -qm x && git checkout -qb feature/long-name"));
+    write(repo / "a.txt", "other\n");
+    now = git::status(repo / "sub");
+    CHECK(now.branch == "feature/long-name" && now.changes == 1);
+    // A repository can name programs to run on its files. Looking at it must not run them.
+    CHECK(sh("echo '*.txt filter=evil' > .gitattributes && git config filter.evil.clean 'touch ../ran; cat' && "
+             "git config filter.evil.required true && git config core.fsmonitor 'touch ../ran'"));
+    write(repo / "sub/b.txt", "tw0\n");
+    now = git::status(repo);
+    CHECK(now.changes == 3 && !fs::exists(dir / "ran"));
 }
 
 void test_process() {
@@ -1544,6 +1646,17 @@ void test_settings() {
     CHECK(bad == right);
 
     // Files up to 0.7.1 are reduced to what they change.
+    CHECK(Settings::with_value("[editor]\nfont_size=11\n\n[keys]\nquit=\n", "editor", "dictionaries", "fr") == "[editor]\nfont_size=11\ndictionaries=fr\n\n[keys]\nquit=\n");
+    CHECK(Settings::with_value("[editor]\n# dictionaries=a\ndictionaries=en_US;fr\nruler=0", "editor", "dictionaries", "") == "[editor]\n# dictionaries=a\ndictionaries=\nruler=0\n");
+    CHECK(Settings::with_value("# mine\n", "git", "click_command", "smerge") == "# mine\n\n[git]\nclick_command=smerge\n" && Settings::with_value("", "a", "b", "c") == "[a]\nb=c\n");
+    {
+        Settings s;
+        CHECK(s.load(ini_lines("[editor]\ndictionaries=fr; en_GB\n[LaTeX]\nspell_language=de_DE\n[Python]\nspell_check=false\ndictionaries=\n")).empty());
+        CHECK((s.get(Language::Plain).dictionaries == std::vector<std::string>{"fr", "en_GB"}) && s.get(Language::Plain).spell_check);
+        CHECK((s.get(Language::LaTeX).dictionaries == std::vector<std::string>{"de_DE"}) && !s.get(Language::Python).spell_check);
+        CHECK(s.get(Language::Python).dictionaries.empty());
+        CHECK(s.load(ini_lines("[LaTeX]\nspellcheck=false\n")).empty() && !s.get(Language::LaTeX).spell_check && s.get(Language::Markdown).spell_check);
+    }
     CHECK(!Settings::only_changes("[editor]\nfont_size=11\n"));
     CHECK(!Settings::only_changes(Settings::user_text()));
     const std::string head = "# STC settings. Save this file to apply changes.\n# Old words.\n\n";
@@ -1689,6 +1802,9 @@ int main() {
     test_tex_graph();
     test_tex_log();
     test_prose();
+    test_prose_kinds();
+    test_spelling(dir);
+    test_git(dir);
     test_process();
     test_interactive_process();
     test_repl_text();

@@ -33,9 +33,9 @@ After adding a command or changing its default keys, run `python3 tests/docs.py 
 | [src/app](../src/app/) | The window and everything in it: tabs, panes, side bar, palette, search, Python, LaTeX, settings |
 | [src/editor](../src/editor/) | The Scintilla view and the syntax highlighters |
 | [src/io](../src/io/) | Saves, the recovery journal and worker threads |
-| [src/project](../src/project/) | The file index, ignore rules, ranking, search and line differences |
+| [src/project](../src/project/) | The file index, ignore rules, ranking, search, line differences and git |
 | [src/tools](../src/tools/) | Language server client, processes, REPL text, TeX logs, spelling |
-| [data](../data/) | Icon, menu entry, font and file icons |
+| [data](../data/) | Icon, menu entry, font, file icons and spelling dictionaries |
 | [bench](../bench/) | Benchmark harness and reports |
 
 [DESIGN.md](DESIGN.md) explains the decisions behind the code.

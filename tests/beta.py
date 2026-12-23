@@ -68,6 +68,8 @@ def update_keeps_text(v, home):
         return
     uninstall(v, home)
     configure(home)
+    settings = home / ".config/stc"
+    (settings / "settings.ini").write_text((settings / "settings-user.ini").read_text())  # As milestone 5 calls it.
     stc = home / ".local/bin/stc"
     out = install(v, "--binary", REFERENCE)
     assert "Installed STC 0.5" in out, out
@@ -85,6 +87,7 @@ def update_keeps_text(v, home):
     out = install(v, "--binary", APP)
     assert "stays available" in out, out
     new = version_dir(home, APP)
+    assert (new / "data/dictionaries/es_ES.dic").exists() and (new / "data/fonts/DejaVuSansMono.ttf").exists()
     with start(v, home, [], "notes.py", app=stc) as app:
         assert exe_of(app.process.pid).startswith(str(new)), exe_of(app.process.pid)
         app.wait("session restored=1")
@@ -323,11 +326,11 @@ def corrupt_state(v, home):
         (state / name).write_bytes(garbage)
     config = home / ".config/stc"
     config.mkdir(parents=True, exist_ok=True)
-    (config / "settings.ini").write_bytes(garbage)
+    (config / "settings-user.ini").write_bytes(garbage)
     note = home / "notes.tex"
     note.write_text("Text.\n")
     with start(v, home, [note], "notes.tex") as app:
-        app.wait("dialog settings.ini has 3 invalid lines")
+        app.wait("dialog settings-user.ini has 3 invalid lines")
         sleep(0.4)
         v.key("Escape")
         sleep(0.3)

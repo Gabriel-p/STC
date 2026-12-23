@@ -48,7 +48,7 @@ def typed(app, path, cases):
 def python(v, home):
     """In Python: pairs, skipping over, strings, prefixes, docstrings and comments."""
     configure(home)
-    (home / ".config/stc/settings.ini").write_text("[editor]\n[Python]\ntype_checker=none\nruff=false\n")
+    (home / ".config/stc/settings-user.ini").write_text("[editor]\n[Python]\ntype_checker=none\nruff=false\n")
     f = home / "a.py"
     f.write_text("")
     with start(v, home, [f], "a.py", fresh=True) as app:
@@ -176,7 +176,7 @@ def off(v, home):
 def highlight(v, home):
     """The pair beside the caret, or else around it; brackets in strings and comments do not count."""
     configure(home)
-    (home / ".config/stc/settings.ini").write_text("[editor]\n[Python]\ntype_checker=none\nruff=false\n")
+    (home / ".config/stc/settings-user.ini").write_text("[editor]\n[Python]\ntype_checker=none\nruff=false\n")
     text = "f(a, [b, ')'], x)  # )\ny = 1\n" + "z = 2\n" * 3
     f = home / "a.py"
     f.write_text(text)

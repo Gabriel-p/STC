@@ -2,6 +2,18 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.4-alpha · 22 December 2026
+
+- The menu bar is gone. The gear button at the bottom left, or F10, opens one menu with everything, each command once. Settings and Key Bindings are under Preferences.
+- A button beside the gear hides and shows the side bar.
+- The spelling is checked in plain text, Markdown and the comments and docstrings of Python as well as in LaTeX, in English and Spanish at once. Both dictionaries come with STC. The number of misspelled words shows at the bottom; a click on it or Ctrl+F6 goes to the next one.
+- "Spelling: Choose Dictionaries…" turns dictionaries on and off, and "Spelling: Add Dictionary…" adds any Hunspell one, such as those for Sublime Text. The settings are `spell_check` and `dictionaries`, for every file or per language; the earlier `spellcheck` and `spell_language` of `[LaTeX]` still work.
+- The git branch of the file and the number of files with changes that are not committed show at the bottom (`show_status` under `[git]`). A click runs `click_command`, which is empty at first; `smerge {repo}` opens Sublime Merge.
+- "Project: New Project" opens an empty window. `stc --new-project` does the same.
+- DejaVu Sans Mono is the default font and comes with STC, in place of JetBrains Mono. To keep that one, install it and set `font_face=JetBrains Mono`.
+- `settings.ini` is now called `settings-user.ini`. The first start renames it.
+- Spelling needs the Hunspell library and no longer Enchant.
+
 ## 0.7.3-alpha · 22 December 2026
 
 - Projects: "Project: Save Project As…" keeps the folders, tabs, panes, carets and side bar of a window in one file, `NAME.project.stc`, wherever you choose. STC keeps the file up to date.

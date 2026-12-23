@@ -116,6 +116,10 @@ void Window::register_commands() {
         gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Open a recent folder");
     });
     add_command("close_folder", "File: Close Folder", [this] { close_folder(); });
+    // A window without a session. Save Project As makes a project of it.
+    add_command("new_project", "Project: New Project", [this] {
+        if (launch({"--new-project"})) message("Opening an empty window for the new project.");
+    });
     add_command("open_project", "Project: Open Project…", [this] { choose_project(); });
     add_command("open_recent_project", "Project: Open Recent Project…", [this] { recent_projects(); });
     add_command("save_project", "Project: Save Project", [this] { save_project(true); });
@@ -365,10 +369,7 @@ void Window::register_commands() {
         show_minimaps(!minimap_visible);
         schedule_session();
     });
-    add_command("toggle_menu", "View: Toggle Menu", [this] {
-        show_menu(!menu_visible);
-        schedule_session();
-    });
+    add_command("open_menu", "View: Open Menu", [this] { popup_gear(); });
     add_command("reveal_in_sidebar", "File: Reveal in Side Bar", [this, active] {
         if (auto b = active(); b && !b->path.empty()) reveal(b->path);
     });
@@ -491,7 +492,12 @@ void Window::register_commands() {
     add_command("next_problem", "Next Problem in File", [this] { next_diagnostic(1); });
     add_command("previous_problem", "Previous Problem in File", [this] { next_diagnostic(-1); });
     add_command("quick_fix", "Quick Fix or Spelling Suggestions", [this, latex_shown] {
-        if (latex_shown()) spell_suggest();
+        const Buffer *b = current().shown;
+        const Editor &e = current().view->edit;
+        const bool problem = b && b->lang == Language::Python && std::any_of(b->diagnostics.begin(), b->diagnostics.end(), [at = e.send(SCI_GETCURRENTPOS)](const auto &d) {
+            return d.start <= at && at <= std::max(d.end, d.start + 1);
+        });
+        if (!problem && b && (b->lang != Language::Python || misspelled_at(e, e.send(SCI_GETCURRENTPOS)))) spell_suggest();
         else quick_fix();
     });
     add_command("organize_imports", "Python: Organize Imports", [this] { organize_imports(); });
@@ -563,19 +569,17 @@ void Window::register_commands() {
             else message("No log yet.");
         });
     });
-    add_command("spelling_toggle", "LaTeX: Toggle Spellcheck", [this] {
-        settings.latex.spellcheck = !settings.latex.spellcheck;
-        for (auto &b : buffers) {
-            b->spell_lines.clear();
-            if (b->doc && b->lang == Language::LaTeX && !settings.latex.spellcheck)
-                with_doc(b.get(), [](Editor &e) {
-                    e.send(SCI_SETINDICATORCURRENT, spell_indicator);
-                    e.send(SCI_INDICATORCLEARRANGE, 0, e.send(SCI_GETLENGTH));
-                });
-        }
-        if (settings.latex.spellcheck) schedule_spell(1);
-        message(settings.latex.spellcheck ? "Spellcheck on." : "Spellcheck off until restart or settings change.");
-    });
+
+    // Spelling.
+    add_command("spelling_toggle", "Spelling: Toggle Spell Check", [this] { toggle_spelling(); });
+    add_command("next_misspelled", "Spelling: Next Misspelled Word", [this] { next_misspelled(1); });
+    add_command("previous_misspelled", "Spelling: Previous Misspelled Word", [this] { next_misspelled(-1); });
+    add_command("spelling_suggestions", "Spelling: Suggestions", [this] { spell_suggest(); });
+    add_command("spelling_dictionaries", "Spelling: Choose Dictionaries…", [this] { choose_dictionaries(); });
+    add_command("add_dictionary", "Spelling: Add Dictionary…", [this] { add_dictionary(); });
+
+    // Git.
+    add_command("open_git_program", "Git: Open Repository in Program", [this] { open_git_program(); });
 
     // Preferences.
     add_command("open_settings", "Preferences: Settings", [this] { open_settings(nullptr); });

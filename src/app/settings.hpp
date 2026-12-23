@@ -10,7 +10,7 @@
 
 namespace stc {
 
-// A line of settings.ini.
+// A line of settings-user.ini.
 struct IniLine {
     std::string text, section, key, value;  // Also of a commented-out setting.
     bool head = false, comment = false, blank = false;
@@ -27,6 +27,8 @@ struct Values {
     bool spaces = true, detect = true, auto_indent = true, wrap = false;
     bool trim = false, final_newline = false;
     bool auto_match = true, match_brackets = true;
+    bool spell_check = true;
+    std::vector<std::string> dictionaries{"en_US", "es_ES"};  // A word is right if one has it.
     bool operator==(const Values &) const = default;
 };
 
@@ -50,7 +52,7 @@ struct PythonPrefs {
     bool operator==(const PythonPrefs &) const = default;
 };
 
-// [LaTeX] build, viewer and spelling choices.
+// [LaTeX] build and viewer choices.
 struct LatexPrefs {
     std::string engine = "pdflatex";   // pdflatex, xelatex or lualatex; % !TEX program overrides it.
     std::string latexmk_command;       // Instead of latexmk from PATH.
@@ -58,8 +60,6 @@ struct LatexPrefs {
     std::string viewer_command;        // With {pdf}, {line}, {column} and {tex}.
     bool view_after_build = true;      // Show the caret's place in the PDF after a successful Ctrl+B.
     std::string build_panel = "errors";  // When the build output opens: always, errors or never.
-    bool spellcheck = true;
-    std::string spell_language = "en_US";
     bool auto_complete = true;         // Lists after \cite{, \ref{ and \begin{.
     bool operator==(const LatexPrefs &) const = default;
 };
@@ -73,7 +73,7 @@ struct CsvPrefs {
     bool operator==(const CsvPrefs &) const = default;
 };
 
-// User preferences from settings.ini. [editor] holds defaults and
+// User preferences from settings-user.ini. [editor] holds defaults and
 // [Python], [LaTeX], [BibTeX] or [Plain text] override them per language.
 struct Settings {
     Values base;
@@ -88,18 +88,23 @@ struct Settings {
     // [sidebar]
     int sidebar_font = 0;     // Points; 0 is the desktop's size.
     bool follow_file = true;  // Selects the file being edited in the side bar.
+    // [git]: the branch at the bottom, and the program that a click on it runs.
+    bool git_status = true;
+    std::string git_click;
     PythonPrefs python;
     LatexPrefs latex;
     CsvPrefs csv;
 
-    // Takes over what the lines of settings.ini say. What is wrong with them is
+    // Takes over what the lines of settings-user.ini say. What is wrong with them is
     // returned, by line; those settings keep their defaults.
     std::vector<IniProblem> load(const std::vector<IniLine> &lines);
     bool operator==(const Settings &) const = default;
     const Values &get(Language language) const;
     static std::string template_text();  // Every setting and key with its default.
-    static std::string user_text();      // A new settings.ini.
-    // What a settings.ini from 0.7.1 or before, which had every setting in it,
+    static std::string user_text();      // A new settings-user.ini.
+    // The text of a settings file with one setting changed or added.
+    static std::string with_value(const std::string &text, const std::string &section, const std::string &key, const std::string &value);
+    // What the settings.ini of 0.7.1 or before, which had every setting in it,
     // changes: the file to keep instead. Nothing for any other file.
     static std::optional<std::string> only_changes(const std::string &text);
 };

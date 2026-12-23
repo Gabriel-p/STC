@@ -22,10 +22,17 @@ STC uses Scintilla 5.7.0 and selected Lexilla 5.6.0 lexers.
 The build qualifies the call to Lexilla::IsAlphaNumeric in a generated
 copy of LexBibTeX.cxx to avoid recursion. See CMakeLists.txt.
 
-JetBrains Mono 2.304 (data/fonts) is STC's default editor font. It is
-Copyright 2020 The JetBrains Mono Project Authors and is licensed under the
-SIL Open Font License 1.1; the license is in data/fonts/OFL.txt. STC adds it
-for its own process only and does not install it system-wide.
+DejaVu Sans Mono 2.37 (data/fonts) is STC's default editor font,
+https://dejavu-fonts.github.io. It is Copyright (c) 2003 by Bitstream, Inc.,
+with the DejaVu changes in the public domain; the license is in
+data/fonts/LICENSE.txt. STC adds it for its own process only and does not
+install it system-wide.
+
+The spelling dictionaries (data/dictionaries) are en_US, from SCOWL by Kevin
+Atkinson, http://wordlist.aspell.net, and es_ES, from RLA-ES,
+https://github.com/sbosio/rla-es, under the MPL 1.1 among other licenses; the
+notices are in data/dictionaries/LICENSE.txt. STC reads them with Hunspell,
+https://hunspell.github.io, if the system has it.
 
 The file icons in the side bar (data/icons) are from FileIcons,
 https://github.com/braver/FileIcons, Copyright (c) 2018 Koen Lageveen, under

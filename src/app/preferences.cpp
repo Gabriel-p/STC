@@ -38,7 +38,7 @@ std::string listed(const std::vector<IniProblem> &problems) {
 }
 }  // namespace
 
-fs::path Window::settings_path() const { return config_dir / "settings.ini"; }
+fs::path Window::settings_path() const { return config_dir / "settings-user.ini"; }
 fs::path Window::defaults_path() const { return config_dir / "settings-default.ini"; }
 
 std::vector<IniProblem> Window::read_settings(const std::string &text, Settings &into, Keymap &keys) const {
@@ -62,7 +62,17 @@ void Window::load_settings() {
     if (trace && !settings_problems.empty()) std::fprintf(stderr, "settings problems %zu\n%s", settings_problems.size(), listed(settings_problems).c_str());
 }
 
-// Up to 0.7.1 settings.ini held every setting. Keeps only the lines that change
+// Up to 0.7.3 the file was called settings.ini. Returns what to tell the user, if anything.
+std::string Window::rename_settings() {
+    const fs::path old = config_dir / "settings.ini";
+    std::error_code ec;
+    if (!fs::exists(fs::symlink_status(old, ec)) || fs::exists(fs::symlink_status(settings_path(), ec))) return {};
+    fs::rename(old, settings_path(), ec);
+    if (ec) return "settings.ini could not be renamed to settings-user.ini, so it is not used: " + ec.message() + ".";
+    return "Your settings file is now called settings-user.ini.";
+}
+
+// Up to 0.7.1 the file held every setting. Keeps only the lines that change
 // something and returns what to tell the user, if anything.
 std::string Window::split_settings() {
     std::string text;
@@ -74,9 +84,9 @@ std::string Window::split_settings() {
     for (int i = 2; fs::exists(kept, ec); ++i) kept = config_dir / ("settings.ini.bak" + std::to_string(i));
     std::string error = write_file(kept, text);
     if (error.empty()) error = write_file(settings_path(), *mine);
-    if (!error.empty()) return "settings.ini could not be reduced to your own settings: " + error;
+    if (!error.empty()) return "settings-user.ini could not be reduced to your own settings: " + error;
     fs::remove(state_dir / "settings-seen", ec);  // Of 0.7.1, about lines missing in the old file.
-    return "settings.ini now has only the settings you changed. The file as it was is kept as " + kept.filename().string() + ".";
+    return "settings-user.ini now has only the settings you changed. The file as it was is kept as " + kept.filename().string() + ".";
 }
 
 // Reads the file again and brings the window in line with it.
@@ -91,7 +101,33 @@ void Window::apply_new_settings() {
     apply_settings();
 }
 
-// Whether text may be saved as settings.ini. Otherwise a window says what is wrong.
+bool Window::has_setting(const std::string &section, const std::string &key) const {
+    std::string text;
+    read_file(settings_path(), text);
+    const auto lines = ini_lines(text);
+    return std::any_of(lines.begin(), lines.end(), [&](const IniLine &l) { return !l.comment && l.section == section && l.key == key; });
+}
+
+// Writes one setting that was chosen in a list. The rest of the file stays as it is.
+bool Window::change_setting(const std::string &section, const std::string &key, const std::string &value) {
+    if (const BufferPtr b = find_buffer(settings_path()); b && (b->dirty || b->saving)) {
+        message("settings-user.ini has unsaved changes. Save or undo them first.");
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(config_dir, ec);
+    std::string text;
+    if (!read_file(settings_path(), text)) text = Settings::user_text();
+    if (const std::string error = write_file(settings_path(), Settings::with_value(text, section, key, value)); !error.empty()) {
+        message("settings-user.ini could not be written: " + error);
+        return false;
+    }
+    apply_new_settings();
+    check_disk();  // Shows it in its tab.
+    return true;
+}
+
+// Whether text may be saved as settings-user.ini. Otherwise a window says what is wrong.
 bool Window::settings_accepted(const BufferPtr &b) {
     std::string text;
     with_doc(b.get(), [&](Editor &e) { text = e.text(); });
@@ -105,8 +141,8 @@ bool Window::settings_accepted(const BufferPtr &b) {
         e.send(SCI_GOTOPOS, e.send(SCI_GETLINEINDENTPOSITION, problems[0].line));
         e.send(SCI_SCROLLCARET);
     }
-    message("settings.ini was not saved: line " + std::to_string(problems[0].line + 1) + ": " + problems[0].text + ".");
-    ask("settings.ini was not saved",
+    message("settings-user.ini was not saved: line " + std::to_string(problems[0].line + 1) + ": " + problems[0].text + ".");
+    ask("settings-user.ini was not saved",
         listed(problems) + "\nCorrect this and save again. The settings in force stay as they were.", {{"_OK", 0}}, 0);
     return false;
 }
@@ -152,7 +188,7 @@ void Window::settings_alert() {
     if (settings_problems.empty() || closed || quitting || dialog_open) return;
     const size_t n = settings_problems.size();
     const auto line = static_cast<sptr_t>(settings_problems[0].line) + 1;
-    const int answer = ask(n == 1 ? "settings.ini has an invalid line" : "settings.ini has " + std::to_string(n) + " invalid lines",
+    const int answer = ask(n == 1 ? "settings-user.ini has an invalid line" : "settings-user.ini has " + std::to_string(n) + " invalid lines",
                            listed(settings_problems) + "\nDefaults are used in their place. The rest of the file is in force.",
                            {{"_OK", 0}, {"_Go to Line", 1}}, 1, 0);
     if (answer == 1 && !closed) open_settings(nullptr, line);
@@ -164,7 +200,7 @@ void Window::settings_changed_outside() {
     if (now.same(settings_stamp) || (!now.exists && !settings_stamp.exists)) return;
     if (const BufferPtr b = find_buffer(settings_path()); b && b->saving) return;
     apply_new_settings();
-    message("settings.ini changed on disk; its settings are in force.");
+    message("settings-user.ini changed on disk; its settings are in force.");
     alert_soon();
 }
 
@@ -189,7 +225,7 @@ void Window::open_settings(const char *section, sptr_t line) {
     fs::create_directories(config_dir, ec);
     if (!fs::exists(mine, ec)) {
         if (const std::string error = write_file(mine, Settings::user_text()); !error.empty())
-            return message("settings.ini could not be made: " + error);
+            return message("settings-user.ini could not be made: " + error);
         settings_stamp = Stamp::of(mine);
     }
     write_defaults();
@@ -244,7 +280,7 @@ void Window::write_defaults() {
         message("settings-default.ini could not be written: " + error);
 }
 
-// The tab of settings.ini closed: its defaults go with it, and so does the
+// The tab of settings-user.ini closed: its defaults go with it, and so does the
 // pane that was made for it.
 void Window::settings_closed(Group &g) {
     Group *pane = std::exchange(settings_pane, nullptr);

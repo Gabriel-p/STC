@@ -19,7 +19,7 @@ namespace {
 std::thread font_thread;
 }
 
-// The bundled JetBrains Mono, the default editor font, is added for this
+// The bundled DejaVu Sans Mono, the default editor font, is added for this
 // process only. Fontconfig starts on a thread while GTK starts; the window
 // waits for it before its first text is measured.
 void start_fonts() {
@@ -30,7 +30,7 @@ void start_fonts() {
         for (const auto &fonts : {dir / "data/fonts", dir / "../data/fonts"}) {
             std::error_code ec;
             if (!std::filesystem::is_directory(fonts, ec)) continue;
-            for (const char *name : {"JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "JetBrainsMono-Italic.ttf"})
+            for (const char *name : {"DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf", "DejaVuSansMono-Oblique.ttf"})
                 added += FcConfigAppFontAddFile(nullptr, reinterpret_cast<const FcChar8 *>((fonts / name).c_str()));
             break;
         }
@@ -47,6 +47,8 @@ Window *instance(GApplication *app, bool with_files) {
     if (!w) {
         const auto *project = static_cast<const char *>(g_object_get_data(G_OBJECT(app), "project"));
         w = new Window(GTK_APPLICATION(app), with_files, g_object_get_data(G_OBJECT(app), "new-instance") != nullptr, project ? project : "");
+        if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(app), "new-instance")) == 2)
+            w->message("New project: add its folders, then use Project: Save Project As.");
         g_object_set_data_full(G_OBJECT(app), "editor", w, [](gpointer p) { delete static_cast<Window *>(p); });
     }
     return w;
@@ -68,12 +70,13 @@ void parse_location(std::string path, std::string &file, long &line, long &colum
 }
 
 void usage() {
-    std::puts("Usage: stc [--new-instance] [NAME.project.stc] [folder] [file[:line[:column]] ...]\n\n"
+    std::puts("Usage: stc [--new-instance | --new-project] [NAME.project.stc] [folder] [file[:line[:column]] ...]\n\n"
               "  A folder opens in the side bar, for Go to File and Find in Files.\n"
               "  A project opens in a window of its own, with its folders, tabs and layout.\n"
               "  A file goes to the open project that has its folder, or to the running STC,\n"
               "  unless --new-instance is given.\n\n"
               "  --new-instance  Start a separate process without restoring the session.\n"
+              "  --new-project   The same, with an empty window for Save Project As.\n"
               "  --version       Print the version.");
 }
 }  // namespace
@@ -159,7 +162,7 @@ void serve(GApplication *app) {
 
 int main(int argc, char **argv) {
     stc::process::init(argc, argv);
-    bool new_instance = false;
+    bool new_instance = false, new_project = false;
     std::vector<char *> args{argv[0]};
     std::vector<std::filesystem::path> projects;
     bool options = true;
@@ -175,6 +178,8 @@ int main(int argc, char **argv) {
             return 0;
         } else if (options && a == "--new-instance") {
             new_instance = true;
+        } else if (options && a == "--new-project") {
+            new_instance = new_project = true;
         } else if (options && a.starts_with("-") && a != "-") {
             std::fprintf(stderr, "stc: unknown option %s\n", argv[i]);
             usage();
@@ -217,7 +222,7 @@ int main(int argc, char **argv) {
     const std::string app_id = project.empty() ? "io.github.stc.Editor" : stc::project_file::app_id(project);
     auto *app = gtk_application_new(app_id.c_str(), flags);
     if (!project.empty()) g_object_set_data_full(G_OBJECT(app), "project", g_strdup(project.c_str()), g_free);
-    if (new_instance) g_object_set_data(G_OBJECT(app), "new-instance", GINT_TO_POINTER(1));
+    if (new_instance) g_object_set_data(G_OBJECT(app), "new-instance", GINT_TO_POINTER(new_project ? 2 : 1));
     stc::serve(G_APPLICATION(app));
     const std::string build = stc::process::build_id();
     if (!new_instance && g_application_register(G_APPLICATION(app), nullptr, nullptr) &&

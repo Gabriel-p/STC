@@ -73,7 +73,7 @@ def text_of_tab(v, app, home, name):
     dialogs = app.text().count("saved bytes=")
     v.key(CTRL, "s")
     wait_for(lambda: any("Save As" in t for t in titles(v)), "no dialog")
-    sleep(0.5)
+    sleep(1.2)  # A busy computer fills the dialog slowly, and it takes no keys until then.
     v.key(CTRL, "a")
     keys(v, str(path))
     v.key("Return")
@@ -179,7 +179,7 @@ def separators(v, home):
         app.wait("minimap group=0 gaia.txt at")
         assert "mode CSV" not in app.text(), app.text()[-1500:]
     configure(home)
-    settings = home / ".config/stc/settings.ini"
+    settings = home / ".config/stc/settings-user.ini"
     settings.write_text("[editor]\n[CSV]\nautodetect=false\n")
     with start(v, home, [home / "cat.dat"], "cat.dat", fresh=True) as app:
         app.wait("minimap group=0 cat.dat at")

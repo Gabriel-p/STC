@@ -730,6 +730,8 @@ void Window::show_sidebar(bool visible) {
     }
     if (trace && was != visible) std::fprintf(stderr, "sidebar %s\n", visible ? "shown" : "hidden");
     if (visible) follow_file();
+    gtk_widget_set_tooltip_text(sidebar_button, visible ? "Hide the side bar" : "Show the side bar");
+    gtk_widget_queue_draw(sidebar_button);
     update_menu_checks();
 }
 

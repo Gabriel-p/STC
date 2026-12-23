@@ -1,4 +1,4 @@
-// The menu bar and the settings button. Every item runs a command from
+// The menu behind the gear button, and the menus of a right click. Every item runs a command from
 // commands.cpp and shows its current key binding.
 #include "app/window.hpp"
 #include "app/process.hpp"
@@ -47,14 +47,15 @@ struct MenuBuilder {
         return false;
     }
 
-    void item(GtkWidget *menu, const char *title, const std::string &id, const char *fixed_keys = nullptr) {
-        if (!known(id)) return;
+    GtkWidget *item(GtkWidget *menu, const char *title, const std::string &id, const char *fixed_keys = nullptr) {
+        if (!known(id)) return nullptr;
         auto *it = gtk_menu_item_new();
         fill(it, title, id, fixed_keys);
         g_signal_connect(it, "activate", callback([](GtkMenuItem *mi, Window *win) {
             win->run_command(static_cast<const char *>(g_object_get_data(G_OBJECT(mi), "command")));
         }), w);
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+        return it;
     }
 
     // Shows state(); choosing it runs the command, which changes the state.
@@ -139,20 +140,22 @@ struct MenuBuilder {
         check(menu, "Hidden Files in Side Bar", "toggle_hidden_files", [win] { return win->hidden_files; });
         check(menu, "CPU and Memory in Side Bar", "toggle_monitor", [win] { return win->monitor_visible; });
         check(menu, "Minimap", "toggle_minimap", [win] { return win->minimap_visible; });
-        check(menu, "Menu Bar", "toggle_menu", [win] { return win->menu_visible; });
     }
 };
 }  // namespace
 
-// Only the titles are made at startup. Each menu is filled in the idle time
-// after the first frame, one per pass, or all at once when the menu bar is
-// used before that.
+// Made in the idle time after the first frame, one submenu per pass, or all at
+// once when the menu is opened before that.
 void Window::build_menu() {
-    menubar = gtk_menu_bar_new();
-    gtk_widget_set_name(menubar, "menubar");
+    main_menu = gtk_menu_new();
+    gtk_widget_set_name(main_menu, "main-menu");
+    gtk_menu_attach_to_widget(GTK_MENU(main_menu), gear, nullptr);
+    MenuBuilder bar{this};
+    bar.item(main_menu, "Command Palette…", "command_palette");
+    bar.separator(main_menu);
     auto top = [this](const char *title, void (*fill)(MenuBuilder &, GtkWidget *)) {
         MenuBuilder m{this};
-        GtkWidget *sub = m.submenu(menubar, title);
+        GtkWidget *sub = m.submenu(main_menu, title);
         menu_fills.emplace_back(sub, [this, sub, fill] {
             MenuBuilder builder{this};
             fill(builder, sub);
@@ -183,7 +186,6 @@ void Window::build_menu() {
         m.separator(file);
         m.item(file, "Close Tab", "close_tab");
         m.item(file, "Close All Tabs", "close_all");
-        m.item(file, "Close Folder", "close_folder");
         m.separator(file);
         m.item(file, "Restart", "restart");
         m.item(file, "Quit", "quit");
@@ -285,8 +287,6 @@ void Window::build_menu() {
 
     });
     top("Tools", [](MenuBuilder &m, GtkWidget *tools) {
-        m.item(tools, "Command Palette…", "command_palette");
-        m.separator(tools);
         GtkWidget *python = m.submenu(tools, "Python");
         m.item(python, "Run File", "python_run");
         m.item(python, "New REPL", "python_repl");
@@ -321,18 +321,26 @@ void Window::build_menu() {
         m.item(latex, "Choose Engine", "choose_engine");
         m.item(latex, "Trust Project Build Configuration", "trust_latex_project");
         m.item(latex, "Set Up Inverse Search", "inverse_search_setup");
-        m.item(latex, "Toggle Spellcheck", "spelling_toggle");
+        Window *win = m.w;
+        GtkWidget *spelling = m.submenu(tools, "Spelling");
+        m.check(spelling, "Check Spelling", "spelling_toggle", [win] { return !win->spelling_off; });
+        m.separator(spelling);
+        m.item(spelling, "Next Misspelled Word", "next_misspelled");
+        m.item(spelling, "Previous Misspelled Word", "previous_misspelled");
+        m.item(spelling, "Suggestions", "spelling_suggestions");
+        m.separator(spelling);
+        m.item(spelling, "Choose Dictionaries…", "spelling_dictionaries");
+        m.item(spelling, "Add Dictionary…", "add_dictionary");
 
     });
     top("Project", [](MenuBuilder &m, GtkWidget *project) {
+        m.item(project, "New Project", "new_project");
         m.item(project, "Open Project…", "open_project");
         m.item(project, "Open Recent Project…", "open_recent_project");
         m.item(project, "Save Project", "save_project");
         m.item(project, "Save Project As…", "save_project_as");
         m.separator(project);
         m.item(project, "Add Folder to Project…", "add_folder");
-        m.item(project, "Open Folder…", "open_folder");
-        m.item(project, "Open Recent Folder…", "open_recent_folder");
         m.item(project, "Close Folder", "close_folder");
         m.separator(project);
         m.item(project, "Refresh Folders", "refresh_folders");
@@ -340,13 +348,20 @@ void Window::build_menu() {
         m.item(project, "Focus Side Bar", "focus_sidebar");
 
     });
-    g_signal_connect(menubar, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
-        w->fill_menus(SIZE_MAX);
-        return false;
-    }), this);
+    top("Preferences", [](MenuBuilder &m, GtkWidget *preferences) {
+        m.item(preferences, "Settings", "open_settings");
+        m.item(preferences, "Key Bindings", "open_keymap");
+    });
+    bar.separator(main_menu);
+    bar.item(main_menu, "About STC", "about");
+    gtk_widget_show_all(main_menu);
 }
 
 void Window::fill_menus(size_t most) {
+    if (!main_menu) {
+        build_menu();
+        if (most == 1) return;
+    }
     for (auto &[sub, fill] : menu_fills) {
         if (!fill) continue;
         if (most-- == 0) return;
@@ -357,7 +372,7 @@ void Window::fill_menus(size_t most) {
 
 void Window::schedule_menu_fill() {
     if (menu_fill_idle) return;
-    // One menu every 40 ms, starting 300 ms after the first frame and
+    // One submenu every 40 ms, starting 300 ms after the first frame and
     // pausing while keys are typed, so filling never delays an early edit.
     menu_fill_after = g_get_monotonic_time() + 300000;
     menu_fill_idle = g_timeout_add_full(G_PRIORITY_LOW, 40, [](gpointer data) -> gboolean {
@@ -399,15 +414,6 @@ void Window::refresh_menu_keys() {
     }
 }
 
-void Window::show_menu(bool visible) {
-    menu_visible = visible;
-    gtk_widget_set_no_show_all(menubar, !visible);
-    if (visible) gtk_widget_show_all(menubar);
-    else gtk_widget_hide(menubar);
-    if (trace) std::fprintf(stderr, "menu %s\n", visible ? "shown" : "hidden");
-    update_menu_checks();
-}
-
 void Window::show_about() {
     const auto &p = process::info();
     const std::string details = "Executable: " + display_path(p.exe) + "\nSettings: " + display_path(config_dir) +
@@ -437,8 +443,10 @@ void Window::show_about() {
     gtk_about_dialog_set_license(about,
         "STC uses Scintilla 5.7.0 and selected Lexilla 5.6.0 lexers, Copyright 1998-2021 Neil Hodgson, "
         "under the Scintilla license (see THIRD_PARTY.txt).\n\n"
-        "JetBrains Mono 2.304, STC's default editor font, is Copyright 2020 The JetBrains Mono Project "
-        "Authors and licensed under the SIL Open Font License 1.1 (data/fonts/OFL.txt).\n\n"
+        "DejaVu Sans Mono 2.37, STC's default editor font, is Copyright 2003 Bitstream, Inc., with the DejaVu "
+        "changes in the public domain, under its own free license (data/fonts/LICENSE.txt).\n\n"
+        "The spelling dictionaries are from SCOWL (English), Copyright 2000-2011 Kevin Atkinson, and RLA-ES "
+        "(Spanish), Copyright Santiago Bosio, under the MPL 1.1 (data/dictionaries/LICENSE.txt).\n\n"
         "The side bar's file icons are from FileIcons (github.com/braver/FileIcons), Copyright 2018 Koen Lageveen, "
         "under the MIT License (data/icons/LICENSE.txt).\n\n"
         "The colours for Markdown are from MarkdownEditing (github.com/SublimeText-Markdown/MarkdownEditing), "
@@ -450,36 +458,22 @@ void Window::show_about() {
 }
 
 void Window::popup_gear() {
-    static GtkWidget *menu = nullptr;
-    if (!menu) {
-        MenuBuilder m{this};
-        menu = gtk_menu_new();
-        gtk_widget_set_name(menu, "gear-menu");
-        gtk_menu_attach_to_widget(GTK_MENU(menu), gear, nullptr);
-        m.item(menu, "Command Palette…", "command_palette");
-        m.separator(menu);
-        m.item(menu, "Settings", "open_settings");
-        m.item(menu, "Key Bindings", "open_keymap");
-        m.separator(menu);
-        m.view_toggles(menu);
-        m.layouts(m.submenu(menu, "Layout"));
-        m.separator(menu);
-        m.item(menu, "About STC", "about");
-        gtk_widget_show_all(menu);
-    }
+    fill_menus(SIZE_MAX);
     refresh_menu_keys();
     update_menu_checks();
-    if (trace) std::fprintf(stderr, "gear menu\n");
-    gtk_menu_popup_at_widget(GTK_MENU(menu), gear, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, nullptr);
+    if (trace) std::fprintf(stderr, "main menu\n");
+    gtk_menu_popup_at_widget(GTK_MENU(main_menu), gear, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, nullptr);
+    gtk_menu_shell_select_first(GTK_MENU_SHELL(main_menu), false);
 }
 
 // Right-click in a file. Tables, and text that could be one, have the commands
 // for tables there.
 void Window::editor_menu(View &v, GdkEventButton *event) {
-    static GtkWidget *menu = nullptr, *tables = nullptr;
+    static GtkWidget *menu = nullptr, *tables = nullptr, *spelled = nullptr;
     if (!menu) {
         MenuBuilder m{this};
         menu = gtk_menu_new();
+        spelled = m.item(menu, "Spelling Suggestions…", "spelling_suggestions");
         m.item(menu, "Undo", "undo");
         m.item(menu, "Redo", "redo");
         m.separator(menu);
@@ -502,6 +496,7 @@ void Window::editor_menu(View &v, GdkEventButton *event) {
     Editor &e = v.edit;
     if (e.send(SCI_GETSELECTIONEMPTY) && e.send(SCI_GETSELECTIONS) == 1)
         e.send(SCI_SETEMPTYSELECTION, e.send(SCI_POSITIONFROMPOINT, static_cast<uptr_t>(event->x), static_cast<sptr_t>(event->y)));
+    gtk_widget_set_visible(spelled, misspelled_at(e, e.send(SCI_GETCURRENTPOS)).has_value());
     const bool table = v.buf && !v.buf->results && (v.buf->lang == Language::Csv || v.buf->lang == Language::Plain);
     gtk_widget_set_visible(tables, table);
     gtk_widget_set_visible(GTK_WIDGET(g_object_get_data(G_OBJECT(tables), "item")), table);

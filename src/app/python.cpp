@@ -451,17 +451,17 @@ void Window::start_python_servers(PythonWorkspace &ws) {
     };
     if (checker == "ty") {
         const fs::path tool = find_tool("ty", ws, settings.python.ty_command);
-        if (tool.empty()) ws.missing[0] = "ty not found. Install it with “uv tool install ty” or set ty_command in settings.ini.";
+        if (tool.empty()) ws.missing[0] = "ty not found. Install it with “uv tool install ty” or set ty_command in settings-user.ini.";
         else launch(PythonWorkspace::types, "ty", tool, {"server"});
     } else if (checker == "pyright") {
         fs::path tool = find_tool("pyright-langserver", ws, settings.python.pyright_command);
         if (tool.empty() && settings.python.pyright_command.empty()) tool = find_tool("basedpyright-langserver", ws, "");
-        if (tool.empty()) ws.missing[0] = "Pyright not found. Install it with “npm install -g pyright” or set pyright_command in settings.ini.";
+        if (tool.empty()) ws.missing[0] = "Pyright not found. Install it with “npm install -g pyright” or set pyright_command in settings-user.ini.";
         else launch(PythonWorkspace::types, "Pyright", tool, {"--stdio"});
     }
     if (settings.python.ruff) {
         const fs::path tool = find_tool("ruff", ws, settings.python.ruff_command);
-        if (tool.empty()) ws.missing[1] = "Ruff not found. Install it with “uv tool install ruff” or set ruff_command in settings.ini.";
+        if (tool.empty()) ws.missing[1] = "Ruff not found. Install it with “uv tool install ruff” or set ruff_command in settings-user.ini.";
         else launch(PythonWorkspace::lint, "Ruff", tool, {"server"});
     }
     // A copy in the project's .venv waits for the user to allow it.
@@ -873,6 +873,7 @@ void Window::schedule_python_status() {
         auto *w = static_cast<Window *>(data);
         w->status_idle = 0;
         w->python_status();
+        w->show_misspelled();  // Here, since a new width moves the whole bar and would hold up the tab's frame.
         return G_SOURCE_REMOVE;
     }, this, nullptr);
 }
@@ -914,7 +915,7 @@ void Window::python_status() {
     }
     if (errors || warnings) text += "   ✕ " + std::to_string(errors) + "  ⚠ " + std::to_string(warnings);
     GtkWidget *label = gtk_bin_get_child(GTK_BIN(python_label));
-    if (text != gtk_label_get_text(GTK_LABEL(label))) gtk_label_set_text(GTK_LABEL(label), text.c_str());
+    set_shrinking(label, text, 12);
     gtk_widget_set_tooltip_text(python_label, tip.c_str());
     gtk_widget_set_visible(python_label, true);
     if (trace) std::fprintf(stderr, "python status %s\n", text.c_str());
@@ -1677,7 +1678,7 @@ void Window::install_python_tools() {
         break;
     }
     if (base.empty())
-        return message("uv or pipx is needed to install Ruff and ty. See docs.astral.sh/uv, or set ruff_command in settings.ini.");
+        return message("uv or pipx is needed to install Ruff and ty. See docs.astral.sh/uv, or set ruff_command in settings-user.ini.");
     std::string names, commands;
     std::vector<std::vector<std::string>> steps;
     for (const auto &w : wanted) {

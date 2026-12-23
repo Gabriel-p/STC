@@ -8,7 +8,7 @@ This page covers installing, updating and removing STC, every setting and comman
 
 | Path | Contents |
 | --- | --- |
-| `~/.local/lib/stc/versions/<version>-<id>/` | One folder per installed build: `stc`, a copy of `install.sh`, the icon, the desktop entry template, the JetBrains Mono font files and these documents |
+| `~/.local/lib/stc/versions/<version>-<id>/` | One folder per installed build: `stc`, a copy of `install.sh`, the icon, the desktop entry template, the DejaVu Sans Mono font files, the spelling dictionaries and these documents |
 | `~/.local/lib/stc/current`, `previous` | Links to the active build and the one before it |
 | `~/.local/bin/stc` | Link to `current/stc`. Put `~/.local/bin` on `PATH` if it is not already. |
 | `~/.local/share/applications/io.github.stc.Editor.desktop` | Menu entry, "Open With" for Python, TeX, BibTeX and text files, and a "New Window" action |
@@ -34,12 +34,13 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 | Path | Written by | Contents |
 | --- | --- | --- |
-| `~/.config/stc/settings.ini` | You | Your settings and key bindings, below: only what differs from the defaults. "Preferences: Settings" and "Preferences: Key Bindings" open it beside the defaults, and create it when there is none. It is the only file here to edit by hand. |
+| `~/.config/stc/settings-user.ini` | You | Your settings and key bindings, below: only what differs from the defaults. "Preferences: Settings" and "Preferences: Key Bindings" open it beside the defaults, and create it when there is none. It is the only file here to edit by hand. |
 | `~/.config/stc/settings-default.ini` | Opening the settings | Every setting and default key with its explanation, for reference. It opens read-only, and STC writes it anew, so changes to it are lost. |
-| `~/.config/stc/settings.ini.bak` | The first start of 0.7.2 | The settings file of earlier versions, as it was before STC reduced it to your changes |
-| `~/.config/stc/keymap.ini.bak` | The first start of 0.6.6 | The key bindings file of earlier versions, kept after its lines moved to `[keys]` in `settings.ini` |
+| `~/.config/stc/settings.ini.bak` | The first start of 0.7.2 | The settings file of 0.7.1 and before, as it was before STC reduced it to your changes |
+| `~/.config/stc/keymap.ini.bak` | The first start of 0.6.6 | The key bindings file of earlier versions, kept after its lines moved to `[keys]` in the settings |
 | `~/.config/stc/dictionary.txt` | "Add to the dictionary" | Personal word list, one word per line |
-| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files, the minimap and the menu bar are shown |
+| `~/.config/stc/dictionaries/` | "Spelling: Add Dictionary…", or you | Your own [spelling dictionaries](#spelling), a `.dic` and an `.aff` file each |
+| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files and the minimap are shown |
 | `NAME.project.stc`, where you save it | Changes in a project's window, and closing it | The same for one [project](GUIDE.md#projects), except the recent folders. It can be edited by hand while the project is closed; `format=1` and `folder=.` under `[project]` are enough for a new one. |
 | `~/.local/state/stc/projects/ID/` | Projects | What a project has on this computer only: its unsaved text in `recovery/`, where its file was last, and `open` while it is. ID is the `id` in the file. |
 | `~/.local/state/stc/recovery/` | Typing | Journals of unsaved text, removed after a save or a discard |
@@ -56,26 +57,26 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 **Crash reports.** After a crash, the next start says where the report is. Reports name only the executable, the signal and code addresses, never file contents or names. The log records warnings, not your text, but it can contain file paths.
 
-**From keymap.ini.** Until 0.6.5 key bindings had a file of their own. When STC starts and finds `keymap.ini`, it copies your lines and comments to `[keys]` in `settings.ini`, renames the old file to `keymap.ini.bak` and says so. A command that `[keys]` already lists keeps that line. If you roll back to 0.6.5 or older, rename `keymap.ini.bak` to `keymap.ini` to have your keys there.
+**From keymap.ini.** Until 0.6.5 key bindings had a file of their own. When STC starts and finds `keymap.ini`, it copies your lines and comments to `[keys]` in `settings-user.ini`, renames the old file to `keymap.ini.bak` and says so. A command that `[keys]` already lists keeps that line. If you roll back to 0.6.5 or older, rename `keymap.ini.bak` to `keymap.ini` to have your keys there.
 
 **Damaged project files.** One that STC cannot read, or that a newer version wrote, is shown as text with the reason and is not changed. After an interrupted start a project opens without its tabs, and the file as it was is kept as `skipped.project.stc` in its state folder.
 
-**Damaged files.** A damaged `session.ini`, `python.ini` or `latex.ini` is ignored. For errors in `settings.ini` see below.
+**Damaged files.** A damaged `session.ini`, `python.ini` or `latex.ini` is ignored. For errors in `settings-user.ini` see below.
 
 ## Settings
 
-Settings are in two files, as in Sublime Text. `settings-default.ini` holds every setting with its default value and explanation. `settings.ini` is yours and holds only what you want different: a line in it wins over the default for the same setting, and removing the line brings the default back. "Preferences: Settings" opens both side by side, and closing yours closes the defaults with it. To change a setting, copy its line from the left to the right, under the same `[section]`, and save. New versions can improve a default or add settings without touching your file.
+Settings are in two files, as in Sublime Text. `settings-default.ini` holds every setting with its default value and explanation. `settings-user.ini` is yours and holds only what you want different: a line in it wins over the default for the same setting, and removing the line brings the default back. "Preferences: Settings" opens both side by side, and closing yours closes the defaults with it. To change a setting, copy its line from the left to the right, under the same `[section]`, and save. New versions can improve a default or add settings without touching your file.
 
 `[editor]` holds for every file. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[CSV]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
 
-**Errors.** STC checks `settings.ini` as you type: a section or setting that does not exist, a value that is not allowed, an unknown command or key. It underlines the line, and F8 lists the errors. A file with errors cannot be saved. A window lists the lines and what is wrong with each, and the text stays in the tab for you to correct. If another program saved the file with errors, a window says so when STC starts, or when you come back to STC while it is running. Until you correct them, those lines have their defaults and the rest of the file is in force.
+**Errors.** STC checks `settings-user.ini` as you type: a section or setting that does not exist, a value that is not allowed, an unknown command or key. It underlines the line, and F8 lists the errors. A file with errors cannot be saved. A window lists the lines and what is wrong with each, and the text stays in the tab for you to correct. If another program saved the file with errors, a window says so when STC starts, or when you come back to STC while it is running. Until you correct them, those lines have their defaults and the rest of the file is in force.
 
-**From earlier versions.** Up to 0.7.1 `settings.ini` listed every setting. The first start of 0.7.2 keeps the lines that differ from the defaults, with your own comments, and leaves the complete file beside it as `settings.ini.bak`. What STC does stays the same. A key binding that was commented out, which used to leave its command without keys, becomes an empty one such as `toggle_wrap=`. If you roll back to 0.7.1, it fills in the file again; rename `settings.ini.bak` if you prefer the old one.
+**From earlier versions.** Up to 0.7.3 your file was called `settings.ini`. The first start of 0.7.4 renames it to `settings-user.ini`, with its contents as they are, and says so; a `settings.ini` beside a `settings-user.ini` is ignored. To go back to an older version, rename it back. Up to 0.7.1 the file listed every setting. The first start of a later version keeps the lines that differ from the defaults, with your own comments, and leaves the complete file beside it as `settings.ini.bak`. What STC does stays the same. A key binding that was commented out, which used to leave its command without keys, becomes an empty one such as `toggle_wrap=`. If you roll back to 0.7.1, it fills in the file again; rename `settings.ini.bak` if you prefer the old one.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | **[editor]** | | |
-| `font_face` | `JetBrains Mono` | Per language. Editor font. STC brings JetBrains Mono with it, for its own windows only; any installed font name works. |
+| `font_face` | `DejaVu Sans Mono` | Per language. Editor font. STC brings DejaVu Sans Mono with it, for its own windows only; any installed font name works. |
 | `font_size` | `11` | Per language. Points, 6–72. |
 | `ruler` | `88` | Per language. Column of the vertical guide, 0 for none. |
 | `tab_size` | `4` | Per language. 1–16. |
@@ -91,6 +92,8 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | `match_brackets` | `true` | Per language. Underline the bracket beside the caret and its partner, or else the closest pair around the caret. |
 | `trim_trailing_white_space_on_save` | `false` | Per language. |
 | `ensure_newline_at_eof_on_save` | `false` | Per language. |
+| `spell_check` | `true` | Per language. Underline misspelled words and count them at the bottom. See [Spelling](#spelling) for what is checked. |
+| `dictionaries` | `en_US;es_ES` | Per language. The dictionaries, separated by semicolons. A word is right if one of them has it. |
 | `fallback_encoding` | `Windows-1252` | How to read files that are neither UTF-8 nor UTF-16 with a byte order mark: any name that `iconv -l` lists, such as `ISO-8859-2` or `Windows-1251`. They are saved the same way. |
 | `hot_exit` | `true` | Keep unsaved buffers when the window closes, without asking. With `false`, closing asks what to do with unsaved buffers. |
 | `remember_session` | `true` | Reopen the previous tabs and layout at startup. [Projects](GUIDE.md#projects) always do. |
@@ -102,6 +105,9 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | **[sidebar]** | | |
 | `font_size` | `0` | Points, 6–32. 0 is the size the desktop uses for its own text. The processor and memory rows follow it. |
 | `follow_file` | `true` | Select the file being edited in the side bar, opening the folders it is in. Only for files in the project's folders; others leave the side bar as it is. |
+| **[git]** | | |
+| `show_status` | `true` | Show the branch at the bottom, with how many files have changes that are not committed. |
+| `click_command` | empty | What a click on the branch runs. Empty: nothing. `{repo}` is the folder of the repository, `{file}` the file being edited and `{branch}` the branch. For Sublime Merge: `smerge {repo}`. |
 | **[Python]** | | |
 | `type_checker` | `ty` | `ty`, `pyright` or `none`. "Python: Choose Type Checker" overrides it for one project. |
 | `ruff` | `true` | Lint, quick fixes, import sorting and formatting. |
@@ -123,8 +129,6 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | `viewer_command` | empty | With `viewer=command`. `{pdf}`, `{line}`, `{column}` and `{tex}` are filled in. |
 | `view_after_build` | `true` | Show the caret's place in the PDF after a successful build. |
 | `build_panel` | `errors` | Open the build output `always`, on `errors` or `never`. |
-| `spellcheck` | `true` | |
-| `spell_language` | `en_US` | A Hunspell or Enchant dictionary name. `% !TEX spellcheck = es_ES` overrides it per file. |
 | `auto_complete` | `true` | Lists after `\cite{`, `\ref{` and `\begin{`. |
 | **[CSV]** | | |
 | `autodetect` | `true` | Recognize tables in `.txt`, `.dat`, `.data`, `.cat`, `.out` and `.lst` files, and files without an extension, by their first 20 lines: five or more, all with the same number of fields. Files ending in `.csv`, `.ecsv`, `.tsv`, `.tab` and `.psv` are always tables. |
@@ -135,22 +139,43 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 
 ## The window
 
-The menu bar lists the commands below by topic, each with its keys. The gear button at the bottom left opens the settings, the key bindings, the view toggles, the pane commands and About. A click on the name of the syntax, beside it, changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings.ini`:
+The gear button at the bottom left, or F10, opens the menu, with the commands by topic and their keys. The settings and the key bindings are under Preferences. The button beside it hides and shows the side bar. A click on the name of the syntax changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings-user.ini`:
 
 | Choice | Default | Commands |
 | --- | --- | --- |
-| Side bar | Shown. Without a folder it offers "Add Folder…" and recent folders. Files have icons by type, from the FileIcons package for Sublime Text. | `toggle_sidebar` (Ctrl+K Ctrl+B), `sidebar_left`, `sidebar_right`, `sidebar_switch_side` |
+| Side bar | Shown. Without a folder it offers "Add Folder…" and recent folders. Files have icons by type, from the FileIcons package for Sublime Text. | `toggle_sidebar` (Ctrl+K Ctrl+B, or the button beside the gear), `sidebar_left`, `sidebar_right`, `sidebar_switch_side` |
 | Side bar folder | The project folder. The buttons above the tree go up a folder, to the home folder and back to the project; a folder's right-click menu can browse into it. Browsing changes neither the project nor its index. | `reveal_in_sidebar` |
 | Project folders | "Project: Add Folder to Project…" puts more folders in the side bar, as in Sublime Text; dropping a folder on the window does the same. Go to File and Find in Files cover all of them, and their files are listed under the folder's name. Right-click an added folder to take it out, which leaves the disk as it is. "File: Open Folder…" starts over with one folder. | `add_folder`, `open_folder`, `close_folder` |
 | Processor and memory use | Shown at the foot of the side bar for the whole computer, read every two seconds. The bars turn orange at 80% and red at 95%. | `toggle_monitor` |
 | Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
 | Minimap | Shown, beside the text of each group at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results have one since 0.6.9; large files have none. | `toggle_minimap` |
-| Menu bar | Shown. | `toggle_menu`; F10 opens the menu bar while it is shown. |
 | Panes | One. Up to eight, as in Sublime's Origami package: a new pane splits the focused one in half on the chosen side and starts with an empty tab, and the focus stays. Going to, moving or cloning a file to a side with no pane makes one. Closing a pane moves its tabs into its neighbour. A pane left without tabs is still empty after a restart. The dividers' positions are remembered. | `create_pane_left`/`right`/`up`/`down` (Ctrl+K Ctrl+arrow), `travel_to_pane_*` (Ctrl+K arrow), `carry_file_to_pane_*` (Ctrl+K Shift+arrow), `clone_file_to_pane_*` (Ctrl+K Alt+arrow), `create_pane_with_file_*` (Ctrl+K Ctrl+Alt+arrow), `destroy_pane_*` (Ctrl+K Ctrl+Shift+arrow), `close_group`, `zoom_pane`, `unzoom_pane`. The presets `layout_single` … `layout_grid` remain on Alt+Shift+1–5, 8 and 9 and in the palette. |
 
 Typing or pasting into a group that has no tabs starts a new untitled file there, as in Sublime Text. The + at the right of each tab bar, or a double click on its empty part, opens a new tab in that pane.
 
 Drop files from a file manager on a pane's text or tab bar to open them there, even when another pane already shows them. On a tab bar they go where the tabs slide apart. A folder joins the project. The files are never moved or changed by the drop.
+
+The bottom of the window shows, from the right of the syntax: what the language tools and the last command say, the number of misspelled words, the git branch with the number of files that have changes, the indentation, the caret's place, the encoding and the line endings. A click on the misspelled words goes to the next one, and a click on the branch runs `click_command`. The branch is that of the repository of the file being edited; it is read again after a save and when you come back to the window.
+
+## Spelling
+
+Misspelled words are underlined once typing pauses. What is checked depends on the file:
+
+| File | Checked |
+| --- | --- |
+| Plain text (`.txt`, `.rst` and similar, files such as `README`, and new files) | All of it |
+| LaTeX | The prose, without commands, maths, comments, citation keys and code environments |
+| Markdown | The prose, without code, links' addresses and HTML |
+| Python | Comments and docstrings, without the names that the code uses |
+
+Acronyms, words with digits or inner capitals, addresses and paths are skipped everywhere. Ctrl+. on a word lists suggestions, "Add to the dictionary" and "Ignore", and Ctrl+F6 and Ctrl+Shift+F6 go to the next and the previous misspelled word. "Spelling: Toggle Spell Check" turns it off until STC closes, `spell_check=false` for good.
+
+English (`en_US`) and Spanish (`es_ES`) come with STC and are used together. Other dictionaries are pairs of files in Hunspell's format, as in Sublime Text: `NAME.dic` with the words and `NAME.aff` with the rules. To add one:
+
+- "Spelling: Add Dictionary…" takes a `.dic` file, copies it and its `.aff` into `~/.config/stc/dictionaries/` and starts to use it. The files of [LibreOffice](https://github.com/LibreOffice/dictionaries) and of the [Sublime Text dictionaries](https://github.com/titoBouzout/Dictionaries) both work.
+- Put the files in that folder yourself, in folders of their own if you like, or install a package such as `hunspell-fr`. STC also finds the dictionaries of the system.
+
+"Spelling: Choose Dictionaries…" lists all that were found and turns each on or off, which changes `dictionaries` in your settings. Under `[LaTeX]` or another language that line holds for that language only, and `% !TEX spellcheck = de_DE` in the first lines of a LaTeX file for that file. Spelling needs the Hunspell library, `libhunspell-1.7-0` on Ubuntu, which most desktops have.
 
 ## Find in Files
 
@@ -169,7 +194,7 @@ Places add up and patterns narrow them: `src/, ~/data, *.py, -old/` searches the
 
 ## Key bindings
 
-A line under `[keys]` in `settings.ini` says what keys a command has, in place of its default ones, which `settings-default.ini` lists:
+A line under `[keys]` in `settings-user.ini` says what keys a command has, in place of its default ones, which `settings-default.ini` lists:
 
 ```ini
 [keys]
@@ -206,6 +231,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `add_folder` | Project: Add Folder to Project… |  |
 | `open_recent_folder` | File: Open Recent Folder… |  |
 | `close_folder` | File: Close Folder |  |
+| `new_project` | Project: New Project |  |
 | `open_project` | Project: Open Project… |  |
 | `open_recent_project` | Project: Open Recent Project… |  |
 | `save_project` | Project: Save Project |  |
@@ -315,7 +341,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `toggle_hidden_files` | View: Toggle Hidden Files |  |
 | `toggle_monitor` | View: Toggle CPU and Memory |  |
 | `toggle_minimap` | View: Toggle Minimap |  |
-| `toggle_menu` | View: Toggle Menu |  |
+| `open_menu` | View: Open Menu | `f10` |
 | `reveal_in_sidebar` | File: Reveal in Side Bar |  |
 | `refresh_folders` | Project: Refresh Folders |  |
 | `toggle_wrap` | View: Toggle Word Wrap | `alt+z`, `super+shift+w` |
@@ -376,7 +402,13 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `choose_engine` | LaTeX: Choose Engine |  |
 | `trust_latex_project` | LaTeX: Trust Project Build Configuration |  |
 | `open_build_log` | LaTeX: Open TeX Log |  |
-| `spelling_toggle` | LaTeX: Toggle Spellcheck |  |
+| `spelling_toggle` | Spelling: Toggle Spell Check |  |
+| `next_misspelled` | Spelling: Next Misspelled Word | `ctrl+f6` |
+| `previous_misspelled` | Spelling: Previous Misspelled Word | `ctrl+shift+f6` |
+| `spelling_suggestions` | Spelling: Suggestions |  |
+| `spelling_dictionaries` | Spelling: Choose Dictionaries… |  |
+| `add_dictionary` | Spelling: Add Dictionary… |  |
+| `open_git_program` | Git: Open Repository in Program |  |
 | `open_settings` | Preferences: Settings |  |
 | `open_keymap` | Preferences: Key Bindings |  |
 | `select_tab_1` | (not in the palette) Tab 1 | `alt+1` |

@@ -29,18 +29,10 @@ Base read_base(const fs::path &path) {
     const fs::path file = fs::canonical(path, ec);  // git keeps a link as its target's name.
     if (ec) return base;
     std::string text;
-    fs::path top = file.parent_path();
-    while (!fs::exists(top / ".git", ec) && top.has_relative_path()) top = top.parent_path();
-    static const fs::path git = find_on_path("git");
-    if (!git.empty() && fs::exists(top / ".git", ec)) {
-        SpawnOptions o;
-        // Reads one object: no locks, hooks, filters or background programs.
-        o.argv = {git.string(), "-c", "core.fsmonitor=false", "cat-file", "blob", ":./" + file.filename().string()};
-        o.env = {{"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_TERMINAL_PROMPT", "0"}};
-        o.unset = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"};
-        o.cwd = file.parent_path().string();
+    if (!git::top_of(file.parent_path()).empty()) {
+        // Reads one object: no hooks, filters or background programs.
         std::string error;
-        text = run_captured(o, 5000, error);
+        text = git::run(file.parent_path(), {"cat-file", "blob", ":./" + file.filename().string()}, 5000, error);
         base.git = base.found = error.empty() && !text.starts_with("version https://git-lfs");
     }
     if (!base.found) {
@@ -86,6 +78,7 @@ void Window::schedule_changes(bool stale) {
     if (closed) return;
     if (stale)
         for (auto &b : buffers) b->base_stale = true;
+    if (stale) schedule_branch(true);
     if (!first_paint || changes_timer) return;
     changes_timer = g_timeout_add_full(G_PRIORITY_LOW, kPauseMs, [](gpointer data) -> gboolean {
         auto *w = static_cast<Window *>(data);

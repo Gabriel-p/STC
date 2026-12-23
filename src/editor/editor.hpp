@@ -33,7 +33,7 @@ Language language_for(const std::filesystem::path &path);
 
 // View appearance that can vary by language.
 struct Look {
-    std::string font = "JetBrains Mono";  // Bundled in data/fonts.
+    std::string font = "DejaVu Sans Mono";  // Bundled in data/fonts.
     int size = 11;
     int ruler = 88;
     bool caret_line = true, guides = true, numbers = true, past_end = true;

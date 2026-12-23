@@ -131,9 +131,9 @@ with session() as v:
             found = re.findall(r"detail place list=(-?\d+),(-?\d+) width=(\d+) card=(-?\d+),(-?\d+)", trace.read_text())
             assert found, trace.read_text()[-1500:]
             x, y, width, card_x, card_y = map(int, found[-1])
-            assert x > 241 and y > 100 and card_y == y and (card_x == x + width + 4 or card_x < x), found[-1]
+            assert x > 241 and y > 75 and card_y == y and (card_x == x + width + 4 or card_x < x), found[-1]
             v.key("Escape")
-            v.click(70, 587)
+            v.click(100, 587)
             sleep(0.4)
             if len(sys.argv) > 1:
                 v.shot(sys.argv[1] + "/menu.png")

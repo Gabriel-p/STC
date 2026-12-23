@@ -26,7 +26,7 @@ PROMPT = ">>> "
 def settings(home, **values):
     configure(home)
     lines = "".join(f"{k}={v}\n" for k, v in values.items())
-    (home / ".config/stc/settings.ini").write_text("[editor]\n[Python]\n" + lines)
+    (home / ".config/stc/settings-user.ini").write_text("[editor]\n[Python]\n" + lines)
 
 
 def make_env(folder):

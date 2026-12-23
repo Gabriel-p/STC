@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/prose.hpp"
+
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -83,11 +85,15 @@ std::vector<Problem> parse_blg(std::string_view blg);
 // Prose words in one line of LaTeX, for spellchecking: byte offsets and lengths.
 // Commands, the arguments of commands such as \cite, \ref and \begin, comments,
 // numbers with units, acronyms and camel-case names are skipped. `skip` marks
-// bytes to leave out, such as math and verbatim text as the lexer styled them;
+// bytes to leave out, such as those of not_prose;
 // when it is empty, $…$ on the line counts as math.
-struct Span {
-    size_t start = 0, length = 0;
-};
+using Span = prose::Span;
 std::vector<Span> prose_words(std::string_view line, const std::vector<bool> &skip = {});
+
+// The bytes of a whole document that are not prose: math, code, comments and
+// the arguments of the commands above, across lines.
+std::vector<bool> not_prose(std::string_view text);
+// de_DE for "% !TEX spellcheck = de_DE" in the first lines, or nothing.
+std::string spell_language(std::string_view text);
 
 }  // namespace stc::tex

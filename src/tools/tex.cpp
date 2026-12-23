@@ -1,4 +1,5 @@
 #include "tools/tex.hpp"
+#include "tools/prose.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -657,34 +658,6 @@ int skipped_arguments(std::string_view name) {
     return 0;
 }
 
-// Decodes one UTF-8 character at s[i], returning its length (1 for bad bytes).
-size_t decode(std::string_view s, size_t i, uint32_t &cp) {
-    const auto c = static_cast<unsigned char>(s[i]);
-    size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
-    if (i + n > s.size()) n = 1;
-    if (n == 1) {
-        cp = c < 0x80 ? c : 0xFFFD;
-        return 1;
-    }
-    cp = c & (0x7F >> n);
-    for (size_t k = 1; k < n; ++k) {
-        const auto d = static_cast<unsigned char>(s[i + k]);
-        if ((d >> 6) != 2) {
-            cp = 0xFFFD;
-            return 1;
-        }
-        cp = (cp << 6) | (d & 0x3F);
-    }
-    return n;
-}
-
-bool letter(uint32_t cp) {
-    if (cp < 0x80) return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
-    if (cp >= 0xC0 && cp <= 0x24F) return cp != 0xD7 && cp != 0xF7;
-    return (cp >= 0x370 && cp <= 0x3FF && cp != 0x37E && cp != 0x387) || (cp >= 0x400 && cp <= 0x52F) ||
-           (cp >= 0x1E00 && cp <= 0x1EFF);
-}
-
 }  // namespace
 
 std::vector<Span> prose_words(std::string_view line, const std::vector<bool> &skip) {
@@ -776,51 +749,131 @@ std::vector<Span> prose_words(std::string_view line, const std::vector<bool> &sk
         i = k - 1;
     }
     if (math) hide(math_start, n);
-    // Words: letters with inner apostrophes.
-    size_t i = 0;
-    while (i < n) {
-        uint32_t cp = 0;
-        size_t len = decode(line, i, cp);
-        if (hidden[i] || !letter(cp)) {
-            i += len;
-            continue;
+    prose::collect(line, hidden, 0, out);
+    return out;
+}
+
+std::vector<bool> not_prose(std::string_view text) {
+    std::vector<bool> out(text.size(), false);
+    auto hide = [&](size_t from, size_t to) {
+        for (size_t k = from; k < to && k < out.size(); ++k) out[k] = true;
+    };
+    // Past the text's end when a blank line or too much text comes first.
+    constexpr size_t kFar = 20000;
+    auto find_end = [&](size_t from, std::string_view close) {
+        for (size_t i = from; i < text.size() && i - from < kFar; ++i) {
+            if (text.substr(i, close.size()) == close) return i + close.size();
+            if (text[i] == '\\') ++i;
+            else if (text[i] == '\n' && i + 1 < text.size() && text[i + 1] == '\n') break;
         }
-        const size_t start = i;
-        size_t end = i;
-        bool upper_inside = false, all_upper = true;
-        size_t count = 0;
-        while (i < n && !hidden[i]) {
-            len = decode(line, i, cp);
-            if (letter(cp)) {
-                const bool up = cp < 0x80 ? (cp >= 'A' && cp <= 'Z') : false;
-                if (up && count > 0) upper_inside = true;
-                if (!up && cp < 0x80) all_upper = false;
-                if (cp >= 0x80) all_upper = false;
-                ++count;
-                i += len;
-                end = i;
+        return std::string_view::npos;
+    };
+    auto group_end = [&](size_t open, char close) {
+        int depth = 0;
+        for (size_t i = open; i < text.size() && i - open < kFar; ++i) {
+            if (text[i] == '\\') ++i;
+            else if (text[i] == '{' && text[open] == '{') ++depth;
+            else if (text[i] == '[' && text[open] == '[') ++depth;
+            else if (text[i] == close && !--depth) return i + 1;
+        }
+        return std::string_view::npos;
+    };
+    static const char *const hidden[] = {"equation", "align", "alignat", "flalign", "gather", "multline", "eqnarray", "math", "displaymath",
+                                         "dmath", "minted", "comment", "Verbatim", "tikzpicture", "lstlisting", "verbatim", "alltt",
+                                         "filecontents", "luacode", "pycode", "algorithmic"};
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '%') {
+            const size_t end = std::min(text.find('\n', i), text.size());
+            hide(i, end);
+            i = end;
+        } else if (text[i] == '$') {
+            const bool twice = i + 1 < text.size() && text[i + 1] == '$';
+            const size_t end = find_end(i + (twice ? 2 : 1), twice ? "$$" : "$");
+            if (end == std::string_view::npos) continue;  // A stray one.
+            hide(i, end);
+            i = end - 1;
+        } else if (text[i] == '\\' && i + 1 < text.size()) {
+            const char next = text[i + 1];
+            if (next == '(' || next == '[') {
+                const size_t end = find_end(i + 2, next == '(' ? "\\)" : "\\]");
+                if (end != std::string_view::npos) {
+                    hide(i, end);
+                    i = end - 1;
+                } else {
+                    ++i;
+                }
                 continue;
             }
-            // An apostrophe between letters: don't, l’homme.
-            if ((cp == '\'' || cp == 0x2019) && i + len < n) {
-                uint32_t next = 0;
-                decode(line, i + len, next);
-                if (letter(next) && !hidden[i + len]) {
-                    i += len;
-                    continue;
-                }
+            size_t j = i + 1;
+            while (j < text.size() && is_letter(text[j])) ++j;
+            if (j == i + 1) {
+                ++i;
+                continue;
             }
-            break;
+            const std::string_view name = text.substr(i + 1, j - i - 1);
+            if (name == "verb" || name == "lstinline") {
+                if (j < text.size() && text[j] == '*') ++j;
+                if (j >= text.size()) break;
+                const size_t end = text.find(text[j] == '{' ? '}' : text[j], j + 1);
+                if (end < std::min(text.find('\n', j), text.size())) {
+                    hide(i, end + 1);
+                    i = end;
+                }
+                continue;
+            }
+            if (name == "begin" && j < text.size() && text[j] == '{') {
+                const size_t close = text.find('}', j);
+                if (close == std::string_view::npos) continue;
+                const std::string env(text.substr(j + 1, close - j - 1));
+                const std::string plain = env.ends_with("*") ? env.substr(0, env.size() - 1) : env;
+                if (std::find(std::begin(hidden), std::end(hidden), plain) != std::end(hidden)) {
+                    const size_t end = std::min(text.find("\\end{" + env + "}", close), text.size());
+                    hide(i, end);
+                    i = end ? end - 1 : end;
+                } else {
+                    i = close;
+                }
+                continue;
+            }
+            const int count = skipped_arguments(name);
+            i = j - 1;
+            if (!count) continue;
+            // Arguments may go on in the next lines.
+            if (j < text.size() && text[j] == '*') ++j;
+            for (int left = count; j < text.size();) {
+                size_t open = j;
+                while (open < text.size() && (text[open] == ' ' || text[open] == '\t' || text[open] == '\n')) ++open;
+                if (count < 0 && open < text.size() && text[open] != '[' && text[open] != '{') {
+                    // \def\name#1{…}: up to the braces, if they are in this line.
+                    const size_t brace = text.find('{', open);
+                    if (left < -1 || brace > std::min(text.find('\n', open), text.size())) break;
+                    open = brace;
+                }
+                if (open >= text.size() || (text[open] != '[' && (text[open] != '{' || !left))) break;
+                const size_t end = group_end(open, text[open] == '[' ? ']' : '}');
+                if (end == std::string_view::npos) break;
+                if (text[open] == '{') --left;
+                hide(j, end);
+                j = end;
+                i = j - 1;
+            }
         }
-        const bool digit_before = start > 0 && std::isdigit(static_cast<unsigned char>(line[start - 1]));
-        const bool digit_after = end < n && std::isdigit(static_cast<unsigned char>(line[end]));
-        const bool tight = (start > 0 && (line[start - 1] == '_' || line[start - 1] == '@')) ||
-                           (end < n && (line[end] == '_' || line[end] == '@'));
-        if (count >= 2 && !digit_before && !digit_after && !tight && !all_upper && !upper_inside)
-            out.push_back({start, end - start});
-        if (i == start) ++i;
     }
     return out;
+}
+
+std::string spell_language(std::string_view text) {
+    for (int line = 0; line < 20 && !text.empty(); ++line) {
+        const size_t end = std::min(text.find('\n'), text.size());
+        const std::string_view l = text.substr(0, end);
+        text.remove_prefix(std::min(end + 1, text.size()));
+        std::string low(l);
+        for (char &c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const size_t at = low.find("!tex spellcheck"), equals = low.find('=', at);
+        if (at == std::string::npos || equals == std::string::npos || low.find('%') > at) continue;
+        if (const std::string_view value = trim(l.substr(equals + 1)); !value.empty()) return std::string(value);
+    }
+    return {};
 }
 
 }  // namespace stc::tex

@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.7.3-alpha](https://img.shields.io/badge/version-0.7.3--alpha-3f9c8f)
+![Version 0.7.4-alpha](https://img.shields.io/badge/version-0.7.4--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -38,7 +38,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Ctrl+B builds the whole document** with latexmk, whichever chapter you are in, and underlines errors where they happened.
 - **Jump between source and PDF** with SyncTeX, in Okular or zathura.
 - **Completes citations, labels and environments** from your own `.bib` and `.tex` files.
-- **Spellchecks the prose** and skips commands, maths and citation keys.
+- **Checks the spelling of the prose** and skips commands, maths and citation keys.
 
 ![Completing a citation with the authors, years and titles from the bibliography](docs/images/latex.png)
 
@@ -49,7 +49,8 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Projects in a file of their own**, saved where you like, that bring back folders, tabs and panes. Several can be open at once, each in its window.
 - **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
 - **A minimap** that marks the selection, search matches and problems.
-- **Marks beside changed lines**, compared with git.
+- **Git at a glance**: marks beside changed lines, and the branch with its count of changed files at the bottom. A click there can open the program you choose, such as Sublime Merge.
+- **Spell checking in English and Spanish**, both at once, in text, LaTeX, Markdown and the comments of Python. Any Hunspell dictionary can be added.
 - **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
 - **CSV and other tables** with a colour for each column, which you can line up, search for errors and query with SQL.
 - **Markdown** on a light page of its own, with highlighted code blocks.
@@ -110,7 +111,7 @@ STC works without any of these, and picks them up when they are there:
 | Python types, linting and formatting | ty and Ruff: run "Python: Install ty and Ruff…" in STC, or `uv tool install ty` and `uv tool install ruff` |
 | Building LaTeX | TeX Live with `latexmk` |
 | Jumping between source and PDF | Okular or zathura |
-| Spellchecking | Enchant 2 and a Hunspell dictionary, such as `hunspell-en-us` |
+| Spell checking | The Hunspell library, `libhunspell-1.7-0`, which most desktops already have. English and Spanish dictionaries come with STC. |
 
 Other distributions with GTK 3, CMake 3.20 and a C++20 compiler should work, but only Ubuntu 24.04-based x86-64 systems have been tested.
 
@@ -123,7 +124,7 @@ stc notes.tex:40:3            # Open a file at line 40, column 3
 stc examples/orbit.py         # Try the examples, then press F5
 ```
 
-The gear button opens the settings as Sublime Text does: every option with its default and explanation on the left, and on the right your own file, `~/.config/stc/settings.ini`, with only what you change. Mistakes are underlined as you type, and saving applies the changes.
+The gear button at the bottom left, or F10, opens the menu. Preferences > Settings shows the settings as Sublime Text does: every option with its default and explanation on the left, and on the right your own file, `~/.config/stc/settings-user.ini`, with only what you change. Mistakes are underlined as you type, and saving applies the changes.
 
 ## Shortcuts
 
@@ -137,7 +138,7 @@ The gear button opens the settings as Sublime Text does: every option with its d
 | Ctrl+Shift+F, then F6 | Find in files, then step through the results |
 | Ctrl+K, then Ctrl+arrow | New pane on that side |
 | F12 / Shift+F12 | Go to definition / find references |
-| F8 / Ctrl+. | List the problems / quick fix |
+| F8 / Ctrl+. | List the problems / quick fix or spelling suggestions |
 | F5 / F4 | Run the Python file / open a Python prompt |
 | Ctrl+B / Ctrl+Alt+J | Build the LaTeX document / show this line in the PDF |
 
@@ -153,13 +154,13 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is in alpha: the current release is 0.7.3-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
+STC is in alpha: the current release is 0.7.4-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
 Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 
 ## Credits
 
-STC builds on [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It includes the [JetBrains Mono](https://www.jetbrains.com/lp/mono/) font, icons from [FileIcons](https://github.com/braver/FileIcons) and Markdown colours from [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing). Their licenses are in [THIRD_PARTY.txt](THIRD_PARTY.txt).
+STC builds on [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It includes the [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons) and Markdown colours from [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing). Their licenses are in [THIRD_PARTY.txt](THIRD_PARTY.txt).
 
 STC is an independent project. It is not affiliated with or endorsed by Sublime HQ, and contains none of Sublime Text's code. Sublime Text is a trademark of its owner.
 

@@ -14,7 +14,7 @@ namespace {
 constexpr unsigned kMods = GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK;
 
 // Defaults follow Sublime Text on Linux plus the user's existing additions.
-// Without a command, the text heads the lines after it in settings.ini.
+// Without a command, the text heads the lines after it in settings-user.ini.
 const std::pair<const char *, const char *> defaults[] = {
     {nullptr, "Files"},
     {"new_file", "ctrl+n"},
@@ -119,9 +119,13 @@ const std::pair<const char *, const char *> defaults[] = {
     {"previous_result", "shift+f6"},
     {"jump_back", "alt+-"},
     {"jump_forward", "alt+shift+-"},
+    {nullptr, "Spelling"},
+    {"next_misspelled", "ctrl+f6"},
+    {"previous_misspelled", "ctrl+shift+f6"},
     {nullptr, "The window"},
     {"toggle_sidebar", "ctrl+k ctrl+b"},
     {"command_palette", "ctrl+shift+p"},
+    {"open_menu", "f10"},
     {"toggle_wrap", "alt+z, super+shift+w"},
     {"zoom_in", "ctrl++, ctrl+=, ctrl+kp_add"},
     {"zoom_out", "ctrl+minus, ctrl+kp_subtract"},
@@ -185,7 +189,7 @@ guint key_named(const std::string &token) {
 
 constexpr const char *intro = R"(# The keys of every command that has any: one or more sequences, separated by
 # commas. The chords of a sequence are separated by spaces: ctrl+k ctrl+d.
-# In settings.ini a line with nothing after the = takes a command's keys away.
+# In settings-user.ini a line with nothing after the = takes a command's keys away.
 # Commands not listed here can be given keys too. Their names are in
 # docs/CONFIGURATION.md and, with what they do, in the Command Palette.
 )";
@@ -214,7 +218,7 @@ bool Keymap::old_default(const std::string &command, const std::string &keys) {
     return command == "zoom_in" && keys == "ctrl+=, ctrl+plus, ctrl+kp_add";
 }
 
-bool Keymap::retired(const std::string &command) { return command == "new_python_file"; }
+bool Keymap::retired(const std::string &command) { return command == "new_python_file" || command == "toggle_menu"; }
 
 std::string Keymap::template_text() {
     std::string out = std::string("[keys]\n") + intro;
@@ -262,7 +266,7 @@ bool Keymap::bind(const std::string &command, const std::string &spec) {
 
 std::string Keymap::move_into_settings(const std::filesystem::path &config_dir) {
     namespace fs = std::filesystem;
-    const fs::path old = config_dir / "keymap.ini", file = config_dir / "settings.ini";
+    const fs::path old = config_dir / "keymap.ini", file = config_dir / "settings-user.ini";
     std::error_code ec;
     if (!fs::exists(old, ec)) return {};
     auto read = [](const fs::path &p, std::string &out) {
@@ -274,10 +278,10 @@ std::string Keymap::move_into_settings(const std::filesystem::path &config_dir) 
     std::string keys, text;
     const bool have = fs::exists(file, ec);
     if (!read(old, keys) || (have && !read(file, text)))
-        return "The key bindings in keymap.ini could not be moved into settings.ini, so they are not used.";
+        return "The key bindings in keymap.ini could not be moved into settings-user.ini, so they are not used.";
     if (!have) text = Settings::user_text();
 
-    // The [keys] section already in settings.ini wins over the old file.
+    // The [keys] section already in settings-user.ini wins over the old file.
     std::vector<std::string> names;
     GKeyFile *now = g_key_file_new();
     if (g_key_file_load_from_data(now, text.data(), text.size(), G_KEY_FILE_NONE, nullptr))
@@ -334,13 +338,13 @@ std::string Keymap::move_into_settings(const std::filesystem::path &config_dir) 
         job.break_links = true;
         job.run();
         if (job.status != SaveJob::Ok)
-            return "The key bindings in keymap.ini could not be moved into settings.ini, so they are not used: " +
-                   (job.error.empty() ? "settings.ini changed meanwhile." : job.error);
+            return "The key bindings in keymap.ini could not be moved into settings-user.ini, so they are not used: " +
+                   (job.error.empty() ? "settings-user.ini changed meanwhile." : job.error);
     }
     fs::path kept = config_dir / "keymap.ini.bak";
     for (int i = 2; fs::exists(kept, ec); ++i) kept = config_dir / ("keymap.ini.bak" + std::to_string(i));
     fs::rename(old, kept, ec);
-    return "Key bindings now live in settings.ini, under [keys]. The old keymap.ini is kept as " +
+    return "Key bindings now live in settings-user.ini, under [keys]. The old keymap.ini is kept as " +
            kept.filename().string() + ".";
 }
 

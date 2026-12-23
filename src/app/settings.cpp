@@ -92,6 +92,7 @@ public:
     }
     void list(const char *section, const char *key, std::vector<std::string> &out) {
         value(section, key, [&](const std::string &v) {
+            out.clear();
             for (size_t from = 0; from <= v.size();) {
                 size_t end = from;
                 std::string item;
@@ -164,20 +165,22 @@ void read(Reader &in, const char *group, Values &v) {
     in.flag(group, "ensure_newline_at_eof_on_save", v.final_newline);
     in.flag(group, "auto_match_enabled", v.auto_match);
     in.flag(group, "match_brackets", v.match_brackets);
+    in.flag(group, "spell_check", v.spell_check);
+    in.list(group, "dictionaries", v.dictionaries);
 }
 }  // namespace
 
 std::string Settings::template_text() {
     return std::string(R"(# STC's settings and their default values. This file is for reference, and STC
-# writes it anew: your own values go in settings.ini, where they win over these.
+# writes it anew: your own values go in settings-user.ini, where they win over these.
 #
 # The settings from font_face to ensure_newline_at_eof_on_save can also have a
 # value for one language, under [Python], [LaTeX], [BibTeX], [INI], [Markdown],
 # [CSV] or [Plain text]. The keys are at the end, under [keys].
 
 [editor]
-# JetBrains Mono comes with STC. Any installed font name works.
-font_face=JetBrains Mono
+# DejaVu Sans Mono comes with STC. Any installed font name works.
+font_face=DejaVu Sans Mono
 font_size=11
 ruler=88
 tab_size=4
@@ -193,6 +196,14 @@ scroll_past_end=true
 auto_match_enabled=true
 # Underline the brackets around the caret.
 match_brackets=true
+# Underline misspelled words in plain text, LaTeX, Markdown and the comments and
+# docstrings of Python, and count them at the bottom.
+spell_check=true
+# The dictionaries, separated by semicolons. A word is right if one of them has
+# it. "Spelling: Choose Dictionaries" lists what there is, and "Spelling: Add
+# Dictionary" takes others. "% !TEX spellcheck = de_DE" in the first lines of a
+# LaTeX file sets its own.
+dictionaries=en_US;es_ES
 trim_trailing_white_space_on_save=false
 ensure_newline_at_eof_on_save=false
 # How to read files that are not UTF-8 or UTF-16, such as ISO-8859-2 or
@@ -224,6 +235,15 @@ font_size=0
 # Select the file being edited in the side bar, opening its folders, when it
 # is in a folder added to the project.
 follow_file=true
+
+[git]
+# Show the branch at the bottom, with how many files have changes that are not
+# committed.
+show_status=true
+# The program that a click on the branch runs. Nothing by default. {repo} is the
+# folder of the repository, {file} the file being edited and {branch} the
+# branch. For Sublime Merge: smerge {repo}
+click_command=
 
 [Python]
 # ty or pyright for types, completion and navigation, or none.
@@ -273,10 +293,6 @@ viewer_command=
 view_after_build=true
 # Open the build output: always, errors or never.
 build_panel=errors
-spellcheck=true
-# A Hunspell or Enchant dictionary name. "% !TEX spellcheck = es_ES" in a
-# file's first lines overrides it.
-spell_language=en_US
 # Show lists after \cite{, \ref{ and \begin{ while typing.
 auto_complete=true
 
@@ -345,7 +361,30 @@ std::vector<IniLine> ini_lines(const std::string &text) {
     return out;
 }
 
-// Until 0.7.1 settings.ini held every setting with its explanation.
+std::string Settings::with_value(const std::string &text, const std::string &section, const std::string &key, const std::string &value) {
+    const std::vector<IniLine> lines = ini_lines(text);
+    size_t at = lines.size(), end = lines.size();  // The line that has it, and the one to put it after.
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const IniLine &l = lines[i];
+        if (l.section != section) continue;
+        if (!l.comment && l.key == key) at = i;
+        if (!l.blank) end = i;
+    }
+    std::string out;
+    auto write = [&](const std::string &line) { out += line + "\n"; };
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (i != at) write(lines[i].text);
+        if (at < lines.size() ? i == at : i == end) write(key + "=" + value);
+    }
+    if (at == lines.size() && end == lines.size()) {
+        if (!lines.empty() && !lines.back().blank) write("");
+        write("[" + section + "]");
+        write(key + "=" + value);
+    }
+    return out;
+}
+
+// Until 0.7.1 the file, then settings.ini, held every setting with its explanation.
 std::optional<std::string> Settings::only_changes(const std::string &text) {
     const std::vector<IniLine> old = ini_lines(text);
     if (std::none_of(old.begin(), old.end(), [](const IniLine &l) { return l.text == kOldHead || Keymap::old_intro(l.text); })) return {};
@@ -418,6 +457,9 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.number("sidebar", "font_size", sidebar_font, 6, 32, true);
     in.flag("sidebar", "follow_file", follow_file);
 
+    in.flag("git", "show_status", git_status);
+    in.text("git", "click_command", git_click);
+
     in.choice("Python", "type_checker", python.type_checker, {"ty", "pyright", "none"});
     in.flag("Python", "ruff", python.ruff);
     in.flag("Python", "format_on_save", python.format_on_save);
@@ -444,8 +486,6 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.text("LaTeX", "viewer_command", latex.viewer_command);
     in.flag("LaTeX", "view_after_build", latex.view_after_build);
     in.choice("LaTeX", "build_panel", latex.build_panel, {"always", "errors", "never"});
-    in.flag("LaTeX", "spellcheck", latex.spellcheck);
-    in.text("LaTeX", "spell_language", latex.spell_language);
     in.flag("LaTeX", "auto_complete", latex.auto_complete);
 
     in.flag("CSV", "autodetect", csv.autodetect);
@@ -459,6 +499,11 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
             // A table has no margin, and a tab at the end of a line is a field.
             v.look.ruler = 0;
             v.trim = false;
+        }
+        if (language == Language::LaTeX) {
+            // As they were called up to 0.7.3.
+            in.flag("LaTeX", "spellcheck", v.spell_check);
+            if (std::string one; in.text("LaTeX", "spell_language", one), !one.empty()) v.dictionaries = {one};
         }
         read(in, language_name(language), v);
         languages[language] = v;

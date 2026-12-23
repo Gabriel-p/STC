@@ -300,7 +300,7 @@ bool Window::launch(const std::vector<std::string> &args) {
         g_free(quoted);
     };
     add(process::info().relaunch);
-    add("--");
+    if (args.empty() || !args[0].starts_with("--")) add("--");  // Paths are absolute, so only options start so.
     for (const auto &arg : args) add(arg);
     GError *error = nullptr;
     GAppInfo *info = g_app_info_create_from_commandline(line.c_str(), "STC", G_APP_INFO_CREATE_SUPPORTS_STARTUP_NOTIFICATION, &error);

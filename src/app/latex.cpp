@@ -1,6 +1,6 @@
 // LaTeX: main document detection, latexmk builds, the build panel, problems
 // as diagnostics, SyncTeX with an external viewer, completion of citations,
-// labels and environments, snippets and spellchecking.
+// labels and environments, and snippets.
 #include "app/window.hpp"
 #include "io/encoding.hpp"
 #include "editor/highlight.hpp"
@@ -18,10 +18,8 @@ namespace stc {
 namespace {
 
 constexpr int kBuildServer = 2;       // Diagnostic::server for build problems.
-constexpr int kSpellList = 7;         // Scintilla user list type for suggestions.
 constexpr size_t kOutputLimit = 8 << 20;
 constexpr size_t kReadLimit = 16 << 20;
-constexpr gint64 kSpellBudgetUs = 6000;  // Per idle slice.
 constexpr gint64 kStatusDelayMs = 200;   // After the first frame.
 
 std::optional<std::string> read_disk(const fs::path &p) {
@@ -966,7 +964,7 @@ void Window::latex_status() {
         tip += "\nClick to show the build output.";
     }
     GtkWidget *label = gtk_bin_get_child(GTK_BIN(latex_label));
-    if (text != gtk_label_get_text(GTK_LABEL(label))) gtk_label_set_text(GTK_LABEL(label), text.c_str());
+    set_shrinking(label, text, 12);
     gtk_widget_set_tooltip_text(latex_label, tip.c_str());
     gtk_widget_set_visible(latex_label, true);
     if (trace) std::fprintf(stderr, "latex status %s%s\n", text.c_str(), r && r->pdf_from_failure ? " [pdf from failed build]" : "");
@@ -1948,224 +1946,11 @@ void Window::shift_positions(Buffer *b, const SCNotification *n) {
     }
 }
 
-// ── Spelling ────────────────────────────────────────────────────────────
-
-Speller *Window::speller_for(Buffer *b) {
-    std::string language = settings.latex.spell_language;
-    // % !TEX spellcheck = de_DE in the first lines.
-    if (b->doc) {
-        with_doc(b, [&](Editor &e) {
-            const sptr_t lines = std::min<sptr_t>(e.send(SCI_GETLINECOUNT), 20);
-            for (sptr_t l = 0; l < lines; ++l) {
-                const sptr_t s = e.send(SCI_POSITIONFROMLINE, l), t = e.send(SCI_GETLINEENDPOSITION, l);
-                std::string text(static_cast<size_t>(t - s), '\0');
-                if (t > s) std::memcpy(text.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, s, t - s)), text.size());
-                std::string low = text;
-                for (auto &c : low) c = static_cast<char>(g_ascii_tolower(c));
-                const auto at = low.find("!tex spellcheck");
-                if (low.find('%') == std::string::npos || at == std::string::npos) continue;
-                const auto eq = text.find('=', at);
-                if (eq == std::string::npos) continue;
-                std::string value = text.substr(eq + 1);
-                value.erase(0, value.find_first_not_of(" \t"));
-                value.erase(value.find_last_not_of(" \t\r") + 1);
-                if (!value.empty()) language = value;
-                break;
-            }
-        });
-    }
-    if (language.empty()) return nullptr;
-    auto it = spellers.find(language);
-    if (it != spellers.end()) return it->second.get();
-    std::string error;
-    const gint64 t0 = g_get_monotonic_time();
-    auto speller = Speller::open(language, error);
-    if (trace) std::fprintf(stderr, "spell open %s ok=%d us=%ld\n", language.c_str(), speller ? 1 : 0,
-                            long(g_get_monotonic_time() - t0));
-    if (!speller) {
-        message("Spellcheck is off: " + error);
-    } else {
-        // The personal word list, one word per line.
-        if (auto words = read_disk(config_dir / "dictionary.txt")) {
-            size_t pos = 0;
-            while (pos < words->size()) {
-                size_t end = words->find('\n', pos);
-                if (end == std::string::npos) end = words->size();
-                std::string w = words->substr(pos, end - pos);
-                if (!w.empty() && w.back() == '\r') w.pop_back();
-                if (!w.empty() && w[0] != '#') speller->accept(w);
-                pos = end + 1;
-            }
-        }
-    }
-    return (spellers[language] = std::move(speller)).get();
-}
-
-void Window::schedule_spell(guint delay_ms) {
-    if (!settings.latex.spellcheck || closed) return;
-    if (spell_timer) g_source_remove(spell_timer);
-    spell_timer = g_timeout_add_full(G_PRIORITY_LOW, delay_ms, [](gpointer data) -> gboolean {
-        auto *w = static_cast<Window *>(data);
-        w->spell_timer = 0;
-        w->spell_visible();
-        return G_SOURCE_REMOVE;
-    }, this, nullptr);
-}
-
-void Window::spell_visible() {
-    if (closed) return;
-    if (!first_paint) {
-        schedule_spell(50);
-        return;
-    }
-    // Typing goes first: wait for a pause.
-    if (g_get_monotonic_time() - last_typed_us < 250000) {
-        schedule_spell(250);
-        return;
-    }
-    const gint64 t0 = g_get_monotonic_time();
-    size_t checked = 0, marked = 0;
-    bool more = false;
-    for (int gi = 0; gi < columns && gi < static_cast<int>(groups.size()); ++gi) {
-        Group &g = *groups[gi];
-        Buffer *b = g.shown;
-        if (!b || b->lang != Language::LaTeX || !b->ready || b->reduced || b->results) continue;
-        Speller *speller = speller_for(b);
-        if (!speller) continue;
-        Editor &e = g.view->edit;
-        const sptr_t count = e.send(SCI_GETLINECOUNT);
-        if (static_cast<sptr_t>(b->spell_lines.size()) != count || b->spell_generation != spell_generation) {
-            b->spell_lines.assign(static_cast<size_t>(count), 0);
-            b->spell_generation = spell_generation;
-        }
-        const sptr_t first = e.send(SCI_DOCLINEFROMVISIBLE, e.send(SCI_GETFIRSTVISIBLELINE));
-        const sptr_t last = std::min<sptr_t>(count - 1, first + e.send(SCI_LINESONSCREEN) + 2);
-        e.send(SCI_COLOURISE, 0, e.send(SCI_GETLINEENDPOSITION, last));
-        // Environments whose contents are code rather than prose.
-        static const char *const code_envs[] = {"minted", "comment", "Verbatim", "tikzpicture", "lstlisting",
-                                                "verbatim", "alltt", "filecontents", "luacode", "pycode"};
-        auto env_change = [&](const std::string &text, bool &inside) {
-            for (const char *env : code_envs) {
-                if (text.find(std::string("\\begin{") + env + "}") != std::string::npos) inside = true;
-                if (text.find(std::string("\\end{") + env + "}") != std::string::npos) inside = false;
-            }
-        };
-        auto line_text = [&](sptr_t l) {
-            const sptr_t s = e.send(SCI_POSITIONFROMLINE, l), t = e.send(SCI_GETLINEENDPOSITION, l);
-            std::string text(static_cast<size_t>(t - s), '\0');
-            if (t > s) std::memcpy(text.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, s, t - s)), text.size());
-            return text;
-        };
-        bool inside = false;
-        for (sptr_t l = std::max<sptr_t>(0, first - 300); l < first; ++l) env_change(line_text(l), inside);
-        e.send(SCI_SETINDICATORCURRENT, spell_indicator);
-        for (sptr_t l = first; l <= last; ++l) {
-            const std::string text = line_text(l);
-            const bool was_inside = inside;
-            env_change(text, inside);
-            const uint64_t hash = (std::hash<std::string>{}(text) ^ (was_inside ? 0x9e3779b97f4a7c15ull : 0)) | 1;
-            if (b->spell_lines[l] == hash) continue;
-            if (g_get_monotonic_time() - t0 > kSpellBudgetUs) {
-                more = true;
-                break;
-            }
-            ++checked;
-            const sptr_t s = e.send(SCI_POSITIONFROMLINE, l);
-            e.send(SCI_INDICATORCLEARRANGE, s, static_cast<sptr_t>(text.size()));
-            b->spell_lines[l] = hash;
-            if (was_inside && inside) continue;
-            std::vector<bool> skip(text.size(), false);
-            for (size_t i = 0; i < text.size(); ++i) {
-                const int style = static_cast<int>(e.send(SCI_GETSTYLEINDEXAT, s + static_cast<sptr_t>(i)));
-                skip[i] = style == SCE_L_MATH || style == SCE_L_MATH2 || style == SCE_L_COMMENT ||
-                          style == SCE_L_COMMENT2 || style == SCE_L_VERBATIM || style == SCE_L_COMMAND ||
-                          style == SCE_L_TAG || style == SCE_L_TAG2 ||
-                          (style >= ink_first && style < ink_end && style != ink_emphasis &&
-                           !(style == ink_mark && std::strchr("{}[]", text[i])));
-            }
-            for (const auto &w : tex::prose_words(text, skip)) {
-                if (speller->check(std::string_view(text).substr(w.start, w.length))) continue;
-                e.send(SCI_INDICATORFILLRANGE, s + static_cast<sptr_t>(w.start), static_cast<sptr_t>(w.length));
-                ++marked;
-            }
-        }
-    }
-    if (trace && checked)
-        std::fprintf(stderr, "spell lines=%zu marked=%zu us=%ld\n", checked, marked, long(g_get_monotonic_time() - t0));
-    if (more) schedule_spell(10);
-}
-
-void Window::spell_suggest() {
-    Group &g = current();
-    Buffer *b = g.shown;
-    Editor &e = g.view->edit;
-    const sptr_t caret = e.send(SCI_GETCURRENTPOS);
-    sptr_t at = caret;
-    if (!e.send(SCI_INDICATORVALUEAT, spell_indicator, at) && at > 0 && e.send(SCI_INDICATORVALUEAT, spell_indicator, at - 1))
-        --at;
-    if (!b || !e.send(SCI_INDICATORVALUEAT, spell_indicator, at)) {
-        message("No spelling problem at the caret.");
-        return;
-    }
-    const sptr_t start = e.send(SCI_INDICATORSTART, spell_indicator, at);
-    const sptr_t end = e.send(SCI_INDICATOREND, spell_indicator, at);
-    std::string word(static_cast<size_t>(end - start), '\0');
-    std::memcpy(word.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, start, end - start)), word.size());
-    Speller *speller = speller_for(b);
-    if (!speller) return;
-    spell_target = {b->serial, start, end, word};
-    spell_choices = speller->suggest(word);
-    std::string list;
-    for (const auto &s : spell_choices) list += s + "\n";
-    list += "Add \"" + word + "\" to the dictionary\nIgnore \"" + word + "\"";
-    e.send(SCI_AUTOCSETSEPARATOR, '\n');
-    e.send(SCI_AUTOCSETORDER, SC_ORDER_CUSTOM);
-    e.send(SCI_AUTOCSETMAXHEIGHT, 10);
-    e.send(SCI_GOTOPOS, start);
-    e.send(SCI_USERLISTSHOW, kSpellList, reinterpret_cast<sptr_t>(list.c_str()));
-    if (trace) std::fprintf(stderr, "spell suggest word=%s count=%zu\n", word.c_str(), spell_choices.size());
-}
-
-void Window::spell_selected(Group &g, const SCNotification *n) {
-    if (n->listType != kSpellList || !n->text) return;
-    Buffer *b = g.shown;
-    if (!b || b->serial != spell_target.serial) return;
-    Editor &e = g.view->edit;
-    const std::string choice = n->text;
-    const std::string &word = spell_target.word;
-    if (choice.starts_with("Add \"")) {
-        std::error_code ec;
-        fs::create_directories(config_dir, ec);
-        std::ofstream out(config_dir / "dictionary.txt", std::ios::app);
-        out << word << "\n";
-        for (auto &[lang, s] : spellers)
-            if (s) s->accept(word);
-        ++spell_generation;
-        message("Added \"" + word + "\" to " + display_path(config_dir / "dictionary.txt") + ".");
-    } else if (choice.starts_with("Ignore \"")) {
-        for (auto &[lang, s] : spellers)
-            if (s) s->accept(word);
-        ++spell_generation;
-    } else {
-        // The word must still be where it was.
-        const sptr_t len = spell_target.end - spell_target.start;
-        std::string now(static_cast<size_t>(std::max<sptr_t>(0, len)), '\0');
-        if (len > 0 && spell_target.end <= e.send(SCI_GETLENGTH))
-            std::memcpy(now.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, spell_target.start, len)), now.size());
-        if (now != word) return;
-        e.send(SCI_SETTARGETRANGE, spell_target.start, spell_target.end);
-        e.send(SCI_REPLACETARGET, choice.size(), reinterpret_cast<sptr_t>(choice.data()));
-        e.send(SCI_GOTOPOS, spell_target.start + static_cast<sptr_t>(choice.size()));
-    }
-    schedule_spell(1);
-}
-
 // ── Buffers ─────────────────────────────────────────────────────────────
 
 void Window::latex_loaded(Buffer *b) {
     if (b->lang != Language::LaTeX && b->lang != Language::BibTeX) return;
     latex_mark(b);
-    if (b->lang == Language::LaTeX) schedule_spell(50);
 }
 
 void Window::latex_saved(Buffer *b) {

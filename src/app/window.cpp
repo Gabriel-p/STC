@@ -4,6 +4,7 @@
 #include "theme.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <climits>
 #include <cstdio>
 #include <set>
@@ -85,9 +86,6 @@ const char *css = R"(
   #completion frame {border:1px solid @strip;}
   #completion treeview {background:@chrome; color:@ink;}
   #completion treeview:selected {background:@strip; color:@white;}
-  #menubar {background:@chrome; color:@soft; border-bottom:1px solid @line; padding:0 4px; box-shadow:none;}
-  #menubar > menuitem {padding:4px 9px; color:@soft;}
-  #menubar > menuitem:hover {background:@strip; color:@white;}
   menu, .menu, .context-menu {background:@chrome; color:@ink; border:1px solid @strip; padding:4px 0;}
   menu menuitem {padding:4px 12px; min-height:20px; color:@ink; background:none; text-shadow:none;}
   menu menuitem label, menu menuitem accellabel {color:@ink; text-shadow:none;}
@@ -105,9 +103,13 @@ const char *css = R"(
   menu arrow {color:@faint;}
   menu .accel, menu label.accel, menu menuitem label.accel {color:@faint;}
   menu menuitem:hover > box > label.accel {color:@soft;}
-  #gear {color:@grey; background:none; border:none; box-shadow:none; padding:0 4px; margin:-3px 0 -3px -8px;
+  #gear, #side-button {color:@grey; background:none; border:none; box-shadow:none; padding:0 4px; margin:-3px 0;
       min-height:20px; min-width:20px; -gtk-icon-shadow:none;}
-  #gear:hover {color:@white; background:@hover;}
+  #gear {margin-left:-8px;}
+  #gear:hover, #side-button:hover {color:@white; background:@hover;}
+  #branch label, #branch {color:@grey;}
+  #branch:hover label, #branch:hover {color:@white;}
+  #branch #branch-count {border:1px solid @dim; border-radius:4px; padding:0 5px; margin:-3px 0; font-size:90%;}
   #minimap {border-left:1px solid @line_soft;}
   #hover {background:@chrome; border:1px solid @strip; border-radius:4px; box-shadow:0 4px 14px rgba(0,0,0,0.4);}
   #hover-text {padding:9px 12px;}
@@ -198,6 +200,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     if (trace) std::fprintf(stderr, "gtk_us=%ld\n", long(g_get_monotonic_time() - process_started));
     config_dir = env_dir("STC_CONFIG_DIR", g_get_user_config_dir());
     state_dir = env_dir("STC_STATE_DIR", g_get_user_state_dir());
+    if (const std::string note = rename_settings(); !note.empty()) startup_notes.push_back(note);
     if (const std::string note = Keymap::move_into_settings(config_dir); !note.empty()) startup_notes.push_back(note);
     if (const std::string note = split_settings(); !note.empty()) startup_notes.push_back(note);
     session_enabled = !new_instance;
@@ -218,8 +221,6 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
 
     auto *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(window), outer);
-    build_menu();
-    gtk_box_pack_start(GTK_BOX(outer), menubar, false, false, 0);
     overlay = gtk_overlay_new();
     gtk_box_pack_start(GTK_BOX(outer), overlay, true, true, 0);
     file_drop_target(overlay);
@@ -243,6 +244,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
         if (w->util_buffer && n->nmhdr.code == SCN_MODIFIED &&
             (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT))) {
             ++w->util_buffer->revision;
+            w->schedule_spell(400);
             w->shift_places(w->util_buffer, n);
             if (w->util_buffer->workspace) w->lsp_record(w->util_buffer, w->util, n);
             else w->shift_positions(w->util_buffer, n);
@@ -256,7 +258,8 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     auto *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 17);
     gtk_widget_set_name(bottom, "bottom");
     gtk_box_pack_start(GTK_BOX(body), bottom, false, false, 0);
-    // The settings button, at the bottom left as in T3 Code and VS Code.
+    // The menu button, at the bottom left as in T3 Code and VS Code, and one
+    // for the side bar beside it, as in Sublime.
     // Drawn, not an icon or a glyph: the icon theme and its SVG cost the first
     // frame about 30 ms, and a symbol font about 5 ms.
     gear = gtk_button_new();
@@ -284,11 +287,37 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
         return false;
     }), nullptr);
     gtk_widget_set_name(gear, "gear");
-    gtk_widget_set_tooltip_text(gear, "Settings and view");
+    gtk_widget_set_tooltip_text(gear, "Menu (F10)");
     gtk_widget_set_focus_on_click(gear, false);
     gtk_button_set_relief(GTK_BUTTON(gear), GTK_RELIEF_NONE);
-    gtk_box_pack_start(GTK_BOX(bottom), gear, false, false, 0);
     g_signal_connect(gear, "clicked", callback([](GtkButton *, Window *w) { w->popup_gear(); }), this);
+    sidebar_button = gtk_button_new();
+    auto *halves = gtk_drawing_area_new();
+    gtk_widget_set_size_request(halves, 16, 16);
+    gtk_container_add(GTK_CONTAINER(sidebar_button), halves);
+    g_signal_connect(halves, "draw", callback([](GtkWidget *w, cairo_t *cr, Window *win) -> gboolean {
+        GdkRGBA color;
+        gtk_style_context_get_color(gtk_widget_get_style_context(w), gtk_widget_get_state_flags(w), &color);
+        gdk_cairo_set_source_rgba(cr, &color);
+        const double x = std::floor(gtk_widget_get_allocated_width(w) / 2.0) - 7, y = std::floor(gtk_widget_get_allocated_height(w) / 2.0) - 6;
+        // A window with its side bar, filled while it is shown.
+        cairo_set_line_width(cr, 1.4);
+        cairo_rectangle(cr, x + 0.7, y + 0.7, 12.6, 10.6);
+        cairo_stroke(cr);
+        const double side = x + (win->sidebar_right ? 9 : 1.4);
+        if (gtk_widget_get_visible(win->sidebar)) cairo_rectangle(cr, side, y + 1.4, 3.6, 9.2);
+        else cairo_rectangle(cr, x + (win->sidebar_right ? 9 : 4), y + 1.4, 1, 9.2);
+        cairo_fill(cr);
+        return false;
+    }), this);
+    gtk_widget_set_name(sidebar_button, "side-button");
+    gtk_widget_set_focus_on_click(sidebar_button, false);
+    gtk_button_set_relief(GTK_BUTTON(sidebar_button), GTK_RELIEF_NONE);
+    g_signal_connect(sidebar_button, "clicked", callback([](GtkButton *, Window *w) { w->run_command("toggle_sidebar"); }), this);
+    auto *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_box_pack_start(GTK_BOX(buttons), gear, false, false, 0);
+    gtk_box_pack_start(GTK_BOX(buttons), sidebar_button, false, false, 0);
+    gtk_box_pack_start(GTK_BOX(bottom), buttons, false, false, 0);
     // A click on the name of the syntax lists the others.
     mode_button = gtk_event_box_new();
     gtk_event_box_set_visible_window(GTK_EVENT_BOX(mode_button), false);  // Else GTK misplaces its menu.
@@ -306,6 +335,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     gtk_widget_set_name(python_label, "pylabel");
     auto *python_text = gtk_label_new("");
     gtk_widget_show(python_text);
+    gtk_label_set_ellipsize(GTK_LABEL(python_text), PANGO_ELLIPSIZE_END);
     gtk_container_add(GTK_CONTAINER(python_label), python_text);
     gtk_widget_set_no_show_all(python_label, true);
     gtk_box_pack_start(GTK_BOX(bottom), python_label, false, false, 0);
@@ -317,6 +347,7 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     gtk_widget_set_name(latex_label, "pylabel");
     auto *latex_text = gtk_label_new("");
     gtk_widget_show(latex_text);
+    gtk_label_set_ellipsize(GTK_LABEL(latex_text), PANGO_ELLIPSIZE_END);
     gtk_container_add(GTK_CONTAINER(latex_label), latex_text);
     gtk_widget_set_no_show_all(latex_label, true);
     gtk_box_pack_start(GTK_BOX(bottom), latex_label, false, false, 0);
@@ -325,6 +356,18 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
         return true;
     }), this);
     status = label(bottom, "status", "Ctrl+Shift+P  Commands     Ctrl+P  Go to file", true);
+    build_branch(bottom);
+    spell_label = gtk_event_box_new();
+    gtk_widget_set_name(spell_label, "pylabel");
+    auto *spell_text = gtk_label_new("");
+    gtk_widget_show(spell_text);
+    gtk_container_add(GTK_CONTAINER(spell_label), spell_text);
+    gtk_widget_set_no_show_all(spell_label, true);
+    gtk_box_pack_start(GTK_BOX(bottom), spell_label, false, false, 0);
+    g_signal_connect(spell_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
+        if (ev->type == GDK_BUTTON_PRESS) w->next_misspelled(1);
+        return true;
+    }), this);
     indent_label = label(bottom, "indent", "");
     position = label(bottom, "position", "");
     encoding = label(bottom, "encoding", "UTF-8");
@@ -373,7 +416,6 @@ Window::Window(GtkApplication *application, bool with_files, bool new_instance, 
     apply_sidebar_font();
     place_sidebar();
     show_sidebar(!sidebar_hidden);
-    show_menu(menu_visible);
     show_minimaps(minimap_visible);
 
     if (trace) std::fprintf(stderr, "widgets_us=%ld\n", long(g_get_monotonic_time() - process_started));
@@ -420,7 +462,7 @@ Window::~Window() {
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &start_guard_timer,
                           &search_timer, &search_idle, &menu_fill_idle, &slot_leave, &slant_timer, &hover_watch, &name_timer,
-                          &line_scan_timer, &word_idle, &changes_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &alert_timer, &signature_timer, &detail_timer})
+                          &line_scan_timer, &word_idle, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -605,6 +647,9 @@ void Window::apply_settings() {
     followed.clear();
     follow_file();
     schedule_changes(false);
+    schedule_branch(true);
+    ++spell_generation;
+    schedule_spell(60);
     refresh();
 }
 
@@ -1194,7 +1239,8 @@ void Window::refresh() {
     Buffer *b = g.shown;
     if (b != status_shown) {
         schedule_python_status();
-        if (b && b->lang == Language::LaTeX) schedule_spell(60);
+        schedule_spell(60);
+        schedule_branch(false);
     }
     if (!b) {
         const Buffer *pending = active_buffer();
@@ -1225,6 +1271,12 @@ void Window::refresh() {
             + ", Col " + std::to_string(1 + g.view->edit.send(SCI_GETCOLUMN, pos)));
     set_text(encoding, charset_label(b->charset, b->bom));
     set_text(eol_label, b->eol == SC_EOL_CRLF ? "CRLF" : b->eol == SC_EOL_CR ? "CR" : "LF");
+}
+
+void set_shrinking(GtkWidget *label, const std::string &text, int least) {
+    if (text == gtk_label_get_text(GTK_LABEL(label))) return;
+    gtk_label_set_text(GTK_LABEL(label), text.c_str());
+    gtk_label_set_width_chars(GTK_LABEL(label), static_cast<int>(std::min<glong>(least, g_utf8_strlen(text.c_str(), -1))));
 }
 
 void Window::message(const std::string &text) {
@@ -1275,7 +1327,6 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) signature_soon(50);
         }
         if ((n->updated & SC_UPDATE_SELECTION) && g.shown && g.shown->repl) repl_guard(g.shown);
-        if ((n->updated & SC_UPDATE_V_SCROLL) && g.shown && g.shown->lang == Language::LaTeX) schedule_spell(120);
         break;
     case SCN_MODIFIED:
         minimap_changed(g, *n);
@@ -1301,7 +1352,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (b->user_settings || (b->lang == Language::Csv && !b->diagnostics.empty())) recheck_soon();
             if (b->workspace) lsp_record(b, view.edit, n);
             else if (!b->diagnostics.empty() || !b->fields.empty()) shift_positions(b, n);
-            if (b->lang == Language::LaTeX) schedule_spell(400);
+            schedule_spell(400);
             if (latex_fresh_shown && (b->lang == Language::LaTeX || b->lang == Language::BibTeX)) {
                 latex_fresh_shown = false;
                 schedule_python_status();  // The PDF is now stale.
@@ -1401,6 +1452,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             }, this, nullptr);
             schedule_menu_fill();
             schedule_changes(false);
+            schedule_branch(false);
             start_monitor();
             if (!track_queue.empty()) {
                 Buffer *any = nullptr;
@@ -1505,7 +1557,6 @@ bool Window::key(GdkEventKey *event) {
     if (focused && focused == current().view->edit.widget && mods == GDK_SHIFT_MASK &&
         event->keyval == GDK_KEY_ISO_Left_Tab && next_field(-1))
         return true;
-    if (event->keyval == GDK_KEY_F10) fill_menus(SIZE_MAX);  // GTK opens the menu bar next.
     // Like Sublime, typing into a group without tabs starts a new file there.
     if (focused && focused == current().view->edit.widget && current().tabs.empty() && !keymap.waiting()) {
         const guint k = event->keyval;

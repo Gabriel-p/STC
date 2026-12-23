@@ -529,7 +529,45 @@ def other_ways_in(v, home):
     print("other_ways_in: jumps from a PDF, two projects at once, Open Folder")
 
 
-TESTS = [other_ways_in, save_and_reopen, side_by_side, moved, outside_changes, damaged, save_as_again]
+def new_project(v, home):
+    """New Project opens an empty window beside this one, and Save Project As makes its file."""
+    configure(home)
+    folder = make(home, "work", {"a.py": "a = 1\n"})
+    other = make(home, "other", {"b.py": "b = 1\n"})
+    file = other / "fresh.project.stc"
+    with start(v, home, [folder, folder / "a.py"], "a.py (work) - STC", fresh=True) as app:
+        command(v, "new project")
+        app.wait("message Opening an empty window")
+        wait_for(lambda: shown(v, "untitled - STC"), lambda: "no new window:\n" + app.text()[-1500:], 10)
+        focus(v, "untitled - STC")
+        assert shown(v, "a.py (work) - STC")
+        sleep(0.5)
+        type_text(v, "first words")
+        command(v, "save project as")
+        dialog(v, "Save Project As", file)
+        wait_for(file.exists, "the project was not saved", 10)
+        wait_for(lambda: pid_of(v, file), "nobody has the project", 5)
+        pid = pid_of(v, file)
+        assert pid != app.process.pid and "\nformat=1\n" in file.read_text() and "work" not in file.read_text(), file.read_text()
+        focus(v, "(fresh) - STC")
+        v.key(CTRL, "q")
+        wait_for(lambda: gone(pid), "the new window stayed", 10)
+        # Its unsaved text is back with the project; the first window never changed.
+        with (home / "more").open("a") as log:
+            sp.Popen([APP, file], env=v.env, cwd=home, stderr=log)
+        focus(v, "(fresh) - STC")
+        sleep(0.4)
+        v.key(CTRL, "a")
+        v.key(CTRL, "c")
+        wait_for(lambda: app.clipboard() == b"first words", lambda: app.clipboard(), 5)
+        v.key(CTRL, "q")
+        focus(v, "a.py (work) - STC")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    print("new_project: an empty window of its own, saved as a project and opened again")
+
+
+TESTS = [new_project, other_ways_in, save_and_reopen, side_by_side, moved, outside_changes, damaged, save_as_again]
 
 
 def run():

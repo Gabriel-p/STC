@@ -10,10 +10,12 @@
 #include "io/journal.hpp"
 #include "project/projectfile.hpp"
 #include "project/fuzzy.hpp"
+#include "project/git.hpp"
 #include "project/index.hpp"
 #include "project/search.hpp"
 #include "tools/csv.hpp"
 #include "tools/pydef.hpp"
+#include "tools/prose.hpp"
 #include "tools/spell.hpp"
 
 #include <array>
@@ -68,7 +70,7 @@ struct Buffer {
     std::vector<std::function<void(bool ok)>> after_save;  // Run once the next save ends.
     std::string save_note;  // Added to the message of the next save.
     bool results = false;  // The Find Results buffer.
-    bool user_settings = false;  // settings.ini, checked while it is typed in.
+    bool user_settings = false;  // settings-user.ini, checked while it is typed in.
     // Python language services (python.cpp).
     PythonWorkspace *workspace = nullptr;  // Set while the servers track this buffer.
     int lsp_version = 0;
@@ -86,8 +88,13 @@ struct Buffer {
     bool table_chosen = false;  // By you, so the session keeps it.
     std::vector<std::string> table_names;  // Of the columns, as of this revision.
     size_t table_columns = 0, table_named = SIZE_MAX;
-    std::vector<uint64_t> spell_lines;  // Per line: a hash of the text as last checked, 0 if not.
+    // Spelling (spelling.cpp).
+    int misspelled = -1;       // Words, or -1 when it is not checked.
+    size_t spelled = SIZE_MAX;  // The revision checked, as what and with which words.
+    Language spelled_as = Language::Plain;
     uint64_t spell_generation = 0;
+    bool spell_busy = false;
+    std::string spell_language;  // From a comment in a LaTeX file.
     std::unique_ptr<Repl> repl;  // Set for a REPL tab (repl.cpp).
     // Recovery journal state.
     JournalMeta meta;     // For buffers restored from a journal.
@@ -474,15 +481,18 @@ struct Window {
     guint start_guard_timer = 0;
     int start_attempts = 0, start_settled = 0;
 
-    // settings.ini and the file with the defaults (preferences.cpp).
+    // settings-user.ini and the file with the defaults (preferences.cpp).
     fs::path settings_path() const;
     fs::path defaults_path() const;
     std::vector<IniProblem> read_settings(const std::string &text, Settings &into, Keymap &keys) const;
     void load_settings();
     std::vector<IniProblem> settings_problems;  // In the file, when it was last read.
     Stamp settings_stamp;
+    std::string rename_settings();
     std::string split_settings();
     void apply_new_settings();
+    bool has_setting(const std::string &section, const std::string &key) const;  // In the user's file.
+    bool change_setting(const std::string &section, const std::string &key, const std::string &value);
     bool settings_accepted(const BufferPtr &b);
     void mark_settings(Buffer *b, const std::vector<IniProblem> &problems);
     void recheck_soon();  // Marks what is wrong in the tab again once typing pauses.
@@ -493,7 +503,7 @@ struct Window {
     void open_settings(const char *section, sptr_t line = 0);
     void write_defaults();
     void settings_closed(Group &g);
-    Group *settings_pane = nullptr;  // Made to show settings.ini. Only compared.
+    Group *settings_pane = nullptr;  // Made to show settings-user.ini. Only compared.
 
     // Where the caret was (places.cpp).
     struct CaretPlace {
@@ -919,7 +929,7 @@ struct Window {
     std::map<std::string, std::string> latex_choices;  // "<file>|root", "<main>|engine", "<folder>|trusted".
     bool latex_state_loaded = false;
     GtkWidget *latex_label = nullptr;
-    guint latex_idle = 0, inverse_timer = 0, spell_timer = 0, latex_settle_timer = 0;
+    guint latex_idle = 0, inverse_timer = 0, latex_settle_timer = 0;
     std::map<fs::path, std::pair<std::string, std::vector<tex::BibEntry>>> bib_cache;  // By file, with a version stamp.
     bool completion_native = false;  // The completion list came from the LaTeX index.
     // Bottom panel, for the build output.
@@ -931,10 +941,6 @@ struct Window {
     size_t build_cursor = 0;
     bool step_build = false;  // "Next result" steps through build problems instead of Find Results.
     GFileMonitor *inverse_monitor = nullptr;
-    std::map<std::string, std::unique_ptr<Speller>> spellers;  // By language; null if unavailable.
-    uint64_t spell_generation = 1;  // Changes when the accepted words change.
-    SpellTarget spell_target;
-    std::vector<std::string> spell_choices;
     gint64 last_typed_us = 0;
     gint64 last_key_us = 0;  // Any key press in the window.
     bool dead_key = false;   // The last one was an accent waiting for its letter.
@@ -989,13 +995,49 @@ struct Window {
     void insert_snippet(Editor &e, Buffer *b, sptr_t start, sptr_t end, const std::string &snippet);
     bool next_field(int direction);
     void shift_positions(Buffer *b, const SCNotification *n);
-    Speller *speller_for(Buffer *b);
-    void schedule_spell(guint delay_ms);
-    void spell_visible();
-    void spell_suggest();
-    void spell_selected(Group &g, const SCNotification *n);
     void latex_loaded(Buffer *b);
     void latex_saved(Buffer *b);
+
+    // Spelling (spelling.cpp).
+    std::shared_ptr<Spelling> spelling;  // Made at the first check.
+    std::vector<fs::path> spell_folders;
+    uint64_t spell_generation = 1;  // Changes with the dictionaries and the accepted words.
+    bool spelling_off = false;      // Until STC restarts.
+    std::string spell_problem;
+    SpellTarget spell_target;
+    guint spell_timer = 0;
+    GtkWidget *spell_label = nullptr;
+    void start_spelling();
+    std::optional<prose::Kind> prose_kind(const Buffer *b) const;  // Nothing when it is not checked.
+    std::vector<std::string> spell_names(const Buffer *b) const;
+    void schedule_spell(guint delay_ms);
+    void spell_shown();
+    void spell_check(Buffer *b);
+    void mark_misspelled(Buffer *b, const std::vector<prose::Span> &words);
+    void show_misspelled();
+    void next_misspelled(int direction);
+    std::optional<std::pair<sptr_t, sptr_t>> misspelled_at(const Editor &e, sptr_t at) const;
+    void spell_suggest();
+    void spell_selected(Group &g, const SCNotification *n);
+    void toggle_spelling();
+    void choose_dictionaries();
+    void use_dictionaries(const std::vector<std::string> &names);
+    void add_dictionary();
+
+    // The git branch (branch.cpp).
+    GtkWidget *branch_box = nullptr, *branch_name = nullptr, *branch_count = nullptr;
+    git::Status branch_status;
+    fs::path branch_shown;  // The folder it was asked for.
+    bool branch_stale = true, branch_busy = false;
+    guint branch_timer = 0;
+    gint64 branch_after = 0;
+    void build_branch(GtkWidget *bar);
+    fs::path branch_folder();
+    void schedule_branch(bool stale);
+    void update_branch();
+    void show_branch(const git::Status &now, const fs::path &folder);
+    void open_git_program();
+    bool run_program(const char *setting, const std::string &command, const std::vector<std::pair<std::string, std::string>> &values, const fs::path &folder);
 
     // Tables (csv.cpp).
     void csv_setup(Editor &e, Buffer *b);
@@ -1028,16 +1070,14 @@ struct Window {
     void minimap_scroll_to(Group &g, double y, bool center);
     void show_minimaps(bool visible);
 
-    // Menu bar and the settings button (menu.cpp).
-    GtkWidget *menubar = nullptr, *gear = nullptr;
-    bool menu_visible = true;
+    // The menu behind the gear button (menu.cpp).
+    GtkWidget *main_menu = nullptr, *gear = nullptr, *sidebar_button = nullptr;
     void build_menu();
     std::vector<std::pair<GtkWidget *, std::function<void()>>> menu_fills;  // Menus still to fill.
     guint menu_fill_idle = 0;
     gint64 menu_fill_after = 0;
     void fill_menus(size_t most);
     void schedule_menu_fill();
-    void show_menu(bool visible);
     void popup_gear();
     void show_about();
     void tab_menu(Group &g, int index, GdkEventButton *event);
@@ -1085,5 +1125,9 @@ void fonts_ready();  // Waits until the bundled fonts are registered (main.cpp).
 template <typename F> GCallback callback(F f) {
     return reinterpret_cast<GCallback>(+f);
 }
+
+// The text of a label that ends in … when the window is narrow, down to a
+// number of characters.
+void set_shrinking(GtkWidget *label, const std::string &text, int least);
 
 }  // namespace stc

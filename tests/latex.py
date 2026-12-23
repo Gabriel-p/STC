@@ -109,7 +109,7 @@ def p95(values):
 
 def latex_settings(home, extra=""):
     configure(home)
-    (home / ".config/stc/settings.ini").write_text("[editor]\n[LaTeX]\n" + extra)
+    (home / ".config/stc/settings-user.ini").write_text("[editor]\n[LaTeX]\n" + extra)
 
 
 def fake_tool(path, body):
@@ -148,7 +148,7 @@ def latex_scenario(v, home):
             app.wait("latex status main.tex", timeout=10)
             # Spelling: teh is marked, and Ctrl+. offers the fix.
             wait_for(
-                lambda: any(int(n) >= 1 for n in re.findall(r"spell lines=\d+ marked=(\d+)", app.text())),
+                lambda: any(int(n) >= 1 for n in re.findall(r"spell chapter 01\.tex words=\d+ misspelled=(\d+)", app.text())),
                 lambda: "no spelling marks:\n" + app.text()[-2000:],
                 10,
             )
