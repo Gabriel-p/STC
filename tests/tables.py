@@ -225,14 +225,27 @@ def right_click(v, home):
         keys(v, ",6")
         wait_for(lambda: marks() == 0, lambda: marks())
         assert saved(v, app, f) == 'a,b,c\n1,2,3\n4,5,6\n6,"7,8",9\n9,10,11\n', f.read_text()
-        # The selected text of a plain file becomes its separator.
+        # Not in a text file, also if it is shown as a table.
+        guessed = home / "guess.txt"
+        guessed.write_text("a,b,c\n" + "1,2,3\n" * 9)
+        show(v, home, guessed)
+        app.wait("csv recognized comma")
+        app.wait("minimap group=0 guess.txt at")
+        menu("Escape", shown="editor menu\n")
+        # The selected text of a plain file becomes its separator, which makes it a table.
         show(v, home, note)
         app.wait("minimap group=0 note.txt at")
+        menu("Escape", shown="editor menu\n")
         v.key(CTRL, "Home")
         v.key("Right")
         v.key(SHIFT, "Right")
-        menu("Up", "Right", "Up", "Up", "Up", "Return")
+        v.key(CTRL, SHIFT, "p")
+        sleep(0.3)
+        keys(v, "use selected text as separator")
+        sleep(0.3)
+        v.key("Return")
         app.wait("mode CSV · #")
+        menu("Escape")
         # Elsewhere the menu has no commands for tables.
         (home / "a.py").write_text("x = 1\n")
         show(v, home, home / "a.py")

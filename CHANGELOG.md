@@ -2,6 +2,14 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.10-alpha · 23 December 2026
+
+- Fourteen more themes: Catppuccin (Mocha, Macchiato, Frappe and Latte), Dracula, Gruvbox Dark and Light, Monokai, Nord, One Dark and Light, Solarized Dark, and Tokyo Night and its light one. "UI: Select Theme" shows them. In the dark ones Markdown and `.txt` files keep a light page, in the colours of the theme's light relative.
+- "UI: Switch between Dark and Light Theme" stays within a family: from Gruvbox Dark it goes to Gruvbox Light.
+- A file opened from the file manager or a terminal while STC is closed opens in the project shown last, beside its tabs, as in Sublime Text. Before, it opened in a plain window. `stc --no-project` still does that.
+- With several panes, those that are not selected look so, as in Sublime Text: their tab bars are darker, the light pages of Markdown and `.txt` files are clearly darker, and dark pages are a trace lighter.
+- The right-click menu has CSV only in `.csv` files and their kin (`.tsv`, `.tab`, `.psv`, `.ecsv`), and in tabs that you turned into tables yourself. For other text files the commands are in Tools > CSV and in the palette.
+
 ## 0.7.9-alpha · 23 December 2026
 
 - Themes are files in `~/.config/stc/themes/`, which you can change, copy and add to. A change shows as soon as the file is saved.

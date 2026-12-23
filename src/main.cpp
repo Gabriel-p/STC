@@ -79,7 +79,8 @@ void usage() {
               "  A folder opens in the side bar, for Go to File and Find in Files.\n"
               "  A project opens in a window of its own, with its folders, tabs and layout.\n"
               "  A file opens in the STC window used last, in its selected pane, unless\n"
-              "  --new-instance is given. Without any, the project shown last opens.\n\n"
+              "  --new-instance is given. If STC is not open, the project shown last\n"
+              "  opens, with the file if there is one.\n\n"
               "  --new-instance  Start a separate process without restoring the session.\n"
               "  --new-project   The same, with an empty window for Save Project As.\n"
               "  --no-project    Use the window without a project, for files and at the start.\n"
@@ -303,6 +304,7 @@ int main(int argc, char **argv) {
     stc::start_fonts();  // Meanwhile the session bus may be asked for the window to use.
     stc::init_umask();
     Used window;
+    bool resume = false;  // Files, and no window to take them.
     if (project.empty() && kind == WindowKind::Session && args.size() > 1) {
         std::string file;
         long line = 0, column = 0;
@@ -314,14 +316,15 @@ int main(int argc, char **argv) {
             if (!in_project && last_project) window = used_last();
             project = !window.id.empty() || !last_project ? window.project
                                                           : stc::project_file::owner_of(stc::process::info().state_dir, path).value_or("").string();
+            resume = window.id.empty() && last_project && !in_project && project.empty();
         }
     }
-    // Without files the project shown last opens again, unless its window or
-    // the plain one is there.
+    // The project shown last opens again, unless the plain window is there or,
+    // without files, its own. Files open in it, as in Sublime Text.
     std::string gone;
     if (const auto last = stc::project_file::last(stc::process::info().state_dir);
-        last_project && !last.empty() && project.empty() && kind == WindowKind::Session && args.size() == 1 &&
-        stc::process::info().restarted_from.empty() && !running(stc::kAppId) && !running(stc::project_file::app_id(last))) {
+        last_project && !last.empty() && project.empty() && kind == WindowKind::Session && (args.size() == 1 || resume) &&
+        stc::process::info().restarted_from.empty() && !running(stc::kAppId) && (resume || !running(stc::project_file::app_id(last)))) {
         std::error_code ec;
         if (stc::project_file::problem(stc::project_file::read(last)).empty()) {
             project = last.string();

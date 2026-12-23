@@ -100,6 +100,7 @@ struct Buffer {
     // Tables (csv.cpp).
     csv::Dialect table;         // How it is written, once known.
     bool table_chosen = false;  // By you, so the session keeps it.
+    bool table_guessed = false;  // From the text of a file with another ending.
     std::vector<std::string> table_names;  // Of the columns, as of this revision.
     size_t table_columns = 0, table_named = SIZE_MAX;
     // Spelling (spelling.cpp).
@@ -192,6 +193,7 @@ struct Group {
     std::vector<std::unique_ptr<View>> views;
     View *view = nullptr;  // The visible view.
     GtkWidget *box = nullptr, *strip = nullptr, *scroller = nullptr, *stack = nullptr;
+    bool aside = false;             // Another pane is the selected one.
     GtkWidget *bar = nullptr;       // Tab bar: the scrolled tabs and the + button.
     GtkWidget *vbar = nullptr;      // Vertical scrollbar, right of the minimap.
     GtkAdjustment *vadj = nullptr;
@@ -408,6 +410,7 @@ struct Window {
     void set_theme(const std::string &name);
     void choose_theme();
     void edit_theme();
+    void mark_pane();  // Shows which pane is the selected one.
     void take_name();  // Of a separate window (projects.cpp).
     void note_used();
     void write_themes();

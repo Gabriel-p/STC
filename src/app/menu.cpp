@@ -450,9 +450,10 @@ void Window::show_about() {
         "under the MIT License (data/icons/LICENSE.txt).\n\n"
         "The colours for Markdown are from MarkdownEditing (github.com/SublimeText-Markdown/MarkdownEditing), "
         "under the MIT License (see THIRD_PARTY.txt).\n\n"
-        "The light theme is Solarized Light (ethanschoonover.com/solarized), Copyright 2011 Ethan Schoonover, "
-        "under the MIT License (see THIRD_PARTY.txt).\n\n"
-        "The dark theme has the colours of Mariana, by Sublime HQ Pty Ltd and Dmitri Voronianski.\n\n"
+        "The default theme has the colours of Mariana, by Sublime HQ Pty Ltd and Dmitri Voronianski. The others have "
+        "those of Solarized by Ethan Schoonover, Catppuccin, Dracula, Gruvbox by Pavel Pertsev, Monokai by Wimer "
+        "Hazenberg, Nord by Sven Greb, One by GitHub and Tokyo Night by Enkia, under the MIT License (see "
+        "THIRD_PARTY.txt).\n\n"
         "Parts of STC are modelled on Sublime Text, Rainbow CSV (github.com/mechatroner/sublime_rainbow_csv), Origami "
         "(github.com/SublimeText/Origami), pythonREPL (github.com/Gabriel-p/pythonREPL), LSP and LSP-ruff "
         "(github.com/sublimelsp) and fzf (github.com/junegunn/fzf). See THIRD_PARTY.txt.\n\n"
@@ -603,7 +604,10 @@ void Window::show_editor_menu(View &v, const GdkEvent *event, const std::string 
         top.add("Ignore \u201c" + text + "\u201d", [this, text] { accept_word(text, false); });
         top.rule();
     }
-    const bool table = v.buf && !v.buf->results && (v.buf->lang == Language::Csv || v.buf->lang == Language::Plain);
+    // Not in text files that only look like a table: the main menu and the
+    // palette have the commands for those.
+    const bool table = v.buf && !v.buf->results && v.buf->lang == Language::Csv &&
+                       (!v.buf->table_guessed || language_for(v.buf->path) == Language::Csv);
     gtk_widget_set_visible(tables, table);
     gtk_widget_set_visible(GTK_WIDGET(g_object_get_data(G_OBJECT(tables), "item")), table);
     refresh_menu_keys();

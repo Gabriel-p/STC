@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.7.9-alpha](https://img.shields.io/badge/version-0.7.9--alpha-3f9c8f)
+![Version 0.7.10-alpha](https://img.shields.io/badge/version-0.7.10--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -54,7 +54,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
 - **CSV and other tables** with a colour for each column, which you can line up, search for errors and query with SQL.
 - **Markdown and text files** on a light page of their own, and **reStructuredText**, with highlighted code blocks.
-- **Themes in plain files**, Mariana and Solarized Light to start with, that you can change or add to. The window shows each one while you choose.
+- **Sixteen themes**, among them Mariana, Catppuccin, Dracula, Gruvbox, Monokai, Nord, One Dark, Solarized and Tokyo Night, in plain files that you can change or add to. The window shows each one while you choose.
 
 ### Your work is safe
 
@@ -69,7 +69,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 </tr>
 <tr>
 <td width="50%"><img src="docs/images/markdown.png" alt="A Markdown file with headings, a table, a code block and a task list"><br><b>Markdown</b> with highlighted code, tables and task lists</td>
-<td width="50%"><img src="docs/images/light.png" alt="The Python file of the first picture in the light theme"><br><b>The light theme</b>, Solarized Light</td>
+<td width="50%"><img src="docs/images/light.png" alt="The Python file of the first picture in the light theme"><br><b>Themes</b>: this is Solarized Light, one of sixteen</td>
 </tr>
 </table>
 
@@ -156,7 +156,7 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is in alpha: the current release is 0.7.9-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
+STC is in alpha: the current release is 0.7.10-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
 Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 
@@ -164,7 +164,7 @@ Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but n
 
 **Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
 
-**Included.** The [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons), the colours of [Solarized](https://ethanschoonover.com/solarized/) by Ethan Schoonover in the light theme, those of Sublime Text's Mariana in the dark one, and those of [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing) for Markdown.
+**Included.** The [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons), the colours of [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing) for Markdown, and in the themes those of Sublime Text's Mariana, [Solarized](https://ethanschoonover.com/solarized/) by Ethan Schoonover, [Catppuccin](https://catppuccin.com), [Dracula](https://draculatheme.com), [Gruvbox](https://github.com/morhetz/gruvbox) by Pavel Pertsev, Monokai by Wimer Hazenberg, [Nord](https://www.nordtheme.com) by Sven Greb, One Dark and One Light from [Atom](https://github.com/atom/atom), and [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) by Enkia.
 
 **Modelled on.** Much of STC does what these projects do, written anew:
 

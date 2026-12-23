@@ -39,6 +39,11 @@ const char *css = R"(
   #tab:hover {background:@strip_hover; color:@white;}
   #tab-active {background:@accent; color:@on_accent; border-right-color:transparent;}
   #tab-current {background:@strip_current; color:@white; box-shadow: inset 0 -2px @blue;}
+  /* A pane that is not the selected one. */
+  #tabbar.aside, #tabbar.aside #tabs {background:@aside;}
+  #tabbar.aside #tab {border-right-color:@aside_line;}
+  #tabbar.aside #tab:hover, #tabbar.aside #newtab:hover {background:@aside_hover;}
+  #tabbar.aside #tab-current {background:@aside_current; border-right-color:@aside_line;}
   #tab.dirty {box-shadow: inset 0 -3px @orange;}
   #tab-active.dirty {box-shadow: inset 0 -3px @orange;}
   #tab-current.dirty {box-shadow: inset 0 -3px @orange;}
@@ -163,6 +168,10 @@ std::string style_sheet() {
         std::snprintf(line, sizeof line, "@define-color %s #%06x;\n", name, value);
         out += line;
     }
+    // Tab bars of the panes that are not selected are darker; on light ones less is seen as much.
+    const char *shade = t.light() ? "0.93" : "0.86";
+    for (const auto &[name, of] : {std::pair("aside", "strip"), {"aside_line", "strip_line"}, {"aside_hover", "strip_hover"}, {"aside_current", "strip_current"}})
+        out += std::string("@define-color ") + name + " shade(@" + of + "," + shade + ");\n";
     return out + "@define-color placeholder_text_color @faint;\n" + css;
 }
 
@@ -606,6 +615,25 @@ Group &Window::ensure_group(int index) {
         tab_drop_target(g->bar, *g, false);
         auto *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         gtk_box_pack_start(GTK_BOX(g->box), row, true, true, 0);
+        // Over the text, the minimap and the scroll bars of a pane that is not
+        // the selected one. Both ways of mixing give the page its other colour
+        // and leave text, which is far from the page's, nearly as it is. New
+        // colours for the styles would wrap a long file again on every change.
+        g_signal_connect_after(row, "draw", callback([](GtkWidget *w, cairo_t *cr, Group *grp) -> gboolean {
+            if (!grp->aside) return false;
+            const theme::Page &page = page_for(grp->view->paper);
+            const unsigned to = theme::unselected(page.back, theme::now.page.back);
+            const auto part = [&](int shift) {
+                const double was = page.back >> shift & 255, is = to >> shift & 255;
+                return page.light() ? is / std::max(was, 1.0) : (is - was) / std::max(255 - was, 1.0);
+            };
+            cairo_set_operator(cr, page.light() ? CAIRO_OPERATOR_MULTIPLY : CAIRO_OPERATOR_SCREEN);
+            cairo_set_source_rgb(cr, part(16), part(8), part(0));
+            cairo_rectangle(cr, 0, 0, gtk_widget_get_allocated_width(w), gtk_widget_get_allocated_height(w));
+            cairo_fill(cr);
+            cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+            return false;
+        }), g.get());
         g->stack = gtk_stack_new();
         gtk_box_pack_start(GTK_BOX(row), g->stack, true, true, 0);
         g->view = &add_view(*g);
@@ -652,8 +680,7 @@ Group &Window::ensure_group(int index) {
 void Window::focus_group(int index) {
     if (index >= columns || index < 0) return;
     focus = index;
-    for (auto &g : groups)
-        for (size_t i = 0; i < g->tabs.size(); ++i) update_tab(*g, static_cast<int>(i));
+    mark_pane();
     gtk_widget_grab_focus(groups[index]->view->edit.widget);
     title();
     refresh();
@@ -1087,8 +1114,7 @@ void Window::show(Group &g, int index) {
 void Window::select(Group &g, int index) {
     if (g.index != focus) {
         focus = g.index;
-        for (auto &other : groups)
-            for (size_t i = 0; i < other->tabs.size(); ++i) update_tab(*other, static_cast<int>(i));
+        mark_pane();
     }
     if (index != g.active || !g.shown) show(g, index);
     gtk_widget_grab_focus(g.view->edit.widget);
@@ -1179,6 +1205,21 @@ void Window::update_tab(Group &g, int index) {
     gchar *old = gtk_widget_get_tooltip_text(t.box);
     if (!old || tip != old) gtk_widget_set_tooltip_text(t.box, tip.c_str());
     g_free(old);
+}
+
+// The tabs of the selected pane have the full colours and those of the others
+// are darker. Their pages have another shade too, as in Sublime Text.
+void Window::mark_pane() {
+    for (auto &g : groups) {
+        auto *style = gtk_widget_get_style_context(g->bar);
+        const bool aside = g->index != focus && g->index < columns;
+        if (aside != std::exchange(g->aside, aside)) {
+            gtk_widget_queue_draw(g->box);
+            if (aside) gtk_style_context_add_class(style, "aside");
+            else gtk_style_context_remove_class(style, "aside");
+        }
+        for (size_t i = 0; i < g->tabs.size(); ++i) update_tab(*g, static_cast<int>(i));
+    }
 }
 
 void Window::update_tabs(Buffer *b) {
@@ -1607,8 +1648,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
     case SCN_FOCUSIN:
         if (focus != g.index && g.index < columns) {
             focus = g.index;
-            for (auto &other : groups)
-                for (size_t i = 0; i < other->tabs.size(); ++i) update_tab(*other, static_cast<int>(i));
+            mark_pane();
             title();
             refresh();
         }

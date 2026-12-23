@@ -188,6 +188,7 @@ void Window::csv_recognize(Buffer *b) {
     with_doc(b, [&](Editor &e) {
         if (auto d = csv::detect(e.text_head(kHead), e.send(SCI_GETLENGTH) > kHead, csv::Kind::other)) {
             b->table = *d;
+            b->table_guessed = true;
             b->lang = Language::Csv;
         }
     });

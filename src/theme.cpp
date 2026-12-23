@@ -121,9 +121,33 @@ const Supplied *supplied_as(const std::string &name) {
     return nullptr;
 }
 
+const Supplied &counterpart(const std::string &name, bool light) {
+    static constexpr const char *pairs[][2] = {{"Solarized Dark", "Solarized Light"}, {"Catppuccin Mocha", "Catppuccin Latte"},
+        {"Catppuccin Macchiato", "Catppuccin Latte"}, {"Catppuccin Frappe", "Catppuccin Latte"}, {"Gruvbox Dark", "Gruvbox Light"},
+        {"One Dark", "One Light"}, {"Tokyo Night", "Tokyo Night Light"}};
+    // Mariana is where Solarized Light goes back to, as it always was.
+    for (const auto &[dark, pale] : pairs)
+        if (name == (light ? pale : dark) && name != supplied[1].name) return *supplied_as(light ? dark : pale);
+    return supplied[light ? 0 : 1];
+}
+
+unsigned unselected(unsigned page, unsigned window) {
+    // Measured in Sublime Text 4 with its Default Dark theme. It mixes the page
+    // with a shade of the window's own, darker for light pages.
+    const auto channel = [&](int shift) {
+        const double p = page >> shift & 255, w = window >> shift & 255;
+        if (Page::bright(page)) return 0.85 * p + 0.12 * w;
+        const int low = std::min({page >> 16 & 255, page >> 8 & 255, page & 255}), high = std::max({page >> 16 & 255, page >> 8 & 255, page & 255});
+        return p + (low + high < 51 ? 0.04 : 0.0225) * (255 - p);
+    };
+    unsigned out = 0;
+    for (const int shift : {16, 8, 0}) out |= static_cast<unsigned>(channel(shift) + 0.5) << shift;
+    return out;
+}
+
 Palette read(const std::string &text, std::vector<IniProblem> &problems) {
-    for (const Supplied &s : supplied)
-        if (text == s.text) return base(&s != supplied);
+    for (const bool second : {false, true})
+        if (text == supplied[second].text) return base(second);
     Palette out = base(false);
     take(text, out, problems);
     if (!out.light()) return out;

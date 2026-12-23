@@ -38,7 +38,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.config/stc/settings-default.ini` | Opening the settings | Every setting with its explanation and the default keys, for reference. It opens read-only, and STC writes it anew, so changes to it are lost. |
 | `~/.config/stc/settings.ini.bak` | The first start of 0.7.2 | The settings file of 0.7.1 and before, as it was before STC reduced it to your changes |
 | `~/.config/stc/keymap.ini.bak` | The first start of 0.6.6 | The key bindings file of earlier versions, kept after its lines moved to `[keys]` in the settings |
-| `~/.config/stc/themes/` | Starting STC, and you | The [themes](#themes), a file each: the two of STC and your own |
+| `~/.config/stc/themes/` | Starting STC, and you | The [themes](#themes), a file each: those of STC and your own |
 | `~/.config/stc/dictionary.txt` | STC up to 0.7.8 | Words you added then, one per line. They still count; new ones go to `added_words` in the settings. |
 | `~/.config/stc/dictionaries/` | "Spelling: Add Dictionary…", or you | Your own [spelling dictionaries](#spelling), a `.dic` and an `.aff` file each |
 | `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files and the minimap are shown |
@@ -78,7 +78,7 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | Key | Default | Meaning |
 | --- | --- | --- |
 | **[editor]** | | |
-| `theme` | `Mariana` | Colours of the whole window: `Mariana`, `Solarized Light` or the name of a file in the [themes](#themes) folder. "UI: Select Theme" and `toggle_theme` write it. |
+| `theme` | `Mariana` | Colours of the whole window: the name of a file in the [themes](#themes) folder, without `.ini`. "UI: Select Theme" and `toggle_theme` write it. |
 | `font_face` | `DejaVu Sans Mono` | Per language. Editor font. STC brings DejaVu Sans Mono with it, for its own windows only; any installed font name works. |
 | `font_size` | `11` | Per language. Points, 6–72. |
 | `ruler` | `88` | Per language. Column of the vertical guide, 0 for none. |
@@ -167,10 +167,11 @@ The bottom of the window shows, from the right of the syntax: what the language 
 
 ## Themes
 
-A theme is a file of names and colours in `~/.config/stc/themes/`, called `NAME.ini`. STC puts its two there, `Mariana.ini` and `Solarized Light.ini`, with a comment on what each colour is for.
+A theme is a file of names and colours in `~/.config/stc/themes/`, called `NAME.ini`. STC puts its own there, with a comment on what each colour is for: `Mariana`, `Solarized Light`, `Solarized Dark`, `Catppuccin Mocha`, `Catppuccin Macchiato`, `Catppuccin Frappe`, `Catppuccin Latte`, `Dracula`, `Gruvbox Dark`, `Gruvbox Light`, `Monokai`, `Nord`, `One Dark`, `One Light`, `Tokyo Night` and `Tokyo Night Light`.
 
 - "UI: Select Theme", also under Preferences, lists them. The window shows the selected one; Enter keeps it and Escape goes back.
 - "UI: Edit Theme" opens the file of the theme in use. What you save shows at once in every window, and a line that is not a colour is underlined.
+- "UI: Switch between Dark and Light Theme" goes to the light or dark relative of the theme in use, such as from Gruvbox Dark to Gruvbox Light. Without one it goes to Mariana or Solarized Light.
 - For a theme of your own, copy a file under another name. It may have only the colours you want to change: the others are as in Mariana, or as in Solarized Light when `background` under `[page]` is light.
 
 ```ini
@@ -182,7 +183,7 @@ keyword=#ff9f80
 same_name=#7ee06b
 ```
 
-`[interface]` is the window around the text, `[signs]` problems and changed lines, `[page]` and `[code]` the text of most files, `[table]` the columns of a table, and `[markdown]` the page of Markdown and `.txt` files. A new version of STC brings its two files up to date unless you changed them. Delete one to have the original again.
+`[interface]` is the window around the text, `[signs]` problems and changed lines, `[page]` and `[code]` the text of most files, `[table]` the columns of a table, and `[markdown]` the page of Markdown and `.txt` files, which is light in the dark themes too: copy the colours of `[page]` there for a dark one. A new version of STC brings its files up to date unless you changed them. Delete one to have the original again.
 
 ## Spelling
 

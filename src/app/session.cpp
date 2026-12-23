@@ -340,11 +340,11 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
         g->active = -1;
         if (with_files && g->index == focus) {
             g->active = active;  // The requested file becomes active instead.
-            for (size_t i = 0; i < g->tabs.size(); ++i) update_tab(*g, static_cast<int>(i));
         } else if (active >= 0) {
             show(*g, active);
         }  // A pane without files stays empty.
     }
+    mark_pane();
     if (trace)
         std::fprintf(stderr, "session restored=%d recovered=%d missing=%d crashed=%d\n", restored, recovered,
                      missing, int(crashed));

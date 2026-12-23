@@ -179,8 +179,8 @@ std::string Settings::template_text(bool common_keys) {
 # [reStructuredText], [CSV] or [Plain text]. The keys are at the end, under [keys].
 
 [editor]
-# The colours of the whole window: Mariana, those of Sublime Text, Solarized
-# Light, or the name of a file of yours in the folder themes, beside this one.
+# The colours of the whole window: Mariana, those of Sublime Text, or the name
+# of another file in the folder themes, beside this one, such as Monokai.
 # "UI: Select Theme" lists them and shows each one.
 theme=Mariana
 # DejaVu Sans Mono comes with STC. Any installed font name works.

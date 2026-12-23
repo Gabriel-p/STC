@@ -170,11 +170,8 @@ void Window::layout_changed(bool quiet) {
         return G_SOURCE_REMOVE;
     }, this);
     if (focus >= columns) focus = columns - 1;
-    for (int i = 0; i < columns; ++i) {
-        Group &g = *groups[i];
-        for (size_t t = 0; t < g.tabs.size(); ++t) update_tab(g, static_cast<int>(t));
-        minimap_follow(g);
-    }
+    mark_pane();
+    for (int i = 0; i < columns; ++i) minimap_follow(*groups[i]);
     if (!quiet) gtk_widget_grab_focus(current().view->edit.widget);
     if (trace) std::fprintf(stderr, "layout %s groups=%d\n", layout_spec().c_str(), columns);
     update_menu_checks();

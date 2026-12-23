@@ -154,9 +154,28 @@ def panes(v, home):
         app.wait("layout h0.500(g0,g1) groups=2")
         sleep(0.3)
         display.wait_window(v, "a.py")  # The focus stays.
+        # The bar of the pane that is not selected is darker, and so are its tabs.
+        width, side = geometry(v, "a.py")[0], 240
+
+        def bars():
+            # What is left of the button for a new tab, in each.
+            row, middle = overview_row(v, 0, 5, width), (width + side) // 2
+            return row[middle - 60], row[width - 60]
+
+        full, aside = (0x4F, 0x56, 0x5E), (0x44, 0x4A, 0x51)
+        wait_for(lambda: near(bars()[0], full, 2) and near(bars()[1], aside, 4), bars, 5)
+
+        def pages():
+            row = overview_row(v, 0, 300, width)
+            return row[(width + side) // 2 - 100], row[width - 200]
+
+        # A light page is darker too, and a dark one is a trace lighter: here both are dark.
+        wait_for(lambda: near(pages()[0], (0x30, 0x38, 0x41), 1) and near(pages()[1], (0x35, 0x3C, 0x45), 1), pages, 5)
         v.key(CTRL, "k")
         v.key("Right")  # Go to the pane on the right, which exists.
         display.wait_window(v, "untitled")
+        wait_for(lambda: near(bars()[0], aside, 4) and near(bars()[1], full, 2), bars, 5)
+        wait_for(lambda: near(pages()[0], (0x35, 0x3C, 0x45), 1) and near(pages()[1], (0x30, 0x38, 0x41), 1), pages, 5)
         v.key(CTRL, "k")
         v.key("Left")
         display.wait_window(v, "a.py")
@@ -178,6 +197,7 @@ def panes(v, home):
         app.wait("layout h0.500(g0,g1) groups=2", count=2)
         command(v, "layout close pane")
         app.wait("layout g0 groups=1")
+        wait_for(lambda: near(bars()[0], full, 2), bars, 5)
         # The tabs joined the remaining pane; no file was carried into the new ones.
         assert app.text().count("new file group=") == 2, app.text()
         sleep(0.3)
@@ -213,6 +233,49 @@ def panes(v, home):
         type_text(v, "hi")
         app.wait("typed into empty group 0")
     print("panes: Origami new, go to and close pane, empty new tabs, tab bar menu and session restore, empty panes stay empty")
+
+
+def unselected_page(v, home):
+    """The page of a pane that is not selected has Sublime's other shade, also after typing in the other and a change of theme."""
+    configure(home, "theme=Mariana\n")
+    for name in ("a.md", "b.py"):
+        (home / name).write_text("x\n" * 60)
+    with start(v, home, [home / "a.md", home / "b.py"], "b.py", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, "k")
+        v.key(CTRL, ALT, "Right")
+        app.wait("layout h0.500(g0,g1) groups=2")
+        width, side = geometry(v, "b.py")[0], 240
+
+        def pages():
+            row = overview_row(v, 0, 300, width)
+            return row[(width + side) // 2 - 100], row[width - 200]
+
+        def are(left, right):
+            wait_for(lambda: near(pages()[0], left, 1) and near(pages()[1], right, 1), pages, 5)
+
+        are((0xCE, 0xCF, 0xD0), (0x30, 0x38, 0x41))
+        for _ in range(5):  # Painted again and again it stays the same.
+            type_text(v, "abc")
+            v.key("Page_Down")
+            v.move(400, 300)
+            v.scroll(400, 300, 1) if hasattr(v, "scroll") else v.click(400, 300, 5)
+            sleep(0.1)
+        are((0xCE, 0xCF, 0xD0), (0x30, 0x38, 0x41))
+        v.key(CTRL, "k")
+        v.key("Left")
+        are((0xEC, 0xEC, 0xEC), (0x35, 0x3C, 0x45))
+        ini = home / ".config/stc/settings-user.ini"
+        ini.write_text(ini.read_text().replace("theme=Mariana", "theme=Solarized Light"))
+        are((0xFD, 0xF6, 0xE3), (0xF5, 0xEF, 0xDC))
+        # With one pane left there is no other.
+        command(v, "layout close pane")
+        app.wait("layout g0 groups=1")
+        sleep(0.3)
+        assert near(pages()[1], (0xFD, 0xF6, 0xE3), 1), pages()
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    print("unselected_page: light, dark, scrolled, another theme and a single pane")
 
 
 def presets(v, home):
@@ -1672,6 +1735,7 @@ def themes(v, home):
     (proj / "a.py").write_text("def f(x):\n    return x\n")
     (proj / "b.md").write_text("# Title\n\nText.\n")
     ini = home / ".config/stc/settings-user.ini"
+    supplied = len(list((Path(__file__).parents[1] / "data/themes").glob("*.ini")))
     dark = {"text": (0x30, 0x38, 0x41), "side": (0x22, 0x26, 0x2A), "bar": (0x2E, 0x32, 0x38)}
     light = {"text": (0xFD, 0xF6, 0xE3), "side": (0xEE, 0xE8, 0xD5), "bar": (0xEE, 0xE8, 0xD5)}
 
@@ -1688,8 +1752,8 @@ def themes(v, home):
         assert "theme Mariana" in app.text()
         is_(dark)
         command(v, "ui: select theme")
-        app.wait("themes 2")
-        v.key("Down")
+        app.wait(f"themes {supplied}")
+        type_text(v, "solarized light")
         app.wait("theme Solarized Light")
         is_(light)
         v.key("Return")
@@ -1752,27 +1816,29 @@ def theme_files(v, home):
         wait_for(lambda: page() == colour, lambda: f"{page()} not {colour}", 5)
 
     with start(v, home, [home / "a.txt", home / "a.py"], "a.py", fresh=True) as app:
-        app.wait("theme written Solarized Light")
-        assert sorted(p.name for p in folder.iterdir()) == ["Mariana.ini", "Solarized Light.ini"]
-        source = Path(__file__).parents[1] / "data/themes"
-        assert all((folder / p.name).read_text() == p.read_text() for p in source.iterdir())
+        source = sorted((Path(__file__).parents[1] / "data/themes").iterdir())
+        for p in source:
+            app.wait(f"theme written {p.stem}")
+        assert sorted(p.name for p in folder.iterdir()) == [p.name for p in source]
+        assert all((folder / p.name).read_text() == p.read_text() for p in source)
         # A theme with only one colour of its own is as the one that is as dark.
         (folder / "Ink.ini").write_text("[page]\nbackground=#101820\n")
+        (folder / "Lime.ini").write_text("[page]\nbackground=#fdf6e3\n")
         sleep(0.4)
         command(v, "ui: select theme")
-        app.wait("themes 3")
+        app.wait(f"themes {len(source) + 2}")
         sleep(0.3)
-        is_(dark)  # The list opens at the theme in use, here the second.
+        is_(dark)  # The list opens at the theme in use.
+        v.key("Down")
+        is_((0x27, 0x28, 0x22))  # Monokai.
         v.key("Up")
-        is_((0x10, 0x18, 0x20))
-        v.key("Down")
-        v.key("Down")
+        v.key("Up")
         is_(light)
         v.key("Escape")
         is_(dark)
         assert "theme=" not in ini.read_text()
         command(v, "ui: select theme")
-        app.wait("themes 3", count=2)
+        app.wait(f"themes {len(source) + 2}", count=2)
         type_text(v, "ink")
         is_((0x10, 0x18, 0x20))
         v.key("Return")
@@ -1810,7 +1876,7 @@ def theme_files(v, home):
     print("theme_files: written, shown while choosing, followed, corrected and kept")
 
 
-TESTS = [open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

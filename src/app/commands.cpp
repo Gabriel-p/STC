@@ -395,7 +395,7 @@ void Window::register_commands() {
     add_command("select_theme", "UI: Select Theme", [this] { choose_theme(); });
     add_command("edit_theme", "UI: Edit Theme", [this] { edit_theme(); });
     add_command("toggle_theme", "UI: Switch between Dark and Light Theme", [this] {
-        set_theme(theme::supplied[theme::now.light() ? 0 : 1].name);
+        set_theme(theme::counterpart(settings.theme, theme::now.light()).name);
     });
     add_command("open_menu", "View: Open Menu", [this] { popup_gear(); });
     add_command("reveal_in_sidebar", "File: Reveal in Side Bar", [this, active] {

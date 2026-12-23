@@ -130,6 +130,7 @@ void Window::set_language(Buffer *b, Language lang) {
     if (b->reduced) return message("Highlighting is off for large files.");
     python_untrack(b);
     b->lang = lang;
+    b->table_guessed = false;
     if (lang != Language::Csv) b->table_chosen = false;
     if (!b->user_settings && !b->diagnostics.empty()) {  // They were about the text as something else.
         b->diagnostics.clear();

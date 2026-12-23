@@ -4,8 +4,8 @@
 #include <vector>
 
 // STC's colours. Every colour in STC comes from the theme that is shown: a file
-// of names and colours in the themes folder, or one of the two that come with
-// STC, which are data/themes in the source and part of the program.
+// of names and colours in the themes folder, or one of those that come with STC,
+// which are data/themes in the source and part of the program.
 namespace stc {
 struct IniProblem;
 }
@@ -73,21 +73,31 @@ struct Palette {
     bool light() const { return page.light(); }
 };
 
-// The themes that come with STC: the first is the default.
+// The themes that come with STC. The first is the default, and it and the second
+// complete the files that leave colours out.
 struct Supplied {
     const char *name, *text;
 };
-extern const Supplied supplied[2];
+extern const Supplied supplied[16];
 // The one with a name, also by the names of 0.7.8 and before, dark and light. Or null.
 const Supplied *supplied_as(const std::string &name);
 
+// The one that "Switch between Dark and Light" goes to from a theme: the other of
+// its family, such as Gruvbox Light for Gruvbox Dark, or one of the first two.
+const Supplied &counterpart(const std::string &name, bool light);
+
 // The colours in the text of a theme file. What it does not say, or says
-// wrongly, is as in the supplied theme that is as light.
+// wrongly, is as in Mariana or Solarized Light, whichever is as light.
 Palette read(const std::string &text, std::vector<IniProblem> &problems);
 
 // The theme shown. Window::apply_theme changes it, on the main thread, where
 // everything is drawn.
 inline Palette now{};
+
+// What a page looks like in a pane that is not the selected one: as in Sublime
+// Text, light pages are darker, more so in a dark window, and dark ones a
+// trace lighter. `window` is the page of code.
+unsigned unselected(unsigned page, unsigned window);
 
 // The hex text of a colour, for Pango markup and cell properties.
 struct Hex {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(stc VERSION 0.7.9 LANGUAGES C CXX)
+project(stc VERSION 0.7.10 LANGUAGES C CXX)
 set(STC_STAGE "-alpha")  # Follows the number in --version; empty for a stable release.
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,10 +40,16 @@ target_include_directories(engine PUBLIC ${sci}/include ${lex}/include ${lex}/le
 target_compile_definitions(engine PUBLIC GTK)
 target_link_libraries(engine PUBLIC desktop)
 # The themes are part of the program, which writes them to the settings folder.
-set(theme_files "${PROJECT_SOURCE_DIR}/data/themes/Mariana.ini" "${PROJECT_SOURCE_DIR}/data/themes/Solarized Light.ini")
+# The first two complete the files that leave colours out.
+set(themes "Mariana" "Solarized Light" "Solarized Dark" "Catppuccin Mocha" "Catppuccin Macchiato" "Catppuccin Frappe" "Catppuccin Latte"
+  "Dracula" "Gruvbox Dark" "Gruvbox Light" "Monokai" "Nord" "One Dark" "One Light" "Tokyo Night" "Tokyo Night Light")
+list(TRANSFORM themes PREPEND "${PROJECT_SOURCE_DIR}/data/themes/" OUTPUT_VARIABLE theme_files)
+list(TRANSFORM theme_files APPEND ".ini")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${theme_files})
-file(READ "${PROJECT_SOURCE_DIR}/data/themes/Mariana.ini" mariana)
-file(READ "${PROJECT_SOURCE_DIR}/data/themes/Solarized Light.ini" solarized)
+foreach(name IN LISTS themes)
+  file(READ "${PROJECT_SOURCE_DIR}/data/themes/${name}.ini" text)
+  string(APPEND theme_texts "    {\"${name}\", R\"theme(${text})theme\"},\n")
+endforeach()
 configure_file(src/themes.cpp.in themes.cpp @ONLY)
 add_executable(stc src/main.cpp src/theme.cpp ${CMAKE_CURRENT_BINARY_DIR}/themes.cpp src/app/process.cpp src/app/lifecycle.cpp
   src/app/window.cpp src/app/files.cpp src/app/session.cpp src/app/commands.cpp

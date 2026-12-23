@@ -663,9 +663,23 @@ def opened_last(v, home):
         sleep(0.3)
         v.key(CTRL, "q")
         wait_for(lambda: not shown(v, "untitled - STC"), "the plain window stayed", 10)
+    # A file from the file manager opens in the project shown last, among its tabs.
+    last.write_text(str(away / file.name) + "\n")
+    with start(v, home, [note], "notes.txt (keep) - STC") as app:
+        app.wait("load notes.txt")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    text = (away / file.name).read_text()
+    assert "/a.py\n" in text and "notes.txt\n" in text, text
+    # Not if the project is gone, which is said.
+    last.write_text(str(home / "gone.project.stc") + "\n")
+    with start(v, home, [note], "notes.txt - STC") as app:
+        app.wait("gone.project.stc, the project shown last, cannot be opened.")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
     # A plain window with a file takes the project's place.
     last.write_text(str(away / file.name) + "\n")
-    with start(v, home, [note], "notes.txt - STC") as app:
+    with start(v, home, ["--no-project", note], "notes.txt - STC") as app:
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
     with start(v, home, title="notes.txt - STC") as app:

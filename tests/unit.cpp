@@ -1670,7 +1670,7 @@ void test_themes() {
     const theme::Palette dark = theme::read(theme::supplied[0].text, problems), light = theme::read(theme::supplied[1].text, problems);
     CHECK(problems.empty() && !dark.light() && light.light() && dark.paper.light());
     CHECK(dark.page.back == 0x303841 && dark.keyword == 0xc695c6 && light.page.back == 0xfdf6e3 && light.same != light.ink);
-    // Both files name every colour: without any one line, another theme shows through.
+    // Every file names every colour: without any one line, another theme shows through.
     for (const auto &own : theme::supplied) {
         const auto lines = ini_lines(own.text);
         size_t colours = 0;
@@ -1678,6 +1678,20 @@ void test_themes() {
         CHECK(colours == ini_lines(theme::supplied[0].text).size() - std::count_if(lines.begin(), lines.end(), [](const auto &l) { return l.comment || l.head || l.blank; }));
         CHECK(colours >= 120);
     }
+    // Each supplied theme is itself, and is what its name says.
+    for (const auto &own : theme::supplied) {
+        const theme::Palette shown = theme::read(own.text, problems);
+        const std::string name = own.name;
+        CHECK(problems.empty() && theme::supplied_as(name) == &own && shown.paper.light());
+        CHECK(shown.light() == (name.ends_with("Light") || name.ends_with("Latte")));
+        for (const auto &other : theme::supplied) CHECK((&own == &other) == (shown == theme::read(other.text, problems)));
+        // The other of its family, on the other side of light.
+        const theme::Supplied &pair = theme::counterpart(name, shown.light());
+        CHECK(theme::read(pair.text, problems).light() != shown.light());
+    }
+    CHECK(theme::counterpart("Gruvbox Dark", false).name == std::string("Gruvbox Light") && theme::counterpart("Gruvbox Light", true).name == std::string("Gruvbox Dark"));
+    CHECK(theme::counterpart("Catppuccin Latte", true).name == std::string("Catppuccin Mocha") && theme::counterpart("Solarized Light", true).name == std::string("Mariana"));
+    CHECK(theme::counterpart("Nord", false).name == std::string("Solarized Light") && theme::counterpart("Mine", true).name == std::string("Mariana"));
     // What a file leaves out is as in the theme that is as light.
     theme::Palette mine = theme::read("[page]\nbackground = #101010\n[code]\nkeyword=#ABC\n", problems);
     theme::Palette want = dark;
@@ -1695,6 +1709,17 @@ void test_themes() {
                  "3 caret must be a colour such as #6699cc, not “#12345”\n4 This is not a colour: write name=#rrggbb\n"
                  "5 [page] has no colour words\n6 There is no section [colours] in a theme\n");
     CHECK(theme::supplied_as("Mariana") == theme::supplied && theme::supplied_as("light") == theme::supplied + 1 && !theme::supplied_as("Mine"));
+}
+
+void test_unselected() {
+    // As Sublime Text draws them: a page, that of code, and the page in a pane that is not selected.
+    const unsigned seen[][3] = {{0xececec, 0x303841, 0xcecfd0}, {0xfdf6e3, 0x303841, 0xddd8c9}, {0xfdf6e3, 0xfdf6e3, 0xf5efdc}, {0x303841, 0x303841, 0x353c45},
+        {0x1e1e2e, 0x1e1e2e, 0x232333}, {0x101010, 0x101010, 0x1a1a1a}, {0x272822, 0x272822, 0x2c2d27}, {0x282a36, 0x282a36, 0x2d2f3b},
+        {0x2e3440, 0x2e3440, 0x333944}, {0x002b36, 0x002b36, 0x06303b}};
+    for (const auto &[page, window, want] : seen) {
+        const unsigned got = theme::unselected(page, window);
+        for (const int shift : {16, 8, 0}) CHECK(std::abs(int(got >> shift & 255) - int(want >> shift & 255)) <= 1);
+    }
 }
 
 void test_addresses() {
@@ -1910,6 +1935,7 @@ int main() {
     test_csv();
     test_settings();
     test_themes();
+    test_unselected();
     test_addresses();
     test_words();
     test_project_file(dir);

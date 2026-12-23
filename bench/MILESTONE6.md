@@ -633,3 +633,25 @@ Measured on 23 December 2026 in alternation with the 0.7.8-alpha release `cfaaf4
 For launch, over 100 pairs, the median of the paired differences was 0.6 ms to the first frame and 0.2 ms to the first edit. The same measurement with two copies of 0.7.8 gave 1.8 and 0.5 ms, so the two versions cannot be told apart. The computer was in use meanwhile.
 
 All suites and the Wayland tests passed on `025d12077666`. The released binary `adc23462914d` differs from it in the text of the About dialog, about the license of the line comparison; the unit checks and the test of that dialog ran on it. An AddressSanitizer build ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors, and after the last changes the settings, projects, branch, window, workflow and spelling suites again. The tests with limits of time that such a slow build does not meet missed them there: large spelling, REPL output and searching while the index is built.
+
+## 0.7.10 More themes, the project shown last for files, and the other panes in another shade
+
+Requests from daily use: popular themes, files from the file manager in the last project also when STC is closed, a sign of which pane is selected, and no CSV commands in the right-click menu of `.txt` files.
+
+A launch with a file that finds no window opened the plain one. It opens the project shown last now, as a launch without files does since 0.7.5. The fourteen new themes take their colours from the palettes the projects publish. The colours STC needs beyond those, such as the parts of the side bar and the tabs, are mixed from them and moved, where needed, until text on them can be read. Each theme was looked at with Python and Markdown side by side.
+
+Sublime Text shades the pages of panes that are not selected (`inactive_sheet_dimming`). A private copy of it with the Default Dark theme was measured with ten pairs of page and window colours; STC gives the same colours within one step of 255 in each channel, which the unit checks keep. The shade is laid over the pane when it is drawn, so selecting another pane does not lay out or wrap its file again.
+
+Measured on 23 December 2026 in alternation with the 0.7.9-alpha release `adc23462914d`; typing, tab switches and launch are of 0.7.10 `3f3aeb97a7da`, and opening of `a4ccb8b7fba4`, from before the shade of the pages. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.10 p50 | 0.7.10 p95 | 0.7.9 p50 | 0.7.9 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.54–16.62 | 17.25–17.63 | 16.59–16.60 | 17.33–17.37 |
+| LaTeX edit | 1000 per run, 2 runs | 16.33–16.60 | 17.40–17.74 | 16.59–16.60 | 17.26–17.35 |
+| Tab switch, every 40 ms | 100 per run, 2 runs | 14.6–15.0 | 15.7–18.0 | 14.8–14.9 | 16.8–17.2 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 139.2–140.5 | 156.2–157.5 | 140.0–141.1 | 156.5–156.6 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 139.5–141.8 | 157.2–157.3 | 141.1–141.5 | 158.0–158.3 |
+
+For launch, over 40 pairs, the median of the paired differences was -1.6 ms to the first frame and -1.8 ms to the first edit, which is within the noise of that measurement.
+
+All suites and the Wayland tests passed on `3f3aeb97a7da`. An AddressSanitizer build ran the window, projects, tables, workflow and settings suites without memory errors.
