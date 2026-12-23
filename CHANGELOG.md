@@ -2,6 +2,15 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.6-alpha · 23 December 2026
+
+- Resting the pointer on a problem shows its fixes as links, such as Ruff's "Organize imports" and "Disable for this line". A click makes the change, and Ctrl+Z undoes it in one step.
+- STC checks for key bindings that conflict. In your settings, a line whose keys another command has is underlined in orange, and a message says which command loses them. You can still save it. The menus and the command palette no longer show keys that another command took.
+- The settings window has the minimap, and it closes with the last window of the editor. It asks first if your changes are not saved.
+- The button for the side bar is now at the bottom left and the gear to its right. With the side bar on the right, the gear is at the left and the button at the right end.
+- Fixed: the scroll bar of the side bar covered part of the marks of changed files.
+- Fixed: the marks beside changed lines could split one rewritten paragraph into many small pieces. They now follow `git diff`, as Sublime Text's do.
+
 ## 0.7.5-alpha · 23 December 2026
 
 - The settings open in one window of their own, with the defaults on the left and your file on the right, without a side bar. What you save there holds in every open window at once. `stc --settings` opens it too.

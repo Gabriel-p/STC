@@ -107,8 +107,8 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
     auto *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_name(text, "hover-text");
     gtk_container_add(GTK_CONTAINER(scroller), text);
-    if (!card.problems.empty())
-        gtk_box_pack_start(GTK_BOX(text), card_label(escape_markup(card.problems), "hover-problem"), false, false, 0);
+    if (!card.problems.text.empty())
+        gtk_box_pack_start(GTK_BOX(text), card_label(escape_markup(card.problems.text), "hover-problem"), false, false, 0);
 
     const uint64_t serial = b->serial;
     const int group = g.index;
@@ -140,6 +140,24 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
                 return true;
             }), action, [](gpointer d, GClosure *) { delete static_cast<std::function<void()> *>(d); }, GConnectFlags(0));
     };
+    auto button = [&](GtkWidget *row, const std::string &title, const std::string &tip, std::function<void()> run) {
+        auto *w = gtk_button_new_with_label(title.c_str());
+        gtk_widget_set_name(w, "hover-link");
+        gtk_widget_set_tooltip_text(w, tip.c_str());
+        gtk_widget_set_can_focus(w, false);
+        gtk_button_set_relief(GTK_BUTTON(w), GTK_RELIEF_NONE);
+        gtk_widget_set_halign(w, GTK_ALIGN_START);
+        gtk_box_pack_start(GTK_BOX(row), w, false, false, 0);
+        link(w, "clicked", std::move(run));
+    };
+    if (!card.problems.fixes.empty()) {
+        auto *fixes = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_name(fixes, "hover-fixes");
+        gtk_box_pack_start(GTK_BOX(text), fixes, false, false, 0);
+        for (const auto &[title, run] : card.problems.fixes) button(fixes, title, "Change the text", run);
+        if (!card.code.empty() || !card.docs.empty())
+            gtk_box_pack_start(GTK_BOX(text), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), false, false, 0);
+    }
     if (!card.code.empty()) {
         // The definition itself is a link too.
         auto *press = gtk_event_box_new();
@@ -160,16 +178,6 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
         auto *links = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         gtk_widget_set_name(links, "hover-links");
         gtk_box_pack_start(GTK_BOX(all), links, false, false, 0);
-        auto button = [&](GtkWidget *row, const std::string &title, const std::string &tip, std::function<void()> run) {
-            auto *w = gtk_button_new_with_label(title.c_str());
-            gtk_widget_set_name(w, "hover-link");
-            gtk_widget_set_tooltip_text(w, tip.c_str());
-            gtk_widget_set_can_focus(w, false);
-            gtk_button_set_relief(GTK_BUTTON(w), GTK_RELIEF_NONE);
-            gtk_widget_set_halign(w, GTK_ALIGN_START);
-            gtk_box_pack_start(GTK_BOX(row), w, false, false, 0);
-            link(w, "clicked", std::move(run));
-        };
         auto *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
         gtk_box_pack_start(GTK_BOX(links), row, false, false, 0);
         if (card.definition) button(row, "Go to Definition", keymap.label("goto_definition"), card.definition);
@@ -199,8 +207,8 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
     hover_place = {x, y, size.width, size.height};
     shadow_moved(hover_shadow, hover_place);
     if (trace)
-        std::fprintf(stderr, "hover shown group=%d x=%d y=%d w=%d h=%d places=%zu\n", g.index, x, y, size.width, size.height,
-                     card.places.size());
+        std::fprintf(stderr, "hover shown group=%d x=%d y=%d w=%d h=%d places=%zu fixes=%zu\n", g.index, x, y, size.width, size.height,
+                     card.places.size(), card.problems.fixes.size());
     if (!from_mouse) return;
     // It stays while the pointer is on it or on the name, with a moment to
     // cross from one to the other.
@@ -347,12 +355,12 @@ bool Window::names_itself(Editor &e, sptr_t pos) {
 }
 
 // What to show when no type checker runs: definitions found by name.
-void Window::hover_by_name(Group &g, sptr_t pos, const std::string &problems, bool from_mouse) {
+void Window::hover_by_name(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse) {
     Buffer *b = g.shown;
     Editor &e = g.view->edit;
     const std::string name = name_at(e, pos);
     if (name.empty()) {
-        if (!problems.empty()) show_hover_card(g, pos, {problems, {}, {}, {}, {}, {}, {}}, from_mouse);
+        if (!problems.text.empty()) show_hover_card(g, pos, {problems, {}, {}, {}, {}, {}, {}}, from_mouse);
         else if (!from_mouse) message("No information here.");
         return;
     }
@@ -377,7 +385,7 @@ void Window::hover_by_name(Group &g, sptr_t pos, const std::string &problems, bo
         if (from_mouse && !found.empty() && found[0].serial == serial &&
             found[0].at.line == static_cast<size_t>(g.view->edit.line_of(pos)))
             found.clear();
-        if (found.empty() && problems.empty()) {
+        if (found.empty() && problems.text.empty()) {
             if (!from_mouse) message("No definition found by name.");
             return;
         }

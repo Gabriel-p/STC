@@ -504,9 +504,17 @@ void Window::place_sidebar() {
             gtk_style_context_add_class(style, "right");
         } else {
             gtk_box_pack_start(GTK_BOX(side), sidebar_button, false, false, 0);
+            gtk_box_reorder_child(GTK_BOX(side), sidebar_button, 0);
             gtk_style_context_remove_class(style, "right");
         }
         g_object_unref(sidebar_button);
+    }
+    const bool alone = sidebar_right || kind == WindowKind::Settings;
+    for (GtkWidget *w : {gear, sidebar_button}) {
+        if (!w) continue;  // The window is still being made.
+        auto *style = gtk_widget_get_style_context(w);
+        if ((w == gear) == alone) gtk_style_context_add_class(style, "first");
+        else gtk_style_context_remove_class(style, "first");
     }
     if (!sidebar_right) {
         gtk_paned_set_position(pane, sidebar_width);

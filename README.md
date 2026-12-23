@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.7.5-alpha](https://img.shields.io/badge/version-0.7.5--alpha-3f9c8f)
+![Version 0.7.6-alpha](https://img.shields.io/badge/version-0.7.6--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -26,7 +26,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 
 ### Python
 
-- **Types, completion and navigation** from [ty](https://docs.astral.sh/ty/) (or Pyright), and **linting and quick fixes** from [Ruff](https://docs.astral.sh/ruff/).
+- **Types, completion and navigation** from [ty](https://docs.astral.sh/ty/) (or Pyright), and **linting and quick fixes** from [Ruff](https://docs.astral.sh/ruff/), offered where the pointer rests on a problem.
 - **Saving sorts the imports and formats the file**, or says why it could not.
 - **The arguments of a call** show as you type it, and the list of completions says what each name is.
 - **Rest the pointer on a name** to see its definition, arguments and documentation.
@@ -124,7 +124,7 @@ stc notes.tex:40:3            # Open a file at line 40, column 3
 stc examples/orbit.py         # Try the examples, then press F5
 ```
 
-The gear button at the bottom left, or F10, opens the menu. Preferences > Settings shows the settings as Sublime Text does: every option with its default and explanation on the left, and on the right your own file, `~/.config/stc/settings-user.ini`, with only what you change. Mistakes are underlined as you type, and saving applies the changes.
+The gear button at the bottom left, or F10, opens the menu. Preferences > Settings shows the settings as Sublime Text does: every option with its default and explanation on the left, and on the right your own file, `~/.config/stc/settings-user.ini`, with only what you change. Mistakes and conflicting keys are underlined as you type, and saving applies the changes.
 
 ## Shortcuts
 
@@ -154,7 +154,7 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is in alpha: the current release is 0.7.5-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
+STC is in alpha: the current release is 0.7.6-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
 Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 

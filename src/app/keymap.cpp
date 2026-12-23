@@ -241,7 +241,7 @@ bool Keymap::bind(const std::string &command, const std::string &spec) {
     while (std::getline(alternatives, sequence, ',')) {
         sequence = trim(sequence);
         if (sequence.empty()) continue;
-        Binding binding{{}, command};
+        Binding binding{{}, command, lower(sequence), 0};
         std::stringstream chords(sequence);
         std::string chord;
         while (chords >> chord) {
@@ -374,6 +374,8 @@ std::vector<IniProblem> Keymap::load(const std::vector<IniLine> &lines, const st
         std::vector<Binding> before = bindings;
         std::erase_if(bindings, [&](const Binding &b) { return b.command == line.key; });
         if (bind(line.key, line.value)) {
+            for (auto &b : bindings)
+                if (b.command == line.key) b.line = i;
             std::erase_if(standard, [&](const Binding &b) { return b.command == line.key; });
             continue;
         }
@@ -381,9 +383,39 @@ std::vector<IniProblem> Keymap::load(const std::vector<IniLine> &lines, const st
         bindings = std::move(before);
         problems.push_back({i, line.key + " has keys STC does not know: " + line.value});
     }
-    // Yours come first: they win where a default has the same keys.
+    // Yours come first: a default that wants the same keys goes.
+    for (size_t i = 0; i < bindings.size(); ++i) {
+        const Binding &mine = bindings[i];
+        for (size_t j = 0; j < i; ++j) {
+            const Binding &other = bindings[j];
+            if (other.command == mine.command || !overlap(mine, other)) continue;
+            const Binding &wins = mine.keys.size() < other.keys.size() ? mine : other, &loses = &wins == &mine ? other : mine;
+            problems.push_back({std::max(mine.line, other.line),
+                                loses.text + " never runs " + loses.command + ": " + (wins.keys.size() == loses.keys.size() ? "it" : wins.text) +
+                                    " runs " + wins.command + ", on line " + std::to_string(wins.line + 1), true});
+        }
+        std::vector<std::string> robbed;
+        std::erase_if(standard, [&](const Binding &b) {
+            if (!overlap(mine, b)) return false;
+            if (std::find(robbed.begin(), robbed.end(), b.command) == robbed.end()) robbed.push_back(b.command);
+            return true;
+        });
+        if (robbed.empty()) continue;
+        const std::string text = robbed.size() == 1
+            ? " was a key of " + robbed[0] + ", which loses it. To settle this, give " + robbed[0] + " other keys or none"
+            : " was in the keys of " + robbed[0] + " and " + (robbed.size() == 2 ? robbed[1] : std::to_string(robbed.size() - 1) + " other commands") +
+                  ", which lose them. To settle this, give them other keys or none";
+        problems.push_back({mine.line, mine.text + text, true});
+    }
     bindings.insert(bindings.end(), standard.begin(), standard.end());
     return problems;
+}
+
+bool Keymap::overlap(const Binding &a, const Binding &b) {
+    const size_t n = std::min(a.keys.size(), b.keys.size());
+    for (size_t i = 0; i < n; ++i)
+        if (a.keys[i].key != b.keys[i].key || a.keys[i].mods != b.keys[i].mods) return false;
+    return true;
 }
 
 Keymap::Result Keymap::feed(const GdkEventKey *event, std::string &command) {

@@ -47,8 +47,12 @@ private:
     };
     struct Binding {
         std::vector<Chord> keys;
-        std::string command;
+        std::string command, text;  // The keys as they are written.
+        size_t line = 0;            // Of the user's file.
     };
+    // Whether both begin with the same keys as far as the shorter one goes: it
+    // runs its command, and the longer one is never reached.
+    static bool overlap(const Binding &a, const Binding &b);
     std::vector<Binding> bindings;
     std::vector<Press> pending;
 

@@ -3,6 +3,8 @@
 #include "app/window.hpp"
 #include "io/encoding.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +14,8 @@
 
 namespace stc {
 namespace {
+const std::string kEditors = "io.github.stc.Editor";  // The plain window; the others add to it.
+
 bool read_file(const fs::path &path, std::string &out) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
@@ -59,6 +63,7 @@ void Window::load_settings() {
     settings_stamp = Stamp::of(settings_path());
     read_file(settings_path(), text);
     settings_problems = read_settings(text, settings, keymap);
+    std::erase_if(settings_problems, [](const IniProblem &p) { return p.warning; });
     set_fallback_charset(settings.fallback_encoding);
     if (trace && !settings_problems.empty()) std::fprintf(stderr, "settings problems %zu\n%s", settings_problems.size(), listed(settings_problems).c_str());
 }
@@ -134,8 +139,13 @@ bool Window::settings_accepted(const BufferPtr &b) {
     with_doc(b.get(), [&](Editor &e) { text = e.text(); });
     Settings unused;
     Keymap keys;
-    const std::vector<IniProblem> problems = read_settings(text, unused, keys);
+    std::vector<IniProblem> problems = read_settings(text, unused, keys);
     if (b->path == settings_path()) mark_settings(b.get(), problems);
+    // Keys taken from another command may be meant: the message of the save names them.
+    const auto odd = std::stable_partition(problems.begin(), problems.end(), [](const IniProblem &p) { return !p.warning; });
+    if (const auto n = problems.end() - odd; n && odd == problems.begin())
+        b->save_note = "line " + std::to_string(odd->line + 1) + ": " + odd->text + (n > 1 ? " (and " + std::to_string(n - 1) + " more)" : "");
+    problems.erase(odd, problems.end());
     if (problems.empty()) return true;
     if (Group *g = group_showing(b.get())) {
         Editor &e = g->view->edit;
@@ -157,6 +167,7 @@ void Window::mark_settings(Buffer *b, const std::vector<IniProblem> &problems) {
             d.start = e.send(SCI_GETLINEINDENTPOSITION, p.line);
             d.end = e.send(SCI_GETLINEENDPOSITION, p.line);
             d.message = p.text;
+            d.severity = p.warning ? 2 : 1;
             d.source = "settings";
             found.push_back(std::move(d));
         }
@@ -220,6 +231,13 @@ void Window::alert_soon() {
 // One window for all of STC shows them. If it is open already, it comes forward.
 void Window::open_settings(const std::string &place) {
     if (kind == WindowKind::Settings) return show_settings(place);
+    if (kind != WindowKind::Session && !bus_name) {
+        if (GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr)) {
+            const std::string name = kEditors + ".w" + std::to_string(::getpid());
+            bus_name = g_bus_own_name_on_connection(bus, name.c_str(), G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
+            g_object_unref(bus);
+        }
+    }
     launch({place.empty() ? "--settings" : "--settings=" + place});
     watch_settings(1000);  // The folder may be new.
 }
@@ -273,7 +291,8 @@ void Window::watch_settings(guint delay_ms) {
                 Settings unused;
                 Keymap keys;
                 read_file(w->settings_path(), text);
-                if (!w->read_settings(text, unused, keys).empty()) return G_SOURCE_REMOVE;
+                const auto problems = w->read_settings(text, unused, keys);
+                if (std::any_of(problems.begin(), problems.end(), [](const IniProblem &p) { return !p.warning; })) return G_SOURCE_REMOVE;
             }
             w->check_disk();
             return G_SOURCE_REMOVE;
@@ -289,6 +308,47 @@ void Window::watch_settings(guint delay_ms) {
     g_signal_connect(settings_monitor, "changed", callback([](GFileMonitor *, GFile *, GFile *, GFileMonitorEvent, Window *w) {
         w->watch_settings(120);
     }), this);
+}
+
+void Window::follow_editors() {
+    editors_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!editors_bus) return;
+    editors_watch = g_dbus_connection_signal_subscribe(editors_bus, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+        "/org/freedesktop/DBus", kEditors.c_str(), G_DBUS_SIGNAL_FLAGS_MATCH_ARG0_NAMESPACE,
+        [](GDBusConnection *, const gchar *, const gchar *, const gchar *, const gchar *, GVariant *args, gpointer data) {
+            auto *w = static_cast<Window *>(data);
+            const gchar *name = nullptr, *before = nullptr, *now = nullptr;
+            g_variant_get(args, "(&s&s&s)", &name, &before, &now);
+            if (kEditors + ".settings" == name) return;
+            if (*now) w->editors.insert(name);
+            else w->editors.erase(name);
+            w->editors_changed();
+        }, this, nullptr);
+    // Those that are there already. Without any, as from a terminal, the window stays.
+    GVariant *reply = g_dbus_connection_call_sync(editors_bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                                  "ListNames", nullptr, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr);
+    if (!reply) return;
+    GVariantIter *names = nullptr;
+    const gchar *name = nullptr;
+    g_variant_get(reply, "(as)", &names);
+    while (g_variant_iter_next(names, "&s", &name))
+        if (g_str_has_prefix(name, kEditors.c_str()) && kEditors + ".settings" != name) editors.insert(name);
+    g_variant_iter_free(names);
+    g_variant_unref(reply);
+}
+
+// A window that restarts is away for a moment only.
+void Window::editors_changed() {
+    if (editors_timer) g_source_remove(std::exchange(editors_timer, 0));
+    if (closed || quitting || !editors.empty()) return;
+    editors_timer = g_timeout_add(600, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        if (w->dialog_open) return G_SOURCE_CONTINUE;
+        w->editors_timer = 0;
+        if (w->trace) std::fprintf(stderr, "settings close with the editor\n");
+        w->request_quit(false);
+        return G_SOURCE_REMOVE;
+    }, this);
 }
 
 // The file of defaults always says what this version does.

@@ -326,7 +326,79 @@ def renamed(v, home):
     print("renamed: settings.ini became settings-user.ini, in the session too, and never replaces it")
 
 
-TESTS = [renamed, old_versions, side_by_side, refused, outside, default_keys]
+def closing(v, home):
+    """The settings close with the last window of the editor, not before, and still ask about what is not saved."""
+    config = folder(home)
+    (config / "settings-user.ini").write_text("[keys]\n")
+    for name in ("a.py", "b.py"):
+        (home / name).write_text("x = 1\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        with start(v, home, ["--new-instance", home / "b.py"], "b.py", name="apart") as apart:
+            focus(v, "b.py")
+            command(v, "preferences: settings")
+            focus(v, "settings-user.ini")
+            apart.wait("minimap group=1")  # As in every window.
+            focus(v, "a.py")
+            leave(v, app)
+            sleep(1.2)
+            assert sorted(windows(v)) == ["b.py - STC", "settings-user.ini - STC"], windows(v)
+            focus(v, "b.py")
+            leave(v, apart)
+            wait_for(lambda: windows(v) == [], lambda: str(windows(v)), 5)
+    # With unsaved changes it asks first.
+    with start(v, home, [home / "a.py"], "a.py") as app:
+        command(v, "preferences: settings")
+        focus(v, "settings-user.ini")
+        sleep(0.4)
+        type_text(v, "# mine ")
+        wait_window(v, "a.py")
+        leave(v, app)
+        wait_for(lambda: "dialog Save changes to 1 file before closing?" in app.text(), lambda: app.text()[-1500:], 5)
+        sleep(0.4)
+        v.key("Escape")
+        sleep(0.3)
+        assert len(windows(v)) == 1, windows(v)
+        focus(v, "settings-user.ini")
+        app.save()
+        v.key(CTRL, "q")
+        wait_for(lambda: windows(v) == [], lambda: str(windows(v)), 5)
+    assert "# mine " in (config / "settings-user.ini").read_text()
+    # From a terminal, with no other window, it stays.
+    with start(v, home, ["--settings"], "settings-user.ini", name="lone") as app:
+        sleep(1.2)
+        assert app.process.poll() is None
+        leave(v, app)
+    print("closing: with the last window, asking about changes, and not when there never was one")
+
+
+def conflicts(v, home):
+    """Keys that another command has are pointed out, and saved all the same."""
+    config = folder(home)
+    (config / "settings-user.ini").write_text("[keys]\n")
+    (home / "a.py").write_text("x = 1\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        command(v, "preferences: settings")
+        focus(v, "settings-user.ini")
+        sleep(0.5)
+        v.key(CTRL, "End")
+        type_text(v, "duplicate=ctrl+l\n")
+        app.wait("settings marks 1")
+        app.save()
+        app.wait("line 2: ctrl+l was a key of select_line, which loses it. To settle this, give select_line other keys or none")
+        type_text(v, "select_line=ctrl+shift+d\n")
+        app.wait("settings marks 0")
+        app.save()
+        assert (config / "settings-user.ini").read_text() == "[keys]\nduplicate=ctrl+l\nselect_line=ctrl+shift+d\n"
+        v.key(CTRL, "w")
+        focus(v, "a.py")
+        v.key(CTRL, "l")
+        assert app.clipboard() == b"x = 1\nx = 1\n", app.clipboard()
+        leave(v, app)
+    configure(home)
+    print("conflicts: pointed out while typing and when saving, in force, gone once settled")
+
+
+TESTS = [closing, conflicts, renamed, old_versions, side_by_side, refused, outside, default_keys]
 
 
 def run():

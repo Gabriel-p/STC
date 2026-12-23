@@ -140,7 +140,7 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 
 ## The window
 
-The gear button at the bottom left, or F10, opens the menu, with the commands by topic and their keys. The settings and the key bindings are under Preferences. The button beside it hides and shows the side bar; with the side bar on the right, it is at the right end of the bottom. A click on the name of the syntax changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings-user.ini`:
+The gear button at the bottom left, or F10, opens the menu, with the commands by topic and their keys. The settings and the key bindings are under Preferences. The button before it, at the corner, hides and shows the side bar; with the side bar on the right, it is at the right end of the bottom. A click on the name of the syntax changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings-user.ini`:
 
 | Choice | Default | Commands |
 | --- | --- | --- |
@@ -207,6 +207,11 @@ toggle_wrap=
 ```
 
 Modifiers are `ctrl`, `shift`, `alt` and `super`. Keys are letters, digits, punctuation (`ctrl+/`, `ctrl+]`, `ctrl+=`), `f1`–`f12`, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `page_up`, `page_down`, the arrows (`up`, `down`, `left`, `right`), `plus`, `minus`, `comma`, `period`, `kp_add`, `kp_subtract`, `break` and `pause`, or any GDK key name. Where a sign takes Shift on your keyboard, leave it out: `ctrl++` is Ctrl and whatever types `+`. The command palette shows each command's current keys.
+
+Lines that conflict are underlined in orange, and saving them says what happens:
+
+- **Keys that another command has by default.** Your line wins and the other command loses those keys. To have no warning, give the other command other keys, or none with `command=`. If your keys are the start of a sequence, such as `ctrl+k`, every command whose keys start with them loses them.
+- **Two of your lines with the same keys**, or one with the start of the other's. Only one of the commands can run, and the message says which one and on what line it is.
 
 The defaults follow the Sublime Text setup STC was designed around: F4 and Ctrl+F4 open a Python prompt, F5 and Ctrl+F5 run the file, F6 and Shift+F6 step through results, F8 and Shift+F8 list and step through problems, Ctrl+Shift+B inserts `breakpoint()`, Ctrl+4 and Ctrl+Shift+4 comment, and Super+Shift+W wraps. Up to 0.6.8 some of these needed "Preferences: Apply Personal Preset…", which is gone. Keys already in your `[keys]` section stay as they are.
 

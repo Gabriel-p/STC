@@ -116,10 +116,13 @@ def marked(v, home):
         sleep(0.6)
         side = (200, 30, 39, 180)
         clean = v.pixels(side)
+        bar = (225, 30, 14, 180)  # Where a scroll bar would be, at its widest.
+        free = v.pixels(bar)
         type_text(v, "more ")
         expect_marks(a_txt="*")
         sleep(0.2)
         assert v.pixels(side) != clean, "nothing drawn"
+        assert v.pixels(bar) == free, "drawn where the scroll bar goes"
         app.save()
         expect_marks(a_txt="M")
         (repo / "c d.txt").write_text("changed\n")
@@ -138,6 +141,18 @@ def marked(v, home):
         app.wait("revealed sub/deep/e.txt")
         type_text(v, "more ")
         expect_marks(a_txt="M", c_d_txt="M", sub="*M", sub__deep="*M", sub__deep__e_txt="*M", new="N")
+        # In one column, however deep the row is.
+        sleep(0.3)
+        x, y, w, h = 190, 30, 49, 260
+        shot = v.pixels((x, y, w, h))
+        ends = []
+        for row in range(0, h - 21, 22):
+            cells = [[shot[4 * (w * (row + i) + j):][:3] for j in range(w)] for i in range(22)]
+            plain = cells[2][w - 1]
+            drawn = [j for line in cells[4:18] for j in range(20, w) if max(abs(p - q) for p, q in zip(line[j], plain)) > 60]
+            if drawn:
+                ends.append(x + max(drawn))
+        assert len(ends) == 4 and max(ends) - min(ends) <= 3, ends
         app.save()
         git(v, repo, "add", ".")
         git(v, repo, "commit", "-qm", "second")

@@ -105,7 +105,7 @@ const char *css = R"(
   menu menuitem:hover > box > label.accel {color:@soft;}
   #gear, #side-button {color:@grey; background:none; border:none; box-shadow:none; padding:0 4px; margin:-3px 0;
       min-height:20px; min-width:20px; -gtk-icon-shadow:none;}
-  #gear {margin-left:-8px;}
+  #gear.first, #side-button.first {margin-left:-8px;}
   #side-button.right {margin-right:-8px;}
   #gear:hover, #side-button:hover {color:@white; background:@hover;}
   #branch label, #branch {color:@grey;}
@@ -116,6 +116,7 @@ const char *css = R"(
   #hover-text {padding:9px 12px;}
   #hover-problem {color:@orange;}
   #hover-docs {color:@soft;}
+  #hover-fixes {margin:-3px -7px 0;}
   #hover separator {background:@strip; min-height:1px;}
   #hover-links {padding:3px 6px; border-top:1px solid @strip;}
   #hover-link {color:@link; background:none; border:none; box-shadow:none; text-shadow:none; padding:3px 7px; min-height:0;}
@@ -223,7 +224,6 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         if (screen) gdk_monitor_get_workarea(screen, &room);
         gtk_window_set_default_size(GTK_WINDOW(window), std::min(1600, room.width * 9 / 10), std::min(900, room.height * 17 / 20));
         sidebar_hidden = true;
-        minimap_visible = false;
     }
     gtk_window_set_title(GTK_WINDOW(window), "STC");
     auto *provider = gtk_css_provider_new();
@@ -271,8 +271,8 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     auto *bottom = bottom_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 17);
     gtk_widget_set_name(bottom, "bottom");
     gtk_box_pack_start(GTK_BOX(body), bottom, false, false, 0);
-    // The menu button, at the bottom left as in T3 Code and VS Code, and one
-    // for the side bar beside it, as in Sublime.
+    // At the bottom left, the button for the side bar, as in Sublime, and then
+    // the menu's. With the side bar on the right, its button is there too.
     // Drawn, not an icon or a glyph: the icon theme and its SVG cost the first
     // frame about 30 ms, and a symbol font about 5 ms.
     gear = gtk_button_new();
@@ -329,8 +329,8 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     g_signal_connect(sidebar_button, "clicked", callback([](GtkButton *, Window *w) { w->run_command("toggle_sidebar"); }), this);
     if (kind == WindowKind::Settings) gtk_widget_set_no_show_all(sidebar_button, true);
     auto *buttons = gear_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    gtk_box_pack_start(GTK_BOX(buttons), gear, false, false, 0);
     gtk_box_pack_start(GTK_BOX(buttons), sidebar_button, false, false, 0);
+    gtk_box_pack_start(GTK_BOX(buttons), gear, false, false, 0);
     gtk_box_pack_start(GTK_BOX(bottom), buttons, false, false, 0);
     // A click on the name of the syntax lists the others.
     mode_button = gtk_event_box_new();
@@ -432,7 +432,10 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     restore_session(std::move(orphans), with_files);
     mark_project();
     if (!project_file.empty()) remember_last();
-    if (kind == WindowKind::Settings) show_settings(place);
+    if (kind == WindowKind::Settings) {
+        show_settings(place);
+        follow_editors();
+    }
     else if (!with_files && current().tabs.empty() && columns == 1 && !left_empty) new_file();
     build_monitor();
     apply_sidebar_font();
@@ -484,7 +487,7 @@ Window::~Window() {
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &start_guard_timer,
                           &search_timer, &search_idle, &menu_fill_idle, &slot_leave, &slant_timer, &hover_watch, &name_timer,
-                          &line_scan_timer, &word_idle, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &message_timer, &marks_timer, &alert_timer, &signature_timer, &detail_timer})
+                          &line_scan_timer, &word_idle, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &editors_timer, &message_timer, &marks_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -499,6 +502,9 @@ Window::~Window() {
         g_file_monitor_cancel(settings_monitor);
         g_object_unref(std::exchange(settings_monitor, nullptr));
     }
+    if (editors_watch) g_dbus_connection_signal_unsubscribe(editors_bus, std::exchange(editors_watch, 0));
+    if (editors_bus) g_object_unref(std::exchange(editors_bus, nullptr));
+    if (bus_name) g_bus_unown_name(std::exchange(bus_name, 0));
     for (auto &b : buffers) b->workspace = nullptr;
     workspaces.clear();  // Stops the language servers.
     LspClient::kill_stopping();

@@ -226,6 +226,12 @@ def main():
                 edit = {"range": {"start": position(text, at), "end": position(text, at + 4)}, "newText": "DONE"}
                 actions.append({"title": "Organize imports", "kind": "source.organizeImports", "edit": {
                     "documentChanges": [{"textDocument": {"uri": uri, "version": version}, "edits": [edit]}]}})
+            # For its problems: to finish the TODO, and to leave it in peace.
+            for d in params["context"]["diagnostics"] if "quickfix" in params["context"].get("only", ["quickfix"]) else []:
+                end = {"line": d["range"]["end"]["line"], "character": 10**6}
+                for title, span, new in (("Finish it", d["range"], "DONE"), ("Disable for this line", {"start": end, "end": end}, "  # noqa")):
+                    actions.append({"title": f"Fake (todo): {title}", "kind": "quickfix", "diagnostics": [d], "edit": {
+                        "documentChanges": [{"textDocument": {"uri": uri, "version": version}, "edits": [{"range": span, "newText": new}]}]}})
             send({"jsonrpc": "2.0", "id": m["id"], "result": actions})
         elif method == "shutdown":
             send({"jsonrpc": "2.0", "id": m["id"], "result": None})

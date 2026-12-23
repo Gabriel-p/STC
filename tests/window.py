@@ -350,7 +350,7 @@ def about(v, home):
         v.key("Escape")
         wait_for(lambda: not dialog_shown(v), "the About dialog did not close")
         width, height = geometry(v, "a.py")
-        v.click(17, height - 13)
+        v.click(48, height - 13)
         app.wait("main menu")
         sleep(0.2)
         v.key("Up")  # About STC is the last item.
@@ -665,19 +665,19 @@ def sidebar_and_menu(v, home):
         wait_for(lambda: v.pixels((width - 28, height - 23, 28, 20)) == corner, "the button is still on the right")
         command(v, "toggle minimap")
         app.wait("minimap hidden group=0")
-        # The settings button at the bottom left.
+        # The menu button at the bottom left, right of the one for the side bar.
         width, height = geometry(v, "a.py")
-        v.click(17, height - 13)
+        v.click(48, height - 13)
         app.wait("main menu")
         v.key("Escape")
         sleep(0.2)
-        # The button beside it hides the side bar and shows it again.
-        shown = v.pixels((38, height - 23, 20, 20))
-        v.click(48, height - 13)
+        # The button before it hides the side bar and shows it again.
+        shown = v.pixels((8, height - 23, 20, 20))
+        v.click(17, height - 13)
         app.wait("sidebar hidden", count=3)
         v.move(400, 300)
-        wait_for(lambda: v.pixels((38, height - 23, 20, 20)) != shown, "the button looks the same")
-        v.click(48, height - 13)
+        wait_for(lambda: v.pixels((8, height - 23, 20, 20)) != shown, "the button looks the same")
+        v.click(17, height - 13)
         app.wait("sidebar shown", count=4)
         command(v, "side bar on the right")
         app.wait("sidebar side=right", count=2)
@@ -693,6 +693,7 @@ def sidebar_and_menu(v, home):
         v.key("Return")
         app.wait("sidebar hidden", count=4)
         # The last menu has the settings and the keys.
+        sleep(0.4)  # The menu before goes after its command has run.
         v.key("F10")
         app.wait("main menu", count=3)
         sleep(0.3)

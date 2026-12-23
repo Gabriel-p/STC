@@ -530,3 +530,36 @@ For launch the median of the paired differences was 0.1 and 0.4 ms in two runs o
 The older tests found that the settings no longer wait for the window to get the focus: two of them changed the file and then opened the settings to have it read, which is not needed now.
 
 All suites and the Wayland tests passed on the final binary, `tests/branch.py` after such a change to the test itself. An AddressSanitizer build ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors. Tests that measure typing speed or memory missed their limits there, which that build is too slow and too large for.
+
+## 0.7.6 Fixes under the pointer, conflicting keys and git's diff
+
+Seven requests from daily use. The card over a problem offers its fixes, keys that two commands want are pointed out, the settings window has the minimap and closes with the last window of the editor, and the two buttons at the bottom left changed places. The marks in the side bar are clear of its scroll bar.
+
+The seventh was a question: why the marks beside changed lines differed from Sublime Text's for one file. Both compare with git's index. STC took the shortest list of edits, which matched blank lines between two unrelated versions of a paragraph and so showed many small changes. Sublime Text shows what `git diff` reports. STC's comparison now follows the steps of git's:
+
+| Compared with a plain `git diff` | Same marks |
+| --- | ---: |
+| The file of the question | yes |
+| Changes in the history of STC's own files | 201 of 201 |
+| Changes in the history of a Python project | 342 of 350 |
+| Synthetic edits | 135 of 135 |
+
+Sublime Text's own marks were the same in 121 of the 135 synthetic edits. The others have a lone blank line between a removal and an addition, or a change at the end of the file.
+
+Measured on 23 December 2026 in alternation with the 0.7.5-alpha release `c12dc17ed906`. Edits, switches and files were measured with `ac782ff70bc3`. The launches are those of the final binary, `8a878d749582`, which differs only in how the marks in the side bar are laid out. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.6 p50 | 0.7.6 p95 | 0.7.5 p50 | 0.7.5 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.40–16.42 | 18.14–18.34 | 16.36–16.41 | 17.86–18.23 |
+| LaTeX edit | 1000 per run, 2 runs | 16.39–16.44 | 18.16–18.29 | 16.39–16.40 | 18.04–18.19 |
+| Tab switch, every 40 ms | 100 per run, 2 runs | 14.4–15.4 | 17.9–19.3 | 9.7–14.8 | 16.9–17.9 |
+| Tab switch, at random moments | 56 per run, 4 runs | 11.7 | 14.6 | 11.6 | 14.6 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 135.0–137.1 | 149.5–149.7 | 135.7–136.6 | 147.5–149.9 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 134.4–134.8 | 149.5–150.8 | 135.0–135.2 | 146.2–147.7 |
+| Launch to first edit, no folder | 30 pairs | 138.6 | | 137.6 | |
+
+For launch the median of the paired differences was 0.9 ms in 30 pairs, and 0.6 ms in 40 pairs before the change to the marks. The time to the first frame differed by 0.6 and -0.3 ms.
+
+A picture for the README showed what no test looked at: room for the scroll bar, first made as a second cell in each row, moved the marks of rows of different depths apart. `tests/branch.py` now reads their positions.
+
+All suites and the Wayland tests passed on the final binary, `tests/projects.py` on a second run because its private X server had not started in the first. An AddressSanitizer build ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors. Tests that measure typing speed or memory missed their limits there, which that build is too slow and too large for, and one test of `tests/window.py` now waits for a menu to close before it opens the next.

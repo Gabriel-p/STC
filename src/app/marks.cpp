@@ -9,6 +9,11 @@
 
 namespace stc {
 namespace {
+// Ends each mark: the scroll bar lies over the right edge and widens under the
+// pointer. Room in the text, as a cell of its own would put the marks of rows
+// of different depths in different places.
+constexpr char kEdge[] = "   ";
+
 enum Mark : unsigned char { kUnsaved = 1, kChanged = 2, kNew = 4, kConflict = 8 };
 
 unsigned char bit(char kind) { return kind == 'N' ? kNew : kind == '!' ? kConflict : kChanged; }
@@ -121,10 +126,11 @@ void Window::size_marks() {
     if (!tree) return;
     int width = 0;
     if (!tree_marks.empty()) {
-        PangoLayout *text = gtk_widget_create_pango_layout(tree, "● M");
+        PangoLayout *text = gtk_widget_create_pango_layout(tree, nullptr);
+        pango_layout_set_markup(text, (std::string("● M") + kEdge).c_str(), -1);
         pango_layout_get_pixel_size(text, &width, nullptr);
         g_object_unref(text);
-        width += 12;
+        width += 8;
     }
     g_object_set(mark_cell, "visible", width > 0, nullptr);
     gtk_cell_renderer_set_fixed_size(mark_cell, width, -1);
@@ -151,7 +157,7 @@ unsigned char Window::row_mark(GtkTreeIter *row, bool *is_dir) const {
 
 void Window::build_marks(GtkTreeViewColumn *column) {
     mark_cell = gtk_cell_renderer_text_new();
-    g_object_set(mark_cell, "xalign", 1.0f, "xpad", 6, "visible", false, nullptr);
+    g_object_set(mark_cell, "xalign", 1.0f, "xpad", 4, "visible", false, nullptr);
     gtk_tree_view_column_pack_end(column, mark_cell, false);
     gtk_tree_view_column_set_cell_data_func(column, mark_cell,
         [](GtkTreeViewColumn *, GtkCellRenderer *cell, GtkTreeModel *, GtkTreeIter *iter, gpointer data) {
@@ -170,6 +176,7 @@ void Window::build_marks(GtkTreeViewColumn *column) {
                 if (m & ~kUnsaved)
                     text += (text.empty() ? "" : " ") + (m & kConflict ? colored(theme::red, "!") : m & kChanged ? colored(theme::link, "M") : colored(theme::green, "N"));
             }
+            if (!text.empty()) text += kEdge;
             g_object_set(cell, "markup", text.c_str(), nullptr);
         }, this, nullptr);
     gtk_widget_set_has_tooltip(tree, true);

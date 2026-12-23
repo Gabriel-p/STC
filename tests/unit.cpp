@@ -481,6 +481,17 @@ void test_line_diff() {
     CHECK((diff_text("a\nb\nc\nd\ne\n", "a\nB\nc\nd\n") == std::vector<Hunk>{{1, 1, 1, 1}, {4, 1, 4, 0}}));
     // A copied function shows as the second one, with its own first line.
     CHECK((diff_text("f\n r\n\ng\n r\n", "f\n r\n\nh\n r\n\ng\n r\n") == std::vector<Hunk>{{3, 0, 3, 3}}));
+    // As git does it: blank lines alone do not hold rewritten text together, and
+    // blocks removed and added at one place are one change.
+    const auto lines = [](const char *letters) {
+        std::string out;
+        for (; *letters; ++letters) out += *letters == '.' ? "\n" : std::string(1, *letters) + "\n";
+        return out;
+    };
+    CHECK((diff_text(lines("a.bc.defghi.jk.lmno..pqr.st.uvw.xy.zABCD.EF.GHIJKLMNO.PQRSTUVWXY..Z012"),
+                     lines("a.bc.3456.jk.l.789.!#$%.jk.mn.&.jk.o.*+-....02")) ==
+           std::vector<Hunk>{{5, 6, 5, 4}, {16, 0, 14, 13}, {18, 0, 29, 6}, {20, 0, 37, 6}, {21, 46, 44, 0}, {68, 1, 45, 0}}));
+    CHECK((diff_text("x\n\nold one\nold two\n\ny\n", "x\n\ny\n") == std::vector<Hunk>{{2, 3, 2, 0}}));
     // Whatever the edits, replacing the old parts by the new ones gives the new text.
     unsigned seed = 7;
     auto next = [&](unsigned n) { return (seed = seed * 1103515245 + 12345) / 65536 % n; };
@@ -1677,7 +1688,21 @@ void test_settings() {
 
     Keymap keys;
     auto exists = [](const std::string &c) { return c != "nothing"; };
-    CHECK(keys.load(ini_lines(Settings::template_text()), exists).empty());
+    // Nor do two commands want the same keys.
+    CHECK(keys.load(ini_lines(Settings::template_text()), exists).empty() && keys.load(ini_lines(Settings::template_text(true)), exists).empty());
+    auto odd = [&](const std::string &lines) {
+        std::string out;
+        for (const auto &p : keys.load(ini_lines("[keys]\n" + lines), exists)) out += (p.warning ? "~" : "!") + std::to_string(p.line) + " " + p.text.substr(0, p.text.find(". To settle")) + "\n";
+        return out;
+    };
+    CHECK(keys.label("select_next") != "");
+    CHECK(odd("duplicate=ctrl+d\n") == "~1 ctrl+d was a key of select_next, which loses it\n" && keys.label("select_next") == "" && keys.label("duplicate") != "");
+    CHECK(odd("duplicate=ctrl+d\nselect_next=\n").empty() && odd("duplicate=Ctrl+D\nselect_next=ctrl+shift+d\n").empty());
+    CHECK(odd("duplicate=f9\nselect_next=f2, f9\n") == "~2 f9 never runs select_next: it runs duplicate, on line 2\n");
+    CHECK(odd("duplicate=f9 a\nselect_next=f9\n") == "~2 f9 a never runs duplicate: f9 runs select_next, on line 3\n");
+    CHECK(odd("duplicate=ctrl+g ctrl+x\n") == "~1 ctrl+g ctrl+x was a key of goto_line, which loses it\n");
+    CHECK(odd("goto_symbol=ctrl+y\nbuild=ctrl+k\n").find("~1 ctrl+y was a key of redo, which loses it\n~2 ctrl+k was in the keys of travel_to_pane_left and ") == 0);
+    CHECK(keys.label("redo") != "" && keys.label("toggle_sidebar") == "");
     const auto wrong = keys.load(ini_lines("[keys]\nsave=ctrl+nonsense\nnothing=f2\nundo=\n"), exists);
     CHECK(wrong.size() == 2 && wrong[0].line == 1 && wrong[1].text == "There is no command nothing");
 }

@@ -1,6 +1,7 @@
 #include "project/linediff.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <functional>
 #include <unordered_map>
 
@@ -22,136 +23,284 @@ std::vector<uint64_t> line_hashes(std::string_view text) {
 }
 
 namespace {
-constexpr int kMostEdits = 600;  // Of one region, before it is cut at lines that occur once.
+// Sublime's marks are those of a plain `git diff`, so the steps and the order in
+// which equally good answers are taken follow git's: lines that cannot match or
+// that say little, such as blank ones between rewritten text, are left out;
+// Myers' algorithm runs from both ends; blocks that could sit in several places
+// are joined and moved. A different order gives other, equally short answers.
+constexpr size_t kLeastFew = 1024;  // A line found more often than this always says little.
+constexpr int kNear = 100;          // Lines looked at around one that says little.
+constexpr int kLongRun = 20, kPatience = 256;  // When a search may settle for a good answer.
+
+// A power of two not far above the square root.
+long rough_root(long n) {
+    long root = 1;
+    for (; n > 0; n >>= 2) root <<= 1;
+    return root;
+}
+
+struct Side {
+    const std::vector<uint64_t> &lines;
+    std::vector<char> changed;   // With an unchanged line at the end, as a stop.
+    std::vector<uint64_t> kept;  // The lines compared, and where they were.
+    std::vector<int> at;
+
+    explicit Side(const std::vector<uint64_t> &all) : lines(all), changed(all.size() + 1, 0) {}
+};
+
+enum Worth : char { kNone, kSome, kLittle };  // How often a line occurs on the other side.
+
+// Whether a frequent line stands among lines without a match.
+bool among_changes(const std::vector<Worth> &worth, int i) {
+    const int last = static_cast<int>(worth.size()) - 1;
+    int none = 0, little = 0;
+    for (int step : {-1, 1}) {
+        int here = 0;
+        for (int j = i + step; j >= std::max(0, i - kNear) && j <= std::min(last, i + kNear) && worth[j] != kSome; j += step)
+            ++(worth[j] == kNone ? here : little);
+        if (!here) return false;
+        none += here;
+    }
+    // The line itself counts once in each direction.
+    return (little + 2) * 4 < little + 2 + none;
+}
 
 struct Differ {
-    const std::vector<uint64_t> &a, &b;
-    std::vector<Hunk> out;
+    Side &a, &b;
+    std::vector<int> ahead, back;  // How far each diagonal was reached, from either end.
+    int middle = 0;
+    long most_cost = 0;
 
-    void add(size_t a0, size_t a1, size_t b0, size_t b1) {
-        if (a0 == a1 && b0 == b1) return;
-        if (!out.empty() && out.back().old_at + out.back().old_count == a0 && out.back().new_at + out.back().new_count == b0) {
-            out.back().old_count += a1 - a0;
-            out.back().new_count += b1 - b0;
-        } else {
-            out.push_back({a0, a1 - a0, b0, b1 - b0});
+    struct Split {
+        int x, y;
+        bool best_before, best_after;  // Whether a part must be solved without giving up.
+    };
+
+    bool same(int x, int y) const { return a.kept[x] == b.kept[y]; }
+
+    // A point on a short path through the region, met by searching from both ends.
+    Split split(int a0, int a1, int b0, int b1, bool best) {
+        const int low = a0 - b1, high = a1 - b0, first = a0 - b0, final = a1 - b1;
+        const bool odd = (first - final) & 1;
+        int f_low = first, f_high = first, b_low = final, b_high = final;
+        int *f = ahead.data() + middle, *r = back.data() + middle;
+        f[first] = a0;
+        r[final] = a1;
+        for (long cost = 1;; ++cost) {
+            bool run = false;
+            if (f_low > low) f[--f_low - 1] = -1;
+            else ++f_low;
+            if (f_high < high) f[++f_high + 1] = -1;
+            else --f_high;
+            for (int d = f_high; d >= f_low; d -= 2) {
+                int x = f[d - 1] >= f[d + 1] ? f[d - 1] + 1 : f[d + 1];
+                const int from = x;
+                while (x < a1 && x - d < b1 && same(x, x - d)) ++x;
+                run |= x - from > kLongRun;
+                f[d] = x;
+                if (odd && b_low <= d && d <= b_high && r[d] <= x) return {x, x - d, true, true};
+            }
+            if (b_low > low) r[--b_low - 1] = INT_MAX;
+            else ++b_low;
+            if (b_high < high) r[++b_high + 1] = INT_MAX;
+            else --b_high;
+            for (int d = b_high; d >= b_low; d -= 2) {
+                int x = r[d - 1] < r[d + 1] ? r[d - 1] : r[d + 1] - 1;
+                const int from = x;
+                while (x > a0 && x - d > b0 && same(x - 1, x - d - 1)) --x;
+                run |= from - x > kLongRun;
+                r[d] = x;
+                if (!odd && f_low <= d && d <= f_high && x <= f[d]) return {x, x - d, true, true};
+            }
+            if (best) continue;
+            if (run && cost > kPatience) {
+                // One end is far along and just had a long run of equal lines.
+                long most = 0;
+                Split good{};
+                for (int d = f_high; d >= f_low; d -= 2) {
+                    const int x = f[d], y = x - d;
+                    const long gain = long(x - a0) + (y - b0) - std::abs(d - first);
+                    if (gain <= 4 * cost || gain <= most || x < a0 + kLongRun || x >= a1 || y < b0 + kLongRun || y >= b1) continue;
+                    int k = 1;
+                    while (k <= kLongRun && same(x - k, y - k)) ++k;
+                    if (k > kLongRun) most = gain, good = {x, y, true, false};
+                }
+                if (most) return good;
+                for (int d = b_high; d >= b_low; d -= 2) {
+                    const int x = r[d], y = x - d;
+                    const long gain = long(a1 - x) + (b1 - y) - std::abs(d - final);
+                    if (gain <= 4 * cost || gain <= most || x <= a0 || x > a1 - kLongRun || y <= b0 || y > b1 - kLongRun) continue;
+                    int k = 0;
+                    while (k < kLongRun && same(x + k, y + k)) ++k;
+                    if (k == kLongRun) most = gain, good = {x, y, false, true};
+                }
+                if (most) return good;
+            }
+            if (cost < most_cost) continue;
+            // Too different: the point furthest along from either end.
+            long most = -1, least = LONG_MAX;
+            int most_x = 0, least_x = 0;
+            for (int d = f_high; d >= f_low; d -= 2) {
+                int x = std::min(f[d], a1);
+                if (x - d > b1) x = b1 + d;
+                if (most < 2L * x - d) most = 2L * x - d, most_x = x;
+            }
+            for (int d = b_high; d >= b_low; d -= 2) {
+                int x = std::max(r[d], a0);
+                if (x - d < b0) x = b0 + d;
+                if (2L * x - d < least) least = 2L * x - d, least_x = x;
+            }
+            if (long(a1) + b1 - least < most - (long(a0) + b0)) return {most_x, static_cast<int>(most - most_x), true, false};
+            return {least_x, static_cast<int>(least - least_x), false, true};
         }
     }
 
-    // Myers' algorithm. False when the region needs too many edits.
-    bool shortest(size_t a0, size_t a1, size_t b0, size_t b1) {
-        const int n = static_cast<int>(a1 - a0), m = static_cast<int>(b1 - b0);
-        const int most = std::min(kMostEdits, n + m);
-        std::vector<int> reach(2 * most + 3, 0);
-        const int mid = most + 1;
-        std::vector<std::vector<int>> steps;  // reach[-d..d] before step d.
-        int edits = -1;
-        for (int d = 0; d <= most && edits < 0; ++d) {
-            steps.emplace_back(reach.begin() + mid - d, reach.begin() + mid + d + 1);
-            for (int k = -d; k <= d; k += 2) {
-                int x = k == -d || (k != d && reach[mid + k - 1] < reach[mid + k + 1]) ? reach[mid + k + 1]
-                                                                                       : reach[mid + k - 1] + 1;
-                int y = x - k;
-                while (x < n && y < m && x >= 0 && y >= 0 && a[a0 + x] == b[b0 + y]) ++x, ++y;
-                reach[mid + k] = x;
-                if (k == n - m && x >= n) {
-                    edits = d;
-                    break;
-                }
+    void region(int a0, int a1, int b0, int b1, bool best) {
+        while (true) {
+            while (a0 < a1 && b0 < b1 && same(a0, b0)) ++a0, ++b0;
+            while (a0 < a1 && b0 < b1 && same(a1 - 1, b1 - 1)) --a1, --b1;
+            if (a0 == a1 || b0 == b1) {
+                for (; a0 < a1; ++a0) a.changed[a.at[a0]] = 1;
+                for (; b0 < b1; ++b0) b.changed[b.at[b0]] = 1;
+                return;
+            }
+            const Split s = split(a0, a1, b0, b1, best);
+            // The smaller part first, so that the stack stays small.
+            if (long(s.x - a0) + (s.y - b0) < long(a1 - s.x) + (b1 - s.y)) {
+                region(a0, s.x, b0, s.y, s.best_before);
+                a0 = s.x, b0 = s.y, best = s.best_after;
+            } else {
+                region(s.x, a1, s.y, b1, s.best_after);
+                a1 = s.x, b1 = s.y, best = s.best_before;
             }
         }
-        if (edits < 0) return false;
-        // Back from the end, one edit per step.
-        std::vector<Hunk> found;
-        int x = n, y = m;
-        for (int d = edits; d > 0; --d) {
-            const auto &before = steps[d];  // before[k + d] is diagonal k.
-            const int k = x - y;
-            const auto at = [&](int diagonal) { return before[diagonal + d]; };
-            const bool down = k == -d || (k != d && at(k - 1) < at(k + 1));
-            const int from_x = at(down ? k + 1 : k - 1), from_y = from_x - (down ? k + 1 : k - 1);
-            if (down) found.push_back({a0 + from_x, 0, b0 + from_y, 1});
-            else found.push_back({a0 + from_x, 1, b0 + from_y, 0});
-            x = from_x;
-            y = from_y;
-        }
-        for (auto it = found.rbegin(); it != found.rend(); ++it)
-            add(it->old_at, it->old_at + it->old_count, it->new_at, it->new_at + it->new_count);
-        return true;
     }
 
-    // Lines that occur once on both sides, in the same order on both.
-    std::vector<std::pair<size_t, size_t>> anchors(size_t a0, size_t a1, size_t b0, size_t b1) const {
-        struct Seen {
-            int before = 0, after = 0;
-            size_t at = 0;
+    void run() {
+        const size_t n = a.lines.size(), m = b.lines.size();
+        size_t start = 0, tail = 0;
+        while (start < std::min(n, m) && a.lines[start] == b.lines[start]) ++start;
+        while (tail < std::min(n, m) - start && a.lines[n - 1 - tail] == b.lines[m - 1 - tail]) ++tail;
+        std::unordered_map<uint64_t, std::pair<size_t, size_t>> count;
+        for (uint64_t line : a.lines) ++count[line].first;
+        for (uint64_t line : b.lines)
+            if (const auto it = count.find(line); it != count.end()) ++it->second.second;
+        auto keep = [&](Side &side, size_t end, bool other_is_b) {
+            const size_t often = std::min<size_t>(rough_root(static_cast<long>(side.lines.size())), kLeastFew);
+            std::vector<Worth> worth;
+            worth.reserve(end - start);
+            for (size_t i = start; i < end; ++i) {
+                const auto it = count.find(side.lines[i]);
+                const size_t times = it == count.end() ? 0 : other_is_b ? it->second.second : it->second.first;
+                worth.push_back(!times ? kNone : times >= often ? kLittle : kSome);
+            }
+            for (size_t i = start; i < end; ++i) {
+                const Worth w = worth[i - start];
+                if (w == kNone || (w == kLittle && among_changes(worth, static_cast<int>(i - start)))) {
+                    side.changed[i] = 1;
+                } else {
+                    side.kept.push_back(side.lines[i]);
+                    side.at.push_back(static_cast<int>(i));
+                }
+            }
         };
-        std::unordered_map<uint64_t, Seen> seen;
-        for (size_t i = a0; i < a1; ++i) {
-            Seen &s = seen[a[i]];
-            ++s.before;
-            s.at = i;
-        }
-        for (size_t i = b0; i < b1; ++i)
-            if (const auto it = seen.find(b[i]); it != seen.end()) ++it->second.after;
-        // The longest run with rising places in a.
-        std::vector<std::pair<size_t, size_t>> pairs;
-        std::vector<size_t> tails, previous;
-        for (size_t i = b0; i < b1; ++i) {
-            const auto it = seen.find(b[i]);
-            if (it == seen.end() || it->second.before != 1 || it->second.after != 1) continue;
-            const size_t at = it->second.at;
-            const auto slot = std::lower_bound(tails.begin(), tails.end(), at,
-                                               [&](size_t p, size_t value) { return pairs[p].first < value; });
-            previous.push_back(slot == tails.begin() ? SIZE_MAX : *(slot - 1));
-            pairs.emplace_back(at, i);
-            if (slot == tails.end()) tails.push_back(pairs.size() - 1);
-            else *slot = pairs.size() - 1;
-        }
-        std::vector<std::pair<size_t, size_t>> run;
-        for (size_t p = tails.empty() ? SIZE_MAX : tails.back(); p != SIZE_MAX; p = previous[p]) run.push_back(pairs[p]);
-        std::reverse(run.begin(), run.end());
-        return run;
-    }
-
-    void region(size_t a0, size_t a1, size_t b0, size_t b1, bool cut) {
-        while (a0 < a1 && b0 < b1 && a[a0] == b[b0]) ++a0, ++b0;
-        while (a0 < a1 && b0 < b1 && a[a1 - 1] == b[b1 - 1]) --a1, --b1;
-        if (a0 == a1 || b0 == b1) return add(a0, a1, b0, b1);
-        if (shortest(a0, a1, b0, b1)) return;
-        const auto fixed = cut ? anchors(a0, a1, b0, b1) : std::vector<std::pair<size_t, size_t>>();
-        if (fixed.empty()) return add(a0, a1, b0, b1);
-        for (const auto &[i, j] : fixed) {
-            region(a0, i, b0, j, false);
-            a0 = i + 1;
-            b0 = j + 1;
-        }
-        region(a0, a1, b0, b1, false);
-    }
-
-    // An added or removed block that could also sit lower goes as low as it
-    // can, as in git: a new function then starts with its own first line.
-    void settle() {
-        for (size_t i = 0; i < out.size(); ++i) {
-            Hunk &h = out[i];
-            if (h.old_count && h.new_count) continue;
-            const auto &side = h.new_count ? b : a;
-            const size_t at = h.new_count ? h.new_at : h.old_at, count = h.new_count + h.old_count;
-            const size_t room = (i + 1 < out.size() ? out[i + 1].new_at - 1 : b.size()) - (h.new_at + h.new_count);
-            size_t slide = 0;
-            while (slide < room && side[at + slide] == side[at + slide + count]) ++slide;
-            h.old_at += slide;
-            h.new_at += slide;
-        }
+        keep(a, n - tail, true);
+        keep(b, m - tail, false);
+        const int x = static_cast<int>(a.kept.size()), y = static_cast<int>(b.kept.size());
+        ahead.assign(x + y + 3, 0);
+        back.assign(x + y + 3, 0);
+        middle = y + 1;
+        most_cost = std::max<long>(rough_root(x + y + 3), kPatience);
+        region(0, x, 0, y, false);
     }
 };
+
+// A run of changed lines, or the empty place before an unchanged one.
+struct Block {
+    Side &side;
+    int start = 0, end = 0;
+
+    explicit Block(Side &s) : side(s) { grow(); }
+    void grow() {
+        while (side.changed[end]) ++end;
+    }
+    bool next() {
+        if (end == static_cast<int>(side.lines.size())) return false;
+        start = ++end;
+        grow();
+        return true;
+    }
+    void previous() {
+        end = --start;
+        while (start > 0 && side.changed[start - 1]) --start;
+    }
+    // One line up or down, joined with the block that it then touches.
+    bool up() {
+        if (!start || side.lines[start - 1] != side.lines[end - 1]) return false;
+        side.changed[--start] = 1;
+        side.changed[--end] = 0;
+        while (start > 0 && side.changed[start - 1]) --start;
+        return true;
+    }
+    bool down() {
+        if (end == static_cast<int>(side.lines.size()) || side.lines[start] != side.lines[end]) return false;
+        side.changed[start++] = 0;
+        side.changed[end++] = 1;
+        grow();
+        return true;
+    }
+};
+
+// Moves each block as low as it goes, or to where the other side changed too,
+// so that lines removed and added at one place make one hunk.
+void settle(Side &side, Side &other) {
+    Block block(side), beside(other);
+    do {
+        if (block.start != block.end) {
+            int size, highest, matching;
+            do {
+                size = block.end - block.start;
+                matching = -1;
+                while (block.up()) beside.previous();
+                highest = block.end;
+                if (beside.start != beside.end) matching = block.end;
+                while (block.down()) {
+                    beside.next();
+                    if (beside.start != beside.end) matching = block.end;
+                }
+            } while (size != block.end - block.start);
+            if (block.end != highest && matching >= 0)
+                while (beside.start == beside.end && block.up()) beside.previous();
+        }
+        beside.next();
+    } while (block.next());
+}
+
+std::vector<Hunk> compare(const std::vector<uint64_t> &before, const std::vector<uint64_t> &after) {
+    Side a(before), b(after);
+    Differ{a, b, {}, {}}.run();
+    settle(a, b);
+    settle(b, a);
+    std::vector<Hunk> out;
+    for (size_t i = 0, j = 0; i < before.size() || j < after.size(); ++i, ++j) {
+        const size_t i0 = i, j0 = j;
+        while (a.changed[i]) ++i;
+        while (b.changed[j]) ++j;
+        if (i != i0 || j != j0) out.push_back({i0, i - i0, j0, j - j0});
+    }
+    return out;
+}
 }  // namespace
 
 std::vector<Hunk> diff_lines(const std::vector<uint64_t> &before, const std::vector<uint64_t> &after) {
-    Differ d{before, after, {}};
-    d.region(0, before.size(), 0, after.size(), true);
-    d.settle();
-    return std::move(d.out);
+    if (before.size() + after.size() > INT_MAX / 2) return {{0, before.size(), 0, after.size()}};
+    // Git has no line after the last line end.
+    static const uint64_t nothing = line_hashes("")[0];
+    if (!before.empty() && !after.empty() && before.back() == nothing && after.back() == nothing) {
+        const std::vector<uint64_t> x(before.begin(), before.end() - 1), y(after.begin(), after.end() - 1);
+        return compare(x, y);
+    }
+    return compare(before, after);
 }
 
 }  // namespace stc

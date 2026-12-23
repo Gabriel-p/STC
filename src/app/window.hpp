@@ -510,6 +510,13 @@ struct Window {
     bool change_setting(const std::string &section, const std::string &key, const std::string &value);
     bool settings_accepted(const BufferPtr &b);
     void mark_settings(Buffer *b, const std::vector<IniProblem> &problems);
+    // The settings' window closes with the last window of the editor. Those have
+    // names on the session bus: a window apart takes one when it opens the settings.
+    void follow_editors();
+    void editors_changed();
+    std::set<std::string> editors;
+    GDBusConnection *editors_bus = nullptr;
+    guint editors_watch = 0, editors_timer = 0, bus_name = 0;
     void recheck_soon();  // Marks what is wrong in the tab again once typing pauses.
     guint settings_timer = 0, alert_timer = 0;
     void settings_alert();
@@ -889,8 +896,13 @@ struct Window {
     void code_font(GtkWidget *label, const Editor &e);
     static std::string doc_text(const json::Value &documentation);
     // The card over a name, and definitions found without a server (hover.cpp).
+    struct HoverProblems {
+        std::string text;
+        std::vector<std::pair<std::string, std::function<void()>>> fixes;  // Links that correct them.
+    };
     struct HoverCard {
-        std::string problems, code, docs, note;
+        HoverProblems problems;
+        std::string code, docs, note;
         std::function<void()> definition, references;
         std::vector<std::pair<std::string, std::function<void()>>> places;  // When a name has several.
     };
@@ -911,7 +923,17 @@ struct Window {
     void show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool from_mouse);
     void hide_hover();
     bool pointer_on_hover();
-    void hover_by_name(Group &g, sptr_t pos, const std::string &problems, bool from_mouse);
+    void hover_by_name(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse);
+    void show_hover_text(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse);
+    int hover_asked = 0;  // Counts the cards asked for: an answer for an earlier one is dropped.
+    // What a server proposes for the problems at a place: its title and its action.
+    struct Fix {
+        std::string title, kind;
+        json::Value action;
+        int server = 0;
+    };
+    void find_fixes(Buffer *b, sptr_t from, sptr_t to, bool quick_only, int timeout_ms, std::function<void(std::vector<Fix>)> done);
+    void apply_fix(const Fix &fix, uint64_t serial, size_t revision);
     void find_by_name(const std::string &name, Buffer *from, bool project, std::function<void(std::vector<Found>)> done);
     void open_found(const Found &f);
     std::string name_at(Editor &e, sptr_t pos);

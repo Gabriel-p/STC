@@ -18,6 +18,7 @@ struct IniLine {
 struct IniProblem {
     size_t line = 0;  // Counted from 0.
     std::string text;
+    bool warning = false;  // The line is in force all the same.
 };
 std::vector<IniLine> ini_lines(const std::string &text);
 

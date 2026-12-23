@@ -11,6 +11,8 @@ namespace {
 
 constexpr size_t kCompletionLimit = 300;
 constexpr int kRequestTimeoutMs = 10000;
+constexpr int kHoverFixesMs = 400;
+constexpr size_t kMostHoverFixes = 6;
 // didChange waits this long after an edit, and at most kSyncMaxDelayMs in a burst.
 constexpr guint kSyncDelayMs = 80;
 constexpr gint64 kSyncMaxDelayMs = 400;
@@ -1217,19 +1219,39 @@ void Window::completion_selected(Group &g, const SCNotification *n) {
 void Window::show_hover(Group &g, sptr_t pos, bool from_mouse) {
     Buffer *b = g.shown;
     if (!b || b->lang != Language::Python) return;
-    Editor &e = g.view->edit;
     if (from_mouse && hover_card && pointer_on_hover()) return;  // Its card is up.
     // A diagnostic under the pointer comes first.
-    std::string problems;
+    HoverProblems problems;
     for (const auto &d : b->diagnostics)
         if (d.start <= pos && pos <= std::max(d.end, d.start + 1))
-            problems += (problems.empty() ? "" : "\n") + std::string(severity_name(d.severity)) + ": " +
-                        first_line(d.message) + " (" + d.source + (d.code.empty() ? "" : " " + d.code) + ")";
+            problems.text += (problems.text.empty() ? "" : "\n") + std::string(severity_name(d.severity)) + ": " +
+                             first_line(d.message) + " (" + d.source + (d.code.empty() ? "" : " " + d.code) + ")";
+    const int asked = ++hover_asked;
+    if (problems.text.empty()) return show_hover_text(g, pos, problems, from_mouse);
+    // Its corrections come with it, unless the server takes long to name them.
+    find_fixes(b, pos, pos, true, kHoverFixesMs, [this, b, pos, from_mouse, asked, problems, serial = b->serial, revision = b->revision,
+                                                  index = g.index](std::vector<Fix> fixes) mutable {
+        if (asked != hover_asked || index >= columns) return;
+        Group &g = *groups[static_cast<size_t>(index)];
+        if (g.shown != b || b->serial != serial || b->revision != revision) return;
+        for (auto &fix : fixes) {
+            if (problems.fixes.size() == kMostHoverFixes) break;
+            const std::string title = fix.title;
+            problems.fixes.emplace_back(title, [this, fix = std::move(fix), serial, revision] { apply_fix(fix, serial, revision); });
+        }
+        show_hover_text(g, pos, problems, from_mouse);
+    });
+}
+
+// The definition and documentation of the name at pos, under its problems.
+void Window::show_hover_text(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse) {
+    Buffer *b = g.shown;
+    Editor &e = g.view->edit;
     // A function's own name is where the card would lead: there is nothing to
     // show there but problems. The command still answers.
     if (from_mouse && names_itself(e, pos)) {
         if (trace) std::fprintf(stderr, "hover on a definition\n");
-        if (!problems.empty()) show_hover_card(g, pos, {problems, {}, {}, {}, {}, {}, {}}, true);
+        if (!problems.text.empty()) show_hover_card(g, pos, {problems, {}, {}, {}, {}, {}, {}}, true);
         return;
     }
     LspClient *s = b->workspace ? b->workspace->servers[PythonWorkspace::types].get() : nullptr;
@@ -1727,67 +1749,115 @@ void Window::run_tool_install(std::vector<std::vector<std::string>> steps, size_
     if (!tool_install->start(options, error)) message("Could not run " + options.argv[0] + ": " + error);
 }
 
+// Asks the servers what they would do about the problems between two places.
+// quick_only: corrections of these problems, not other changes to the code.
+void Window::find_fixes(Buffer *b, sptr_t from, sptr_t to, bool quick_only, int timeout_ms, std::function<void(std::vector<Fix>)> done) {
+    if (!b->workspace) return done({});
+    struct Answers {
+        std::vector<Fix> of[2];
+        int pending = 1;  // This function itself, so that done runs once.
+    };
+    auto answers = std::make_shared<Answers>();
+    auto finish = [answers, done = std::move(done)] {
+        if (--answers->pending) return;
+        std::vector<Fix> all = std::move(answers->of[PythonWorkspace::lint]);
+        for (auto &fix : answers->of[PythonWorkspace::types]) all.push_back(std::move(fix));
+        done(std::move(all));
+    };
+    lsp_flush(b);
+    for (int which = 0; which < 2; ++which) {
+        LspClient *s = b->workspace->servers[which].get();
+        if (!s || !s->ready() || !s->supports("codeActionProvider")) continue;
+        json::Value diags = json::Value::array(), range;
+        with_doc(b, [&](Editor &e) {
+            for (const auto &d : b->diagnostics)
+                if (d.server == which && d.start <= to && from <= std::max(d.end, d.start + 1)) diags.push(d.raw);
+            range = json::Value::object({{"start", lsp_position(e, from, s->utf8())}, {"end", lsp_position(e, to, s->utf8())}});
+        });
+        if (quick_only && diags.a.empty()) continue;
+        json::Value context = json::Value::object({{"diagnostics", diags}});
+        if (quick_only) {
+            // The whole of each problem: a server may ignore what begins elsewhere.
+            range = diags.a[0]["range"];
+            json::Value only = json::Value::array();
+            only.push("quickfix");
+            context = json::Value::object({{"diagnostics", diags}, {"only", only}});
+        }
+        ++answers->pending;
+        s->request("textDocument/codeAction", json::Value::object({
+            {"textDocument", json::Value::object({{"uri", file_uri(b->path.string())}})},
+            {"range", range},
+            {"context", context},
+        }), [answers, finish, which, quick_only](const json::Value &result, const json::Value *error) {
+            if (!error)
+                for (const auto &a : result.a) {
+                    const std::string kind = a["kind"].str();
+                    if (a["disabled"].is_object() || (quick_only && !kind.empty() && !kind.starts_with("quickfix"))) continue;
+                    answers->of[which].push_back({a["title"].str(), kind, a, which});
+                }
+            finish();
+        }, timeout_ms);
+    }
+    finish();
+}
+
+// Makes the change, unless the text or the server is no longer what it was.
+void Window::apply_fix(const Fix &fix, uint64_t serial, size_t revision) {
+    auto server = [this, serial, which = fix.server](Buffer *&b) -> LspClient * {
+        for (const auto &open : buffers)
+            if (open->serial == serial) b = open.get();
+        LspClient *s = b && b->workspace ? b->workspace->servers[which].get() : nullptr;
+        return s && s->ready() ? s : nullptr;
+    };
+    auto run = [this, server, revision, title = fix.title](const json::Value &action) {
+        Buffer *b = nullptr;
+        LspClient *s = server(b);
+        if (!s) return;
+        if (action.has("edit")) {
+            if (!apply_workspace_edit(action["edit"], s->utf8(), b, revision)) return;
+            message("Done: " + title);
+        }
+        if (action["command"].is_object())
+            s->request("workspace/executeCommand", json::Value::object({
+                {"command", action["command"]["command"]},
+                {"arguments", action["command"]["arguments"]},
+            }), nullptr, kRequestTimeoutMs);
+        else if (action["command"].is_string())
+            s->request("workspace/executeCommand", json::Value::object({
+                {"command", action["command"]}, {"arguments", action["arguments"]}}), nullptr, kRequestTimeoutMs);
+    };
+    Buffer *b = nullptr;
+    LspClient *s = server(b);
+    if (!s) return message("The server that proposed this is no longer running.");
+    if (!fix.action.has("edit") && !fix.action.has("command") && s->capabilities()["codeActionProvider"]["resolveProvider"].truthy())
+        s->request("codeAction/resolve", fix.action, [run](const json::Value &r, const json::Value *err) {
+            if (!err) run(r);
+        }, kRequestTimeoutMs);
+    else
+        run(fix.action);
+}
+
 void Window::quick_fix() {
     Buffer *b = python_buffer();
     if (!b) return;
     Editor &e = current().view->edit;
-    const sptr_t caret = e.send(SCI_GETCURRENTPOS);
-    const sptr_t line = e.line_of(caret);
-    auto actions = std::make_shared<std::vector<std::pair<json::Value, LspClient *>>>();
-    auto pending = std::make_shared<int>(0);
-    const size_t revision = b->revision;
-    auto finish = [this, actions, b, revision] {
-        if (current().shown != b || b->revision != revision) return;
+    const sptr_t line = e.line_of(e.send(SCI_GETCURRENTPOS));
+    bool any = false;
+    for (const auto &s : b->workspace->servers) any |= s && s->ready() && s->supports("codeActionProvider");
+    if (!any) return message("No running server offers fixes.");
+    find_fixes(b, e.send(SCI_POSITIONFROMLINE, line), e.send(SCI_GETLINEENDPOSITION, line), false, kRequestTimeoutMs,
+               [this, b, serial = b->serial, revision = b->revision](std::vector<Fix> fixes) {
+        if (current().shown != b || b->serial != serial || b->revision != revision) return;
+        if (fixes.empty()) return message("No fixes here.");
         palette_items.clear();
-        for (const auto &[action, server] : *actions) {
-            const json::Value a = action;
-            LspClient *s = server;
-            palette_items.push_back({a["title"].str(), s->name() + (a["kind"].str().empty() ? "" : " · " + a["kind"].str()),
-                [this, a, s, b, revision] {
-                    auto run = [this, s, b, revision](const json::Value &resolved) {
-                        if (resolved.has("edit") && !apply_workspace_edit(resolved["edit"], s->utf8(), b, revision))
-                            return;
-                        if (resolved["command"].is_object())
-                            s->request("workspace/executeCommand", json::Value::object({
-                                {"command", resolved["command"]["command"]},
-                                {"arguments", resolved["command"]["arguments"]},
-                            }), nullptr, kRequestTimeoutMs);
-                        else if (resolved["command"].is_string())
-                            s->request("workspace/executeCommand", json::Value::object({
-                                {"command", resolved["command"]}, {"arguments", resolved["arguments"]}}), nullptr, kRequestTimeoutMs);
-                    };
-                    if (!a.has("edit") && !a.has("command") && s->capabilities()["codeActionProvider"]["resolveProvider"].truthy())
-                        s->request("codeAction/resolve", a, [run](const json::Value &r, const json::Value *err) {
-                            if (!err) run(r);
-                        }, kRequestTimeoutMs);
-                    else
-                        run(a);
-                }});
+        for (auto &fix : fixes) {
+            LspClient *s = b->workspace ? b->workspace->servers[fix.server].get() : nullptr;
+            const std::string title = fix.title, about = (s ? s->name() : "") + (fix.kind.empty() ? "" : " · " + fix.kind);
+            palette_items.push_back({title, about, [this, fix = std::move(fix), serial, revision] { apply_fix(fix, serial, revision); }});
         }
-        if (palette_items.empty()) return message("No fixes here.");
         show_palette(PaletteMode::Items);
         gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Fixes and actions");
-    };
-    for (int which = 0; which < 2; ++which) {
-        LspClient *s = b->workspace->servers[which].get();
-        if (!s || !s->ready() || !s->supports("codeActionProvider")) continue;
-        json::Value diags = json::Value::array();
-        for (const auto &d : b->diagnostics)
-            if (d.server == which && e.line_of(d.start) <= line && line <= e.line_of(d.end)) diags.push(d.raw);
-        const sptr_t a = e.send(SCI_POSITIONFROMLINE, line), z = e.send(SCI_GETLINEENDPOSITION, line);
-        ++*pending;
-        s->request("textDocument/codeAction", json::Value::object({
-            {"textDocument", json::Value::object({{"uri", file_uri(b->path.string())}})},
-            {"range", json::Value::object({{"start", lsp_position(e, a, s->utf8())}, {"end", lsp_position(e, z, s->utf8())}})},
-            {"context", json::Value::object({{"diagnostics", diags}})},
-        }), [actions, pending, finish, s](const json::Value &result, const json::Value *error) {
-            if (!error)
-                for (const auto &a : result.a)
-                    if (!a["disabled"].is_object()) actions->emplace_back(a, s);
-            if (--*pending == 0) finish();
-        }, kRequestTimeoutMs);
-    }
-    if (*pending == 0) message("No running server offers fixes.");
+    });
 }
 
 void Window::organize_imports() {

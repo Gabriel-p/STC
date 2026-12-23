@@ -755,10 +755,69 @@ def hover_card(v, home):
         assert app.process.wait(timeout=10) == 0
 
 
+def hover_fixes(v, home):
+    """The card over a problem offers its fixes, and a click makes them."""
+    print("hover fixes", flush=True)
+    path = home / "fixes.py"
+
+    def card(count, line, fixes):
+        top = int(re.findall(r"minimap group=0 fixes\.py at x=\d+ y=(\d+)", app.text())[-1])
+        v.move(326 + 3 * 9 + 3, top + line * 22 + 11)
+        sleep(0.05)
+        v.move(326 + 3 * 9, top + line * 22 + 11)
+        wait_for(lambda: app.text().count("hover shown") >= count, lambda: f"no card:\n{app.text()[-1500:]}", 5)
+        x, y, w, h, n = map(int, re.findall(r"hover shown group=0 x=(\d+) y=(\d+) w=(\d+) h=(\d+) places=\d+ fixes=(\d+)", app.text())[-1])
+        assert n == fixes, (n, app.text()[-1500:])
+        # The last link; one line of about 22 px each.
+        return lambda k: v.click(x + 60, y + h - 19 - 22 * (fixes - 1 - k))
+
+    def saved(text):
+        app.save()
+        wait_for(lambda: path.read_text() == text, lambda: f"{path.read_text()!r}\n{app.text()[-1500:]}", 5)
+
+    python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="false")
+    path.write_text("a = 1\nTODO = 2\nTODO = 3\n")
+    with start(v, home, [path], "fixes.py", fresh=True) as app:
+        app.wait("diagnostics fixes.py server=1 count=2", timeout=15)
+        app.wait("minimap group=0 fixes.py at")
+        sleep(0.5)
+        card(1, 1, 2)(0)
+        app.wait("message Done: Fake (todo): Finish it")
+        app.wait("hover closed")
+        saved("a = 1\nDONE = 2\nTODO = 3\n")
+        app.wait("diagnostics fixes.py server=1 count=1")
+        sleep(0.3)
+        card(2, 2, 2)(1)
+        saved("a = 1\nDONE = 2\nTODO = 3  # noqa\n")
+        v.key(CTRL, "z")  # In one step.
+        saved("a = 1\nDONE = 2\nTODO = 3\n")
+    # A server that does not answer in time does not hold the card.
+    v.env["FAKE_LSP_DELAY_MS"] = "1500"
+    try:
+        with start(v, home, [path], "fixes.py", fresh=True) as app:
+            app.wait("diagnostics fixes.py server=1 count=1", timeout=15)
+            sleep(0.5)
+            card(1, 2, 0)
+    finally:
+        del v.env["FAKE_LSP_DELAY_MS"]
+    if ruff := find_tool("ruff", "RUFF"):
+        python_settings(home, type_checker="none", ruff_command=ruff, format_on_save="false")
+        (home / "ruff.toml").write_text('[lint]\nselect = ["E", "F", "I"]\n')
+        path.write_text("import sys\nimport os\n\nprint(os, sys)\n")
+        with start(v, home, [path], "fixes.py", fresh=True) as app:
+            app.wait("diagnostics fixes.py server=1 count=1", timeout=15)
+            sleep(0.5)
+            card(1, 0, 2)(0)
+            app.wait("Organize imports")
+            saved("import os\nimport sys\n\nprint(os, sys)\n")
+        (home / "ruff.toml").unlink()
+    print("hover_fixes: offered under the problem, made with a click, undone in one step")
+
+
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = [sync_and_offsets, slow_server, server_crash, tools_absent, format_on_save, project_trust, hover_paint, hover_card, python_scenario]
+        tests = [sync_and_offsets, slow_server, server_crash, tools_absent, format_on_save, project_trust, hover_paint, hover_card, hover_fixes, python_scenario]
         only = sys.argv[1:]
         for test in tests:
             if not only or test.__name__ in only:
