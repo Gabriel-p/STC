@@ -29,7 +29,8 @@ constexpr int change_margin = 0, number_margin = 1, symbol_margin = 2;
 constexpr int info_marker = 20, warning_marker = 21, error_marker = 22;
 const char *language_name(Language language);
 namespace theme { struct Page; }
-const theme::Page &page_for(Language language);  // The colours its files are shown in.
+const theme::Page &page_for(bool paper);  // The page of code, or that of Markdown and .txt files.
+bool on_paper(const std::filesystem::path &path, Language language);  // Whether a file has the second.
 Language language_for(const std::filesystem::path &path);
 
 // View appearance that can vary by language.
@@ -59,8 +60,8 @@ struct Editor {
     }
 
     // View level.
-    void configure(const Look &look, Language language = Language::Plain);
-    void colors(Language language, bool slant = true);
+    void configure(const Look &look, bool paper = false);
+    void colors(Language language, bool paper = false, bool slant = true);
     void shape_removals();  // Fits the marks for removed lines to the line height.
     void show_numbers(bool numbers, bool changes);
     void markdown_colors(bool slant);

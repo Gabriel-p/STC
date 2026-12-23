@@ -47,7 +47,7 @@ public:
     Result check(std::string_view text, const std::vector<prose::Span> &words, const std::vector<std::string> &names);
     // The dictionary that knows most of the words nearby comes first.
     std::vector<std::string> suggest(const std::string &word, const std::string &line, const std::string &nearby, const std::vector<std::string> &names);
-    void accept(const std::vector<std::string> &words);  // From the personal list, or for this session.
+    void accept(const std::vector<std::string> &words);  // Your own words, in place of those given before.
     void look_again() { added = true; }  // A dictionary that was missing may be there now.
 
 private:

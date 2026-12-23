@@ -223,7 +223,9 @@ bool Keymap::old_default(const std::string &command, const std::string &keys) {
     return command == "zoom_in" && keys == "ctrl+=, ctrl+plus, ctrl+kp_add";
 }
 
-bool Keymap::retired(const std::string &command) { return command == "new_python_file" || command == "toggle_menu"; }
+bool Keymap::retired(const std::string &command) {
+    return command == "new_python_file" || command == "toggle_menu" || command == "theme_dark" || command == "theme_light";
+}
 
 std::string Keymap::template_text(bool with_common) {
     std::string out = std::string("[keys]\n") + intro;

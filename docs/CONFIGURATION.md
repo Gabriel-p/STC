@@ -34,11 +34,12 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 | Path | Written by | Contents |
 | --- | --- | --- |
-| `~/.config/stc/settings-user.ini` | You | Your settings and key bindings, below: only what differs from the defaults. "Preferences: Settings" and "Preferences: Key Bindings" open it beside the defaults, in a window for the two, and create it when there is none. It is the only file here to edit by hand. |
+| `~/.config/stc/settings-user.ini` | You | Your settings and key bindings, below: only what differs from the defaults. "Preferences: Settings" and "Preferences: Key Bindings" open it beside the defaults, in a window for the two, and create it when there is none. Edit this file by hand, and the themes. |
 | `~/.config/stc/settings-default.ini` | Opening the settings | Every setting with its explanation and the default keys, for reference. It opens read-only, and STC writes it anew, so changes to it are lost. |
 | `~/.config/stc/settings.ini.bak` | The first start of 0.7.2 | The settings file of 0.7.1 and before, as it was before STC reduced it to your changes |
 | `~/.config/stc/keymap.ini.bak` | The first start of 0.6.6 | The key bindings file of earlier versions, kept after its lines moved to `[keys]` in the settings |
-| `~/.config/stc/dictionary.txt` | "Add to the dictionary" | Personal word list, one word per line |
+| `~/.config/stc/themes/` | Starting STC, and you | The [themes](#themes), a file each: the two of STC and your own |
+| `~/.config/stc/dictionary.txt` | STC up to 0.7.8 | Words you added then, one per line. They still count; new ones go to `added_words` in the settings. |
 | `~/.config/stc/dictionaries/` | "Spelling: Add Dictionary…", or you | Your own [spelling dictionaries](#spelling), a `.dic` and an `.aff` file each |
 | `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files and the minimap are shown |
 | `NAME.project.stc`, where you save it | Changes in a project's window, and closing it | The same for one [project](GUIDE.md#projects), except the recent folders. It can be edited by hand while the project is closed; `format=1` and `folder=.` under `[project]` are enough for a new one. |
@@ -77,7 +78,7 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | Key | Default | Meaning |
 | --- | --- | --- |
 | **[editor]** | | |
-| `theme` | `dark` | Colours of the whole window: `dark` is Mariana, `light` is Solarized Light. Preferences > Theme and the commands `theme_dark`, `theme_light` and `toggle_theme` write it. |
+| `theme` | `Mariana` | Colours of the whole window: `Mariana`, `Solarized Light` or the name of a file in the [themes](#themes) folder. "UI: Select Theme" and `toggle_theme` write it. |
 | `font_face` | `DejaVu Sans Mono` | Per language. Editor font. STC brings DejaVu Sans Mono with it, for its own windows only; any installed font name works. |
 | `font_size` | `11` | Per language. Points, 6–72. |
 | `ruler` | `88` | Per language. Column of the vertical guide, 0 for none. |
@@ -96,6 +97,8 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | `ensure_newline_at_eof_on_save` | `false` | Per language. |
 | `spell_check` | `true` | Per language. Underline misspelled words and count them at the bottom. See [Spelling](#spelling) for what is checked. |
 | `dictionaries` | `en_US;es_ES` | Per language. The dictionaries, separated by semicolons. A word is right if one of them has it. |
+| `added_words` | | Words that are right for every dictionary, separated by semicolons. "Add … to Dictionary" writes them. |
+| `ignored_words` | | The same, for "Ignore …". |
 | `fallback_encoding` | `Windows-1252` | How to read files that are neither UTF-8 nor UTF-16 with a byte order mark: any name that `iconv -l` lists, such as `ISO-8859-2` or `Windows-1251`. They are saved the same way. |
 | `hot_exit` | `true` | Keep unsaved buffers when the window closes, without asking. With `false`, closing asks what to do with unsaved buffers. |
 | `remember_session` | `true` | Reopen the previous tabs and layout at startup. [Projects](GUIDE.md#projects) always do. |
@@ -162,6 +165,25 @@ Drop files from a file manager on a pane's text or tab bar to open them there, e
 
 The bottom of the window shows, from the right of the syntax: what the language tools and the last command say, which goes after some seconds, the number of misspelled words, the git branch with the number of files that have changes, the indentation, the caret's place, the encoding and the line endings. A click on the misspelled words goes to the next one, and a click on the branch runs `click_command`. The branch is that of the repository of the file being edited; it is read again after a save, when files in the side bar change and when you come back to the window.
 
+## Themes
+
+A theme is a file of names and colours in `~/.config/stc/themes/`, called `NAME.ini`. STC puts its two there, `Mariana.ini` and `Solarized Light.ini`, with a comment on what each colour is for.
+
+- "UI: Select Theme", also under Preferences, lists them. The window shows the selected one; Enter keeps it and Escape goes back.
+- "UI: Edit Theme" opens the file of the theme in use. What you save shows at once in every window, and a line that is not a colour is underlined.
+- For a theme of your own, copy a file under another name. It may have only the colours you want to change: the others are as in Mariana, or as in Solarized Light when `background` under `[page]` is light.
+
+```ini
+[page]
+background=#101820
+
+[code]
+keyword=#ff9f80
+same_name=#7ee06b
+```
+
+`[interface]` is the window around the text, `[signs]` problems and changed lines, `[page]` and `[code]` the text of most files, `[table]` the columns of a table, and `[markdown]` the page of Markdown and `.txt` files. A new version of STC brings its two files up to date unless you changed them. Delete one to have the original again.
+
 ## Spelling
 
 Misspelled words are underlined once typing pauses. What is checked depends on the file:
@@ -174,7 +196,7 @@ Misspelled words are underlined once typing pauses. What is checked depends on t
 | reStructuredText | The prose, without code, directives, roles, targets and comments |
 | Python | Comments and docstrings, without the names that the code uses |
 
-Acronyms, words with digits or inner capitals, addresses and paths are skipped everywhere. Ctrl+. on a word lists suggestions, "Add to the dictionary" and "Ignore", and Ctrl+F6 and Ctrl+Shift+F6 go to the next and the previous misspelled word. "Spelling: Toggle Spell Check" turns it off until STC closes, `spell_check=false` for good.
+Acronyms, words with digits or inner capitals, addresses and paths are skipped everywhere. A right click on a word, or Ctrl+., lists suggestions, "Add … to Dictionary" and "Ignore …", which keep the word in your settings, for every dictionary and window. Take it out of `added_words` or `ignored_words` there to have it marked again. Ctrl+F6 and Ctrl+Shift+F6 go to the next and the previous misspelled word. "Spelling: Toggle Spell Check" turns it off until STC closes, `spell_check=false` for good.
 
 English (`en_US`) and Spanish (`es_ES`) come with STC and are used together. Other dictionaries are pairs of files in Hunspell's format, as in Sublime Text: `NAME.dic` with the words and `NAME.aff` with the rules. To add one:
 
@@ -357,9 +379,9 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `toggle_hidden_files` | View: Toggle Hidden Files |  |
 | `toggle_monitor` | View: Toggle CPU and Memory |  |
 | `toggle_minimap` | View: Toggle Minimap |  |
-| `theme_dark` | Preferences: Dark Theme |  |
-| `theme_light` | Preferences: Light Theme |  |
-| `toggle_theme` | Preferences: Switch between Dark and Light Theme |  |
+| `select_theme` | UI: Select Theme |  |
+| `edit_theme` | UI: Edit Theme |  |
+| `toggle_theme` | UI: Switch between Dark and Light Theme |  |
 | `open_menu` | View: Open Menu | `f10` |
 | `reveal_in_sidebar` | File: Reveal in Side Bar |  |
 | `refresh_folders` | Project: Refresh Folders |  |

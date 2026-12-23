@@ -1,6 +1,7 @@
 // The settings file: reading it, showing it beside the defaults, refusing to
 // save what STC cannot use, and saying so when another program wrote it.
 #include "app/window.hpp"
+#include "theme.hpp"
 #include "io/encoding.hpp"
 
 #include <unistd.h>
@@ -13,7 +14,6 @@
 #include <utility>
 
 namespace stc {
-namespace {
 
 bool read_file(const fs::path &path, std::string &out) {
     std::ifstream in(path, std::ios::binary);
@@ -32,6 +32,7 @@ std::string write_file(const fs::path &path, const std::string &text) {
     return job.status == SaveJob::Ok ? "" : job.error.empty() ? "it changed meanwhile." : job.error;
 }
 
+namespace {
 std::string listed(const std::vector<IniProblem> &problems) {
     constexpr size_t most = 8;
     std::string out;
@@ -48,6 +49,14 @@ fs::path Window::defaults_path() const { return config_dir / "settings-default.i
 std::vector<IniProblem> Window::read_settings(const std::string &text, Settings &into, Keymap &keys) const {
     const std::vector<IniLine> lines = ini_lines(text);
     std::vector<IniProblem> problems = into.load(lines);
+    if (!has_theme(into.theme)) {
+        for (size_t i = lines.size(); i-- > 0;)
+            if (!lines[i].comment && lines[i].section == "editor" && lines[i].key == "theme") {
+                problems.push_back({i, "theme must be the name of a file in " + display_path(themes_folder()) + ", such as Mariana, not \u201c" + into.theme + "\u201d"});
+                break;
+            }
+        into.theme = theme::supplied[0].name;
+    }
     for (auto &p : problems)
         if (const std::string &key = lines[p.line].key; p.text.find("] has no setting ") != std::string::npos && command_index.count(key))
             p.text = key + " is a command: its keys go under [keys]";
@@ -96,8 +105,18 @@ std::string Window::split_settings() {
 
 // Reads the file again and brings the window in line with it.
 void Window::apply_new_settings() {
-    const PythonPrefs before = settings.python;
+    const Settings all = settings;
+    const PythonPrefs &before = all.python;
     load_settings();
+    if (all.added_words != settings.added_words || all.ignored_words != settings.ignored_words) {
+        if (spelling) spelling->accept(accepted_words());
+        ++spell_generation;
+        schedule_spell(1);
+        Settings rest = all;
+        rest.added_words = settings.added_words;
+        rest.ignored_words = settings.ignored_words;
+        if (rest == settings) return;  // Nothing else to draw anew.
+    }
     const PythonPrefs &now = settings.python;
     if (before.type_checker != now.type_checker || before.ruff != now.ruff || before.venv_tools != now.venv_tools ||
         before.ty_command != now.ty_command || before.ruff_command != now.ruff_command ||
@@ -111,10 +130,6 @@ bool Window::has_setting(const std::string &section, const std::string &key) con
     read_file(settings_path(), text);
     const auto lines = ini_lines(text);
     return std::any_of(lines.begin(), lines.end(), [&](const IniLine &l) { return !l.comment && l.section == section && l.key == key; });
-}
-
-void Window::set_theme(const std::string &name) {
-    if (settings.theme != name) change_setting("editor", "theme", name);
 }
 
 // Writes one setting that was chosen in a list. The rest of the file stays as it is.
@@ -234,13 +249,7 @@ void Window::alert_soon() {
 // One window for all of STC shows them. If it is open already, it comes forward.
 void Window::open_settings(const std::string &place) {
     if (kind == WindowKind::Settings) return show_settings(place);
-    if (kind != WindowKind::Session && !bus_name) {
-        if (GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr)) {
-            const std::string name = std::string(kAppId) + ".w" + std::to_string(::getpid());
-            bus_name = g_bus_own_name_on_connection(bus, name.c_str(), G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
-            g_object_unref(bus);
-        }
-    }
+    take_name();
     launch({place.empty() ? "--settings" : "--settings=" + place});
     watch_settings(1000);  // The folder may be new.
 }

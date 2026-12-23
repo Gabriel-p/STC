@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <unordered_set>
 
 namespace stc::prose {
@@ -428,6 +429,55 @@ std::vector<Span> words(std::string_view text, Kind kind) {
     hide_tokens(text, hidden, false);
     collect(text, hidden, 0, out);
     return out;
+}
+
+Span url_at(std::string_view line, size_t at) {
+    static constexpr std::string_view starts[] = {"https://", "http://", "ftp://", "www."};
+    const auto word = [](char c) { return g_ascii_isalnum(c) || c == '_'; };
+    for (size_t i = 0; i <= at && i < line.size(); ++i) {
+        if (i && word(line[i - 1])) continue;
+        size_t scheme = 0;
+        for (const auto s : starts)
+            if (line.size() - i > s.size() && !g_ascii_strncasecmp(line.data() + i, s.data(), s.size())) {
+                scheme = s.size();
+                break;
+            }
+        if (!scheme || !g_ascii_isalnum(line[i + scheme])) continue;
+        const char before = i ? line[i - 1] : '\0';
+        size_t end = i + scheme;
+        for (; end < line.size(); ++end) {
+            const char c = line[end];
+            const std::string_view rest = line.substr(end);
+            if (static_cast<unsigned char>(c) <= ' ' || std::strchr("<>\"`{}|^", c) || (c == '\'' && before == '\'')) break;
+            // Quotes of a text, and an ellipsis.
+            if (rest.starts_with("\u201c") || rest.starts_with("\u201d") || rest.starts_with("\u2019") || rest.starts_with("\u00bb") ||
+                rest.starts_with("\u00ab") || rest.starts_with("\u2026"))
+                break;
+            if (c == '\\') {  // LaTeX and Markdown write some signs with one.
+                if (rest.size() < 2 || !std::strchr("%_#&~$", rest[1])) break;
+                ++end;
+            }
+        }
+        while (end > i + scheme) {
+            const char last = line[end - 1];
+            const std::string_view url = line.substr(i, end - i);
+            const auto more = [&](char close, char open) {
+                return last == close && std::count(url.begin(), url.end(), close) > std::count(url.begin(), url.end(), open);
+            };
+            if (!std::strchr(".,;:!?'*", last) && !more(')', '(') && !more(']', '[')) break;
+            --end;
+        }
+        if (at < end) return {i, end - i};
+        i = end - 1;
+    }
+    return {};
+}
+
+std::string url_target(std::string_view url) {
+    std::string out;
+    for (const char c : url)
+        if (c != '\\') out += c;
+    return url.size() > 4 && !g_ascii_strncasecmp(url.data(), "www.", 4) ? "http://" + out : out;
 }
 
 }  // namespace stc::prose

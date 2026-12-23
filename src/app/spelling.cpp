@@ -38,8 +38,8 @@ bool is_text(const fs::path &path) {
     const std::string name = path.filename().string();
     std::string ext = path.extension().string();
     for (char &c : ext) c = g_ascii_tolower(c);
-    if (name == "CMakeLists.txt" || (ext == ".txt" && name.starts_with("requirements"))) return false;
-    for (const char *e : {".txt", ".text", ".rst", ".adoc", ".asciidoc", ".org", ".eml", ".srt", ".vtt", ".textile"})
+    if (ext == ".txt") return on_paper(path, Language::Plain);
+    for (const char *e : {".text", ".rst", ".adoc", ".asciidoc", ".org", ".eml", ".srt", ".vtt", ".textile"})
         if (ext == e) return true;
     if (!ext.empty()) return false;
     for (const char *n : {"README", "CHANGELOG", "CHANGES", "NEWS", "TODO", "NOTES", "HISTORY", "CONTRIBUTING", "INSTALL",
@@ -93,14 +93,28 @@ void Window::start_spelling() {
     for (const char *folder : {"/usr/share/hunspell", "/usr/local/share/hunspell", "/usr/share/myspell/dicts", "/usr/share/myspell"})
         spell_folders.emplace_back(folder);
     spelling = std::make_shared<Spelling>(spell_folders);
-    // The personal word list, one word per line.
-    std::vector<std::string> words;
+    spelling->accept(accepted_words());
+}
+
+// The words of the settings, and those of dictionary.txt, one per line, where
+// STC kept them up to 0.7.8.
+std::vector<std::string> Window::accepted_words() const {
+    std::vector<std::string> words = settings.added_words;
+    words.insert(words.end(), settings.ignored_words.begin(), settings.ignored_words.end());
     std::ifstream in(config_dir / "dictionary.txt");
     for (std::string word; std::getline(in, word);) {
         if (!word.empty() && word.back() == '\r') word.pop_back();
         if (!word.empty() && word[0] != '#') words.push_back(word);
     }
-    spelling->accept(words);
+    return words;
+}
+
+// Every window has the word at once, as with any other setting.
+void Window::accept_word(const std::string &word, bool add) {
+    std::vector<std::string> words = add ? settings.added_words : settings.ignored_words;
+    if (std::find(words.begin(), words.end(), word) == words.end()) words.push_back(word);
+    if (!change_setting("editor", add ? "added_words" : "ignored_words", Settings::list_value(words))) return;
+    message((add ? "Added \"" : "Ignored \"") + word + "\": it is in " + (add ? "added_words" : "ignored_words") + " in settings-user.ini.");
 }
 
 void Window::spell_check(Buffer *b) {
@@ -224,67 +238,68 @@ std::optional<std::pair<sptr_t, sptr_t>> Window::misspelled_at(const Editor &e, 
     return std::pair{e.send(SCI_INDICATORSTART, spell_indicator, at), e.send(SCI_INDICATOREND, spell_indicator, at)};
 }
 
-void Window::spell_suggest() {
-    Group &g = current();
-    Buffer *b = g.shown;
-    Editor &e = g.view->edit;
-    const auto word_at = b ? misspelled_at(e, e.send(SCI_GETCURRENTPOS)) : std::nullopt;
-    if (!word_at || !spelling) return message(spell_problem.empty() ? "No misspelled word at the caret." : spell_problem);
-    const auto [start, end] = *word_at;
+// Finds what a misspelled word may have meant, on a thread, and remembers which it is.
+void Window::find_suggestions(View &v, std::pair<sptr_t, sptr_t> at, std::function<void(const std::vector<std::string> &)> show) {
+    Buffer *b = v.buf;
+    Editor &e = v.edit;
+    const auto [start, end] = at;
     const std::string word = e.range(start, end);
     const sptr_t from = e.send(SCI_POSITIONBEFORE, std::max<sptr_t>(0, start - 1500));
     const sptr_t to = e.send(SCI_POSITIONAFTER, std::min<sptr_t>(e.send(SCI_GETLENGTH), end + 1500));
     const std::string nearby = e.range(from, to);
-    const sptr_t at = e.line_of(start);
-    const std::string line = e.range(std::max(e.send(SCI_POSITIONFROMLINE, at), from), std::min(e.send(SCI_GETLINEENDPOSITION, at), to));
-    e.send(SCI_GOTOPOS, start);
+    const sptr_t row = e.line_of(start);
+    const std::string line = e.range(std::max(e.send(SCI_POSITIONFROMLINE, row), from), std::min(e.send(SCI_GETLINEENDPOSITION, row), to));
+    spell_target = {b->serial, start, end, word};
     auto found = std::make_shared<std::vector<std::string>>();
     background([found, word, line, nearby, names = spell_names(b), spelling = spelling] { *found = spelling->suggest(word, line, nearby, names); },
-               [this, found, word, start, end, serial = b->serial, revision = b->revision, began = g_get_monotonic_time()] {
+               [this, found, word, show = std::move(show), began = g_get_monotonic_time()] {
         if (closed) return;
+        if (trace) std::fprintf(stderr, "spell suggest word=%s count=%zu first=%s us=%ld\n", word.c_str(), found->size(),
+                                found->empty() ? "" : found->front().c_str(), long(g_get_monotonic_time() - began));
+        show(*found);
+    });
+}
+
+void Window::spell_suggest() {
+    View &v = *current().view;
+    Buffer *b = current().shown;
+    const auto word_at = b ? misspelled_at(v.edit, v.edit.send(SCI_GETCURRENTPOS)) : std::nullopt;
+    if (!word_at || !spelling) return message(spell_problem.empty() ? "No misspelled word at the caret." : spell_problem);
+    const sptr_t start = word_at->first;
+    v.edit.send(SCI_GOTOPOS, start);
+    find_suggestions(v, *word_at, [this, start, serial = b->serial, revision = b->revision](const std::vector<std::string> &found) {
         Buffer *b = current().shown;
         Editor &e = current().view->edit;
         if (!b || b->serial != serial || b->revision != revision || e.send(SCI_GETCURRENTPOS) != start) return;
-        spell_target = {serial, start, end, word};
+        const std::string &word = spell_target.word;
         std::string list;
-        for (const auto &s : *found) list += s + "\n";
+        for (const auto &s : found) list += s + "\n";
         list += "Add \"" + word + "\" to the dictionary\nIgnore \"" + word + "\"";
         e.send(SCI_AUTOCSETSEPARATOR, '\n');
         e.send(SCI_AUTOCSETORDER, SC_ORDER_CUSTOM);
         e.send(SCI_AUTOCSETMAXHEIGHT, 10);
         e.send(SCI_USERLISTSHOW, kSpellList, reinterpret_cast<sptr_t>(list.c_str()));
         completion_list();  // In STC's colours.
-        if (trace) std::fprintf(stderr, "spell suggest word=%s count=%zu first=%s us=%ld\n", word.c_str(), found->size(),
-                                found->empty() ? "" : found->front().c_str(), long(g_get_monotonic_time() - began));
     });
 }
 
 void Window::spell_selected(Group &g, const SCNotification *n) {
     if (n->listType != kSpellList || !n->text) return;
-    Buffer *b = g.shown;
-    if (!b || b->serial != spell_target.serial || !spelling) return;
-    Editor &e = g.view->edit;
-    const std::string choice = n->text;
-    const std::string &word = spell_target.word;
-    const bool add = choice == "Add \"" + word + "\" to the dictionary";
-    if (add) {
-        std::error_code ec;
-        fs::create_directories(config_dir, ec);
-        std::ofstream out(config_dir / "dictionary.txt", std::ios::app);
-        out << word << "\n";
-        message(out.flush() ? "Added \"" + word + "\" to " + display_path(config_dir / "dictionary.txt") + "."
-                            : "Could not write " + display_path(config_dir / "dictionary.txt") + ".");
-    }
-    if (add || choice == "Ignore \"" + word + "\"") {
-        spelling->accept({word});
-        ++spell_generation;
-    } else {
-        // The word must still be where it was.
-        if (spell_target.end > e.send(SCI_GETLENGTH) || e.range(spell_target.start, spell_target.end) != word) return;
-        e.send(SCI_SETTARGETRANGE, spell_target.start, spell_target.end);
-        e.send(SCI_REPLACETARGET, choice.size(), reinterpret_cast<sptr_t>(choice.data()));
-        e.send(SCI_GOTOPOS, spell_target.start + static_cast<sptr_t>(choice.size()));
-    }
+    const std::string choice = n->text, word = spell_target.word;
+    if (choice == "Add \"" + word + "\" to the dictionary") accept_word(word, true);
+    else if (choice == "Ignore \"" + word + "\"") accept_word(word, false);
+    else replace_misspelled(*g.view, choice);
+}
+
+// Puts a suggestion in the place of the word it is for, if that is still there.
+void Window::replace_misspelled(View &v, const std::string &choice) {
+    Editor &e = v.edit;
+    if (!v.buf || v.buf->serial != spell_target.serial || spell_target.end > e.send(SCI_GETLENGTH) ||
+        e.range(spell_target.start, spell_target.end) != spell_target.word)
+        return;
+    e.send(SCI_SETTARGETRANGE, spell_target.start, spell_target.end);
+    e.send(SCI_REPLACETARGET, choice.size(), reinterpret_cast<sptr_t>(choice.data()));
+    e.send(SCI_GOTOPOS, spell_target.start + static_cast<sptr_t>(choice.size()));
     schedule_spell(1);
 }
 
@@ -328,15 +343,10 @@ void Window::choose_dictionaries() {
 }
 
 void Window::use_dictionaries(const std::vector<std::string> &names) {
-    std::string value;
-    for (const auto &name : names) {
-        value += value.empty() ? "" : ";";
-        for (char c : name) value += c == ';' || c == '\\' ? std::string("\\") + c : std::string(1, c);
-    }
     // A language with dictionaries of its own keeps them apart.
     const Buffer *b = current().shown;
     const std::string own = b ? language_name(b->lang) : "";
-    if (!change_setting(has_setting(own, "dictionaries") ? own : "editor", "dictionaries", value)) return;
+    if (!change_setting(has_setting(own, "dictionaries") ? own : "editor", "dictionaries", Settings::list_value(names))) return;
     if (spelling) spelling->look_again();
     std::string said;
     for (const auto &name : names) said += (said.empty() ? "" : ", ") + name;

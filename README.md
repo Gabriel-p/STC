@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.7.8-alpha](https://img.shields.io/badge/version-0.7.8--alpha-3f9c8f)
+![Version 0.7.9-alpha](https://img.shields.io/badge/version-0.7.9--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -53,8 +53,8 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Spell checking in English and Spanish**, both at once, in text, LaTeX, Markdown, reStructuredText and the comments of Python. Any Hunspell dictionary can be added.
 - **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
 - **CSV and other tables** with a colour for each column, which you can line up, search for errors and query with SQL.
-- **Markdown** on a light page of its own and **reStructuredText**, with highlighted code blocks.
-- **A dark and a light theme**, Mariana and Solarized Light, which you can switch while you work.
+- **Markdown and text files** on a light page of their own, and **reStructuredText**, with highlighted code blocks.
+- **Themes in plain files**, Mariana and Solarized Light to start with, that you can change or add to. The window shows each one while you choose.
 
 ### Your work is safe
 
@@ -156,7 +156,7 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is in alpha: the current release is 0.7.8-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
+STC is in alpha: the current release is 0.7.9-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
 Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 
@@ -184,4 +184,4 @@ STC is an independent project. It is not affiliated with or endorsed by Sublime 
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except `src/project/linediff.cpp`, which is based on git's line comparison and under the [LGPL 2.1](LICENSE.LGPL-2.1) or later.

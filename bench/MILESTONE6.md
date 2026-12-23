@@ -611,3 +611,25 @@ Measured on 23 December 2026 in alternation with the 0.7.7-alpha release `1e024f
 For launch the median of the paired differences was -0.7 ms, and 0.6 ms for the first frame. The bold titles are applied with the italics, after the first frame, as another face of the font costs more than ten milliseconds there.
 
 All suites and the Wayland tests passed on the final binary. An AddressSanitizer build ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors. Five tests with time limits missed them while the release was compiled beside it, and three of these passed when repeated alone. The other two, the search during indexing and the speed of long REPL output, and the spelling of a large file have limits which that build is too slow for.
+
+## 0.7.9 Themes as files, spelling in the context menu and files that open in the current window
+
+Nine requests from daily use: a green line under the uses of a name, spelling suggestions in the context menu itself, added and ignored words in the settings, themes as files that can be changed and added to, a list of themes that shows each one, files from the file manager in the window in use, more space above the processor and memory use, a light page for `.txt` files, and a way to open web addresses.
+
+All colours moved from the source to two files. Screenshots of Python, Markdown, LaTeX and CSV files in both themes, taken with 0.7.8 and 0.7.9, are the same in every pixel except where the processor and memory use is shown, which moved.
+
+Two costs showed up in the measurements and were removed. A first start wrote the theme files on the main thread, and flushing them to the disk held up a file being opened at that moment: the 95th percentile rose from about 160 to over 200 ms. They are written on a worker now. A launch with a file asks the session bus which window was used last. It closed the connection afterwards and GTK opened another, before the fonts started to load: 2 to 4 ms in all. The connection is kept now, and the fonts load meanwhile.
+
+Measured on 23 December 2026 in alternation with the 0.7.8-alpha release `cfaaf47b8847`. Opening and launch are of `025d12077666`; typing and tab switches are of `b0366ac6b225`, before those two changes, which do not touch them. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.9 p50 | 0.7.9 p95 | 0.7.8 p50 | 0.7.8 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.34–16.39 | 17.93–17.98 | 16.36–16.40 | 18.29–18.30 |
+| LaTeX edit | 1000 per run, 2 runs | 16.34–16.37 | 17.86–17.96 | 16.37–16.39 | 18.08–18.10 |
+| Tab switch, every 40 ms | 100 per run, 2 runs | 15.1–15.3 | 18.0–18.6 | 14.2–15.0 | 18.0–19.1 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 135.5–140.1 | 151.7–183.4 | 138.9–145.6 | 181.8–202.0 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 133.7–136.6 | 156.3–166.1 | 138.9–146.2 | 179.7–203.9 |
+
+For launch, over 100 pairs, the median of the paired differences was 0.6 ms to the first frame and 0.2 ms to the first edit. The same measurement with two copies of 0.7.8 gave 1.8 and 0.5 ms, so the two versions cannot be told apart. The computer was in use meanwhile.
+
+All suites and the Wayland tests passed on `025d12077666`. The released binary `adc23462914d` differs from it in the text of the About dialog, about the license of the line comparison; the unit checks and the test of that dialog ran on it. An AddressSanitizer build ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors, and after the last changes the settings, projects, branch, window, workflow and spelling suites again. The tests with limits of time that such a slow build does not meet missed them there: large spelling, REPL output and searching while the index is built.

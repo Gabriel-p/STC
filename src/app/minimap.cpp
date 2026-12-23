@@ -98,7 +98,7 @@ gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
     Minimap &m = *g->map;
     Editor &main = g->view->edit;
     const int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
-    const theme::Page &page = page_for(g->view->style_lang);
+    const theme::Page &page = page_for(g->view->paper);
     paint_with(cr, page.back);
     cairo_paint(cr);
     if (!live(*g)) return true;
@@ -126,7 +126,7 @@ gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
     const double columns = (width - kLeft) / kColumn;
     auto shade = [&] {
         if (m.shade_h <= 0) return;
-        const double tone = page.light ? 0 : 1;
+        const double tone = page.light() ? 0 : 1;
         cairo_set_source_rgba(cr, tone, tone, tone, m.hover || m.dragging ? 0.10 : 0.055);
         cairo_rectangle(cr, 0, m.shade_y, width, m.shade_h);
         cairo_fill(cr);

@@ -1,0 +1,4 @@
+// Made from data/themes by CMake.
+#include "theme.hpp"
+
+const stc::theme::Supplied stc::theme::supplied[2] = {{"Mariana", R"theme(@mariana@)theme"}, {"Solarized Light", R"theme(@solarized@)theme"}};

@@ -38,7 +38,7 @@ The file icons in the side bar (data/icons) are from FileIcons,
 https://github.com/braver/FileIcons, Copyright (c) 2018 Koen Lageveen, under
 the MIT License; the license is in data/icons/LICENSE.txt.
 
-The colours for Markdown (src/theme.hpp, src/editor/editor.cpp) are those of
+The colours for Markdown (data/themes/Mariana.ini) are those of
 the MarkdownEditor colour scheme from MarkdownEditing,
 https://github.com/SublimeText-Markdown/MarkdownEditing, under the MIT License:
 
@@ -51,7 +51,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-The light theme (src/theme.hpp, src/editor/editor.cpp) uses the colours of
+The light theme (data/themes/Solarized Light.ini) uses the colours of
 Solarized, https://ethanschoonover.com/solarized, under the MIT License:
 
 Copyright (c) 2011 Ethan Schoonover
@@ -62,7 +62,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-The colours of the dark theme (src/theme.hpp) are those of Mariana, Sublime
+The colours of the dark theme (data/themes/Mariana.ini) are those of Mariana, Sublime
 Text's default colour scheme, by Sublime HQ Pty Ltd and Dmitri Voronianski.
 
 
@@ -87,7 +87,10 @@ and marks under the name at the caret.
 xdiff in git, https://git-scm.com, which comes from LibXDiff, Copyright (C)
 2003 Davide Libenzi, LGPL 2.1 or later: src/project/linediff.cpp follows its
 steps, limits and order of choices closely, so that STC marks the lines that
-git diff shows.
+git diff shows. That file is therefore under the same license, the GNU Lesser
+General Public License, version 2.1 or later; its text is in LICENSE.LGPL-2.1.
+The source of all of STC, with which it can be built again with a changed
+version of that file, is at https://github.com/Gabriel-p/STC.
 
 fzf, https://github.com/junegunn/fzf, MIT License: how Go to File ranks names
 (src/project/fuzzy.cpp).

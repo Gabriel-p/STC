@@ -149,14 +149,14 @@ const char *css = R"(
 std::string style_sheet() {
     const theme::Palette &t = theme::now;
     const std::pair<const char *, unsigned> names[] = {
-        {"ink", t.ink}, {"canvas", t.canvas}, {"white", t.white}, {"blue", t.blue}, {"grey", t.grey}, {"orange", t.orange},
+        {"ink", t.ink}, {"canvas", t.page.back}, {"white", t.white}, {"blue", t.blue}, {"grey", t.grey}, {"orange", t.orange},
         {"link", t.link}, {"chrome", t.chrome}, {"sidebar", t.sidebar}, {"strip", t.strip}, {"strip_hover", t.strip_hover},
         {"strip_line", t.strip_line}, {"strip_current", t.strip_current}, {"raised", t.raised}, {"field", t.field},
         {"field_focus", t.field_focus}, {"row", t.row}, {"hover", t.hover}, {"line", t.line}, {"line_soft", t.line_soft},
         {"bar", t.bar}, {"bar_hover", t.bar_hover}, {"accent", t.accent}, {"accent_low", t.accent_low}, {"accent_bright", t.accent_bright},
         {"on_accent", t.on_accent}, {"on_accent_soft", t.on_accent_soft}, {"soft", t.soft}, {"faint", t.faint}, {"dim", t.dim},
         {"problem", t.problem}, {"shadow", t.shadow},
-        {"page_light", t.markdown.back}, {"page_bar", t.page_bar}, {"page_bar_hover", t.page_bar_hover}, {"page_edge", t.page_edge}};
+        {"page_light", t.paper.back}, {"page_bar", t.paper_bar}, {"page_bar_hover", t.paper_bar_hover}, {"page_edge", t.paper_edge}};
     std::string out;
     for (const auto &[name, value] : names) {
         char line[64];
@@ -396,6 +396,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     }), this);
     g_signal_connect(window, "focus-in-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
         w->time_message();
+        w->note_used();
         w->watch_settings(0);
         w->check_disk();
         w->maybe_rescan();
@@ -481,6 +482,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     }
     title();
     refresh();
+    note_used();
 }
 
 // Every source that runs later, for quitting: none may run once the widgets go.
@@ -491,7 +493,7 @@ void Window::stop_timers() {
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
-                          &message_timer, &menu_fill_idle, &start_guard_timer})
+                          &message_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -510,10 +512,13 @@ Window::~Window() {
         g_file_monitor_cancel(settings_monitor);
         g_object_unref(std::exchange(settings_monitor, nullptr));
     }
+    if (theme_monitor) {
+        g_file_monitor_cancel(theme_monitor);
+        g_object_unref(std::exchange(theme_monitor, nullptr));
+    }
     unwatch_configs();
     if (editors_watch) g_dbus_connection_signal_unsubscribe(editors_bus, std::exchange(editors_watch, 0));
     if (editors_bus) g_object_unref(std::exchange(editors_bus, nullptr));
-    if (bus_name) g_bus_unown_name(std::exchange(bus_name, 0));
     for (auto &b : buffers) b->workspace = nullptr;
     workspaces.clear();  // Stops the language servers.
     LspClient::kill_stopping();
@@ -656,21 +661,23 @@ void Window::focus_group(int index) {
 
 void Window::apply_look(Group &g, bool force) {
     const Language lang = g.shown && !g.shown->reduced && !force_plain ? g.shown->lang : Language::Plain;
+    const bool paper = g.shown && !g.shown->results && !g.shown->repl && on_paper(g.shown->path, lang);
     View &v = *g.view;
     // The scroll bar and the frame of the minimap belong to the group, whose
     // tabs may have different pages, and go with the one shown.
     auto shade = [&](GtkWidget *w) {
         auto *context = gtk_widget_get_style_context(w);
-        if (page_for(lang).light) gtk_style_context_add_class(context, "light");
+        if (paper) gtk_style_context_add_class(context, "light");
         else gtk_style_context_remove_class(context, "light");
     };
     shade(g.vbar);
     if (g.map) shade(g.map->frame);
-    if (!force && v.styled && v.style_lang == lang && v.look_version == look_version) return;
-    v.edit.configure(settings.get(lang).look, lang);
-    v.edit.colors(lang, slanted);
+    if (!force && v.styled && v.style_lang == lang && v.paper == paper && v.look_version == look_version) return;
+    v.edit.configure(settings.get(lang).look, paper);
+    v.edit.colors(lang, paper, slanted);
     v.styled = true;
     v.style_lang = lang;
+    v.paper = paper;
     v.look_version = look_version;
     shade(v.edit.widget);
 }
@@ -684,30 +691,34 @@ void Window::set_margins(Group &g) {
 }
 
 // Takes the theme of the settings, for the window and everything drawn in it.
-void Window::apply_theme() {
-    const theme::Palette &wanted = settings.theme == "light" ? theme::solarized : theme::mariana;
-    if (style && wanted.light == theme::now.light) return;
+bool Window::apply_theme() {
+    const std::string &name = theme_tried.empty() ? settings.theme : theme_tried;
+    std::vector<IniProblem> problems;
+    const gint64 began = g_get_monotonic_time();
+    const theme::Palette wanted = read_theme(name, problems);
+    const long read_us = long(g_get_monotonic_time() - began);
+    if (style && wanted == theme::now) return false;
     theme::now = wanted;
     const bool fresh = !style;
     if (fresh) style = gtk_css_provider_new();
     gtk_css_provider_load_from_data(style, style_sheet().c_str(), -1, nullptr);
-    if (trace) std::fprintf(stderr, "theme %s\n", settings.theme.c_str());
+    if (trace) std::fprintf(stderr, "theme %s read_us=%ld\n", name.c_str(), read_us);
     if (fresh) {
         // Filled first: loading into one already in use styles every widget twice.
         gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window), GTK_STYLE_PROVIDER(style),
                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-        return;
+        return true;
     }
     hide_hover();
     hide_signature();
     hide_detail();
     icons.clear();  // Folders are drawn in its colours.
     gtk_widget_queue_draw(window);
+    return true;
 }
 
-void Window::apply_settings() {
+void Window::restyle() {
     ++look_version;
-    apply_theme();
     for (auto &g : groups) {
         apply_look(*g, true);
         set_margins(*g);
@@ -715,6 +726,11 @@ void Window::apply_settings() {
         if (g->shown && g->shown->base) g->view->edit.shape_removals();
         minimap_follow(*g);
     }
+}
+
+void Window::apply_settings() {
+    apply_theme();
+    restyle();
     csv_settings();
     apply_sidebar_font();
     followed.clear();
@@ -910,7 +926,7 @@ View &Window::add_view(Group &g) {
         if (ev->button != 3) return false;
         Window *w = view->group->win;
         if (w->focus != view->group->index) w->focus_group(view->group->index);
-        if (view->buf && view->buf->repl) w->repl_menu(ev);
+        if (view->buf && view->buf->repl) w->repl_menu(*view, ev);
         else w->editor_menu(*view, ev);
         return true;
     }), &v);
@@ -1565,6 +1581,13 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             schedule_branch(false);
             start_monitor();
             watch_settings(500);
+            settle_timer = g_timeout_add_full(G_PRIORITY_LOW, 700, [](gpointer data) -> gboolean {
+                auto *w = static_cast<Window *>(data);
+                w->settle_timer = 0;
+                w->write_themes();
+                w->take_name();
+                return G_SOURCE_REMOVE;
+            }, this, nullptr);
             if (!track_queue.empty()) {
                 Buffer *any = nullptr;
                 for (auto &b : buffers)

@@ -160,8 +160,8 @@ def save_and_reopen(v, home):
         assert app.clipboard() == b"a = 1\nb = 2\nc = 33\n"
         v.key(CTRL, "z")
         focus(v, "main.py (paper) - STC")
-        with (home / "more").open("a") as log:  # Not in a folder of the project: a plain window.
-            other = sp.Popen([APP, shared / "data.py"], env=v.env, cwd=home, stderr=log)
+        with (home / "more").open("a") as log:  # A plain window beside it.
+            other = sp.Popen([APP, "--no-project", shared / "data.py"], env=v.env, cwd=home, stderr=log)
         wait_for(lambda: shown(v, "data.py - STC"), "no plain window", 10)
         focus(v, "data.py - STC")
         v.key(CTRL, "q")
@@ -203,20 +203,26 @@ def side_by_side(v, home):
         v.key(CTRL, "End")
         type_text(v, "edit two")
         # And the plain window beside them.
-        for name in ("notes.txt", "other.txt"):
+        for name in ("notes.txt", "other.txt", "third.txt"):
             (home / name).write_text("n\n")
-        with start(v, home, [home / "notes.txt"], "notes.txt - STC", name="plain") as plain:
+        with start(v, home, ["--no-project", home / "notes.txt"], "notes.txt - STC", name="plain") as plain:
             wait_for(lambda: len(journals(home)) == 2, lambda: str(journals(home)))
             assert "recovered=0" in plain.text(), plain.text()  # Not the projects' text.
             pids = [app.process.pid, pid_of(v, files[two]), plain.process.pid]
             assert len(set(pids)) == 3 and all(pids), pids
-            # A file goes to the project that has its folder, others to the plain window.
-            run_stc(v, home, f"{two}/deep/y.py:1")
-            wait_for(lambda: shown(v, "y.py (two) - STC"), "y.py went elsewhere", 5)
-            run_stc(v, home, one / "x.py")
-            wait_for(lambda: shown(v, "x.py (one) - STC"), "x.py went elsewhere", 5)
+            # A file goes to the window used last, whatever folder it is in.
             run_stc(v, home, home / "other.txt")
             plain.wait("load other.txt")
+            focus(v, "b.py (two) - STC")
+            sleep(0.3)
+            run_stc(v, home, home / "third.txt")
+            wait_for(lambda: shown(v, "third.txt (two) - STC"), "third.txt went elsewhere", 5)
+            v.key(CTRL, "w")
+            # On request it goes to the project that has its folder.
+            run_stc(v, home, "--in-project", f"{two}/deep/y.py:1")
+            wait_for(lambda: shown(v, "y.py (two) - STC"), "y.py went elsewhere", 5)
+            run_stc(v, home, "--in-project", one / "x.py")
+            wait_for(lambda: shown(v, "x.py (one) - STC"), "x.py went elsewhere", 5)
             # Opening a project again shows its window.
             run_stc(v, home, files[one])
             run_stc(v, home, home / "two/../two/two.project.stc")
@@ -259,6 +265,49 @@ def side_by_side(v, home):
     text = files[one].read_text()
     assert "path=a.py" in text and "path=x.py" in text and "b.py" not in text, text
     print("side_by_side: two projects and a plain window")
+
+
+def current_window(v, home):
+    """What the file manager opens goes to the selected pane of the window used last, a project's or a separate one's too."""
+    configure(home)
+    proj = make(home, "proj", {"a.py": "a = 1\n", "b.py": "b = 1\n"})
+    file = proj / "p.project.stc"
+    file.write_text("[project]\nformat=1\nfolder=.\n[window]\ncolumns=2\n[group 0]\ntabs=buffer 1;\nactive=0\n"
+                    "[group 1]\ntabs=buffer 2;\nactive=0\n[buffer 1]\npath=a.py\n[buffer 2]\npath=b.py\n")
+    for name in ("one.txt", "two.txt", "three.txt", "four.txt"):
+        (home / name).write_text(f"{name}\n")
+    with start(v, home, [file], "(p) - STC", fresh=True) as app:
+        app.wait("load b.py")
+        # Only a project is open: no plain window starts for a file outside it.
+        for key, name in (("1", "one.txt"), ("2", "two.txt")):
+            v.key(CTRL, key)
+            sleep(0.2)
+            run_stc(v, home, home / name)
+            wait_for(lambda: shown(v, f"{name} (p) - STC"), f"{name} went elsewhere", 5)  # noqa: B023
+        app.wait(r"load two.txt")
+        assert not shown(v, "one.txt - STC") and not shown(v, "two.txt - STC")
+        # A separate window, once it is the one in use.
+        with start(v, home, ["--new-instance", home / "one.txt"], "one.txt - STC", name="apart") as apart:
+            sleep(1)
+            run_stc(v, home, home / "three.txt")
+            apart.wait("load three.txt")
+            focus(v, "two.txt (p) - STC")
+            sleep(0.2)
+            run_stc(v, home, home / "four.txt")
+            app.wait("load four.txt")
+            focus(v, "three.txt - STC")
+            v.key(CTRL, "q")
+            apart.process.wait(timeout=10)
+        focus(v, "four.txt (p) - STC")
+        run_stc(v, home, home / "three.txt")
+        app.wait("load three.txt")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    text = file.read_text()
+    tabs = re.findall(r"^tabs=(.*);$", text, re.M)
+    names = {number: path.rsplit("/")[-1] for number, path in re.findall(r"^\[(buffer \d+)\]\npath=(.*)$", text, re.M)}
+    assert [[names[tab] for tab in pane.split(";")] for pane in tabs] == [["a.py", "one.txt"], ["b.py", "two.txt", "four.txt", "three.txt"]], text
+    print("current_window: a project's pane, a separate window and back")
 
 
 def moved(v, home):
@@ -625,7 +674,7 @@ def opened_last(v, home):
     print("opened_last: after closing and a crash, not once closed or replaced, and told when it is gone")
 
 
-TESTS = [opened_last, new_project, other_ways_in, save_and_reopen, side_by_side, moved, outside_changes, damaged, save_as_again]
+TESTS = [opened_last, new_project, other_ways_in, save_and_reopen, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
 
 
 def run():

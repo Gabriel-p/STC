@@ -182,7 +182,7 @@ install() {
         if [[ -d $data/dictionaries ]]; then cp -r "$data/dictionaries" "$tmp/data/"; fi
         # File icons for the side bar, from the FileIcons package (MIT).
         if [[ -d $data/icons ]]; then cp -r "$data/icons" "$tmp/data/"; fi
-        for doc in README.md CHANGELOG.md LICENSE THIRD_PARTY.txt; do
+        for doc in README.md CHANGELOG.md LICENSE LICENSE.LGPL-2.1 THIRD_PARTY.txt; do
             [[ -f $here/$doc ]] && cp "$here/$doc" "$tmp/"
         done
         if [[ -d $here/docs ]]; then cp -r "$here/docs" "$tmp/"; fi

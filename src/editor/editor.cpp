@@ -67,8 +67,8 @@ Language language_for(const std::filesystem::path &path) {
     return Language::Plain;
 }
 
-void Editor::configure(const Look &look, Language language) {
-    const theme::Page &page = page_for(language);
+void Editor::configure(const Look &look, bool paper) {
+    const theme::Page &page = page_for(paper);
     send(SCI_STYLESETFONT, STYLE_DEFAULT, look.font.c_str());
     send(SCI_STYLESETSIZE, STYLE_DEFAULT, look.size);
     send(SCI_STYLESETBACK, STYLE_DEFAULT, rgb(page.back));
@@ -112,7 +112,7 @@ void Editor::configure(const Look &look, Language language) {
     send(SCI_SETENDATLASTLINE, !look.past_end);
     send(SCI_INDICSETSTYLE, find_indicator, INDIC_ROUNDBOX);
     send(SCI_INDICSETFORE, find_indicator, rgb(page.found));
-    send(SCI_INDICSETALPHA, find_indicator, page.light ? 150 : 60);
+    send(SCI_INDICSETALPHA, find_indicator, page.light() ? 150 : 60);
     send(SCI_INDICSETOUTLINEALPHA, find_indicator, 150);
     send(SCI_INDICSETUNDER, find_indicator, 1);
     send(SCI_INDICSETSTYLE, word_indicator, INDIC_ROUNDBOX);
@@ -121,9 +121,9 @@ void Editor::configure(const Look &look, Language language) {
     send(SCI_INDICSETOUTLINEALPHA, word_indicator, 150);
     send(SCI_INDICSETUNDER, word_indicator, 1);
     send(SCI_INDICSETSTYLE, name_indicator, INDIC_PLAIN);
-    send(SCI_INDICSETFORE, name_indicator, rgb(page.text));
+    send(SCI_INDICSETFORE, name_indicator, rgb(theme::now.same));
     send(SCI_INDICSETSTYLE, bracket_indicator, INDIC_COMPOSITIONTHICK);
-    send(SCI_INDICSETFORE, bracket_indicator, rgb(page.light ? theme::now.page_bracket : theme::now.orange));
+    send(SCI_INDICSETFORE, bracket_indicator, rgb(page.bracket));
     send(SCI_INDICSETOUTLINEALPHA, bracket_indicator, 255);
     send(SCI_BRACEHIGHLIGHTINDICATOR, 1, bracket_indicator);
     send(SCI_INDICSETSTYLE, result_indicator, INDIC_ROUNDBOX);
@@ -192,55 +192,44 @@ void Editor::shape_removals() {
     }
 }
 
-// The MarkdownEditor scheme of MarkdownEditing (MIT License), or the same on
-// a page of Solarized.
+// Markdown on its page: the MarkdownEditor scheme of MarkdownEditing (MIT
+// License), a page of Solarized, or what another theme says.
 void Editor::markdown_colors(bool slant) {
-    struct Look {
+    const theme::Markdown &m = theme::now.markdown;
+    const unsigned page = theme::now.paper.back, text = theme::now.paper.text;
+    const struct {
         int style;
-        unsigned text, back = theme::now.markdown.back;
+        unsigned text, back;
         bool fill = false, line = false;
-    };
-    auto show = [this](std::initializer_list<Look> looks) {
-        for (const auto &look : looks) {
-            send(SCI_STYLESETFORE, look.style, rgb(look.text));
-            send(SCI_STYLESETBACK, look.style, rgb(look.back));
-            send(SCI_STYLESETEOLFILLED, look.style, look.fill);
-            send(SCI_STYLESETUNDERLINE, look.style, look.line);
-        }
-    };
-    const unsigned page = theme::now.markdown.back;
-    if (theme::now.light) {
-        using namespace theme::solar;
-        const unsigned code = 0xf3ecd9;
-        show({{md_text, base01}, {md_heading, orange}, {md_heading_mark, base1}, {md_mark, base1},
-              {md_emphasis, base01}, {md_strong, base02}, {md_strong_emphasis, base02}, {md_strike, base1},
-              {md_code, cyan, code}, {md_code_mark, base1, code}, {md_block, base01, code, true}, {md_language, violet},
-              {md_link, blue}, {md_url, base1, page, false, true}, {md_plain_link, violet, page, false, true},
-              {md_quote, base00}, {md_quote_strong, base00}, {md_quote_mark, 0xd3ccb8, 0xd3ccb8}, {md_list, base01}, {md_bullet, green},
-              {md_rule, base1, base2, true}, {md_break, base01, base2}, {md_escape, orange, 0xf6e8c6},
-              {md_tag, base1}, {md_entity, blue}, {md_comment, base1}, {md_key, violet},
-              {md_code_string_plain, cyan}, {md_code_comment_plain, base1},
-              {md_code_word, green, code}, {md_code_string, cyan, code}, {md_code_comment, base1, code},
-              {md_code_number, magenta, code}, {md_code_call, blue, code}, {md_code_operator, green, code}});
-    } else {
-        const unsigned code = 0xdedede;
-        show({{md_text, 0x555555}, {md_heading, 0x333333}, {md_heading_mark, 0xaaaaaa}, {md_mark, 0xaaaaaa},
-              {md_emphasis, 0x777777, 0xe8e8e8}, {md_strong, 0x555555}, {md_strong_emphasis, 0x555555}, {md_strike, 0xc0c0c0},
-              {md_code, 0x7f7f7f, code}, {md_code_mark, 0xaaaaaa, code}, {md_block, 0x555555, code, true}, {md_language, 0x7653c1},
-              {md_link, 0x333333}, {md_url, 0xaaaaaa, page, false, true}, {md_plain_link, 0x444488, page, false, true},
-              {md_quote, 0x999999}, {md_quote_strong, 0x999999}, {md_quote_mark, 0xd0d0d0, 0xd0d0d0}, {md_list, 0x666666}, {md_bullet, 0x333333},
-              {md_rule, 0xaaaaaa, 0xe5e5e5, true}, {md_break, 0x555555, 0xe1e1e1}, {md_escape, 0xbc670f, 0xf8eab9},
-              {md_tag, 0xaaaaaa}, {md_entity, 0x6d98cf}, {md_comment, 0xadadad}, {md_key, 0x6700b9},
-              {md_code_string_plain, 0xbc670f}, {md_code_comment_plain, 0xadadad},
-              {md_code_word, 0x61862f, code}, {md_code_string, 0xbc670f, code}, {md_code_comment, 0x9a9a9a, code},
-              {md_code_number, 0x7653c1, code}, {md_code_call, 0x61862f, code}, {md_code_operator, 0x626fc9, code}});
+    } looks[] = {
+        {md_text, text, page}, {md_heading, m.heading, page}, {md_heading_mark, m.heading_mark, page}, {md_mark, m.mark, page},
+        {md_emphasis, m.emphasis, m.emphasis_back}, {md_strong, m.strong, page}, {md_strong_emphasis, m.strong, page},
+        {md_strike, m.strike, page}, {md_code, m.code, m.code_back}, {md_code_mark, m.code_mark, m.code_back},
+        {md_block, m.block, m.code_back, true}, {md_language, m.language, page}, {md_link, m.link, page},
+        {md_url, m.url, page, false, true}, {md_plain_link, m.bare_link, page, false, true}, {md_quote, m.quote, page},
+        {md_quote_strong, m.quote, page}, {md_quote_mark, m.quote_mark, m.quote_mark}, {md_list, m.list, page}, {md_bullet, m.bullet, page},
+        {md_rule, m.rule, m.rule_back, true}, {md_break, text, m.break_back}, {md_escape, m.escape, m.escape_back},
+        {md_tag, m.tag, page}, {md_entity, m.entity, page}, {md_comment, m.comment, page}, {md_key, m.key, page},
+        {md_code_string_plain, m.value, page}, {md_code_comment_plain, m.note, page},
+        {md_code_word, m.code_word, m.code_back}, {md_code_string, m.code_string, m.code_back}, {md_code_comment, m.code_comment, m.code_back},
+        {md_code_number, m.code_number, m.code_back}, {md_code_call, m.code_call, m.code_back}, {md_code_operator, m.code_operator, m.code_back}};
+    for (const auto &look : looks) {
+        send(SCI_STYLESETFORE, look.style, rgb(look.text));
+        send(SCI_STYLESETBACK, look.style, rgb(look.back));
+        send(SCI_STYLESETEOLFILLED, look.style, look.fill);
+        send(SCI_STYLESETUNDERLINE, look.style, look.line);
     }
     if (slant) italics();
 }
 
-const theme::Page &page_for(Language language) {
-    return language == Language::Markdown ? theme::now.markdown : theme::now.page;
+// Also .txt files, but not those that are for programs.
+bool on_paper(const std::filesystem::path &path, Language language) {
+    if (language != Language::Plain) return language == Language::Markdown;
+    const std::string name = path.filename().string();
+    return lower(path.extension().string()) == ".txt" && name != "CMakeLists.txt" && !name.starts_with("requirements");
 }
+
+const theme::Page &page_for(bool paper) { return paper ? theme::now.paper : theme::now.page; }
 
 void Editor::italics() {
     for (int style : {md_heading, md_heading_mark, md_strong, md_quote_strong, md_strong_emphasis, md_bullet, md_escape}) send(SCI_STYLESETBOLD, style, 1);
@@ -249,9 +238,9 @@ void Editor::italics() {
         send(SCI_STYLESETITALIC, style, 1);
 }
 
-void Editor::colors(Language language, bool slant) {
+void Editor::colors(Language language, bool paper, bool slant) {
     send(SCI_STYLECLEARALL);
-    const theme::Page &page = page_for(language);
+    const theme::Page &page = page_for(paper);
     send(SCI_STYLESETBACK, STYLE_LINENUMBER, rgb(page.back));
     send(SCI_STYLESETFORE, STYLE_LINENUMBER, rgb(page.numbers));
     send(SCI_STYLESETFORE, STYLE_INDENTGUIDE, rgb(page.guides));
@@ -292,7 +281,7 @@ void Editor::colors(Language language, bool slant) {
     color(t.call, {ink_call, ink_builtin, ink_command, ink_package});
     color(t.name, {ink_parameter, ink_name});
     color(t.number, {ink_number});
-    color(t.light ? t.string : t.definition, {ink_mark});
+    color(t.mark, {ink_mark});
     color(t.definition, {ink_base, ink_key});
     color(t.bracket, {ink_bracket});
     color(t.comment, {ink_separator, ink_docstring, ink_docstring_single, ink_comment});

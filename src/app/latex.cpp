@@ -1491,7 +1491,7 @@ void Window::inverse_requests() {
                 g_variant_unref(reply);
             }
         }
-        if (other && launch({file.string() + ":" + std::to_string(std::max(1L, line))})) return;
+        if (other && launch({"--in-project", file.string() + ":" + std::to_string(std::max(1L, line))})) return;
     }
     if (!is_file(file)) {
         message("Inverse search: " + file.filename().string() + " was not found.");

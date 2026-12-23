@@ -78,7 +78,8 @@ struct CsvPrefs {
 // User preferences from settings-user.ini. [editor] holds defaults, and the
 // section of a language, such as [Python] or [Markdown], overrides them for it.
 struct Settings {
-    std::string theme = "dark";  // Or light.
+    std::vector<std::string> added_words, ignored_words;  // Right for every dictionary.
+    std::string theme = "Mariana";  // The name of a file in the themes folder.
     Values base;
     std::map<Language, Values> languages;
     bool hot_exit = true, remember_session = true;
@@ -106,6 +107,7 @@ struct Settings {
     static std::string template_text(bool common_keys = false);  // Every setting and key with its default.
     static std::string user_text();      // A new settings-user.ini.
     // The text of a settings file with one setting changed or added.
+    static std::string list_value(const std::vector<std::string> &items);  // As the lists are written.
     static std::string with_value(const std::string &text, const std::string &section, const std::string &key, const std::string &value);
     // What the settings.ini of 0.7.1 or before, which had every setting in it,
     // changes: the file to keep instead. Nothing for any other file.

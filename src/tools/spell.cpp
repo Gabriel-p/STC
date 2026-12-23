@@ -253,9 +253,7 @@ std::vector<std::string> Spelling::suggest(const std::string &word, const std::s
 
 void Spelling::accept(const std::vector<std::string> &words) {
     std::lock_guard lock(accepting);
-    auto more = std::make_shared<std::unordered_set<std::string>>(*accepted);
-    more->insert(words.begin(), words.end());
-    accepted = std::move(more);
+    accepted = std::make_shared<std::unordered_set<std::string>>(words.begin(), words.end());
 }
 
 }  // namespace stc

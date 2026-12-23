@@ -2,6 +2,19 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.9-alpha · 23 December 2026
+
+- Themes are files in `~/.config/stc/themes/`, which you can change, copy and add to. A change shows as soon as the file is saved.
+- "UI: Select Theme" lists the themes and shows each one on the window while you choose, as in Sublime Text. The setting `theme` takes a theme's name; `dark` and `light` still work. The commands `theme_dark` and `theme_light` are gone.
+- A right click on a misspelled word lists the suggestions, "Add … to Dictionary" and "Ignore …" in the menu itself.
+- Added and ignored words are kept in your settings, as `added_words` and `ignored_words`, for every dictionary and every window. The words in `dictionary.txt` still count.
+- A right click on a web address offers "Open" with the address, in files and in REPL tabs.
+- A file opened from the file manager or a terminal goes to the selected pane of the window used last, also if that is a project's window. `stc --in-project` sends it to the project that has its folder, as before.
+- `.txt` files have the light page of Markdown.
+- The line under the places where a name is used is green.
+- More space above the processor and memory use in the side bar.
+- `src/project/linediff.cpp`, which finds the changed lines and is based on git's xdiff, is now under the LGPL 2.1 or later, as xdiff is. The rest of STC stays under the MIT License.
+
 ## 0.7.8-alpha · 23 December 2026
 
 - Changes to `pyproject.toml`, `ruff.toml`, `ty.toml` and `pyrightconfig.json` reach the language servers by themselves, without a restart.

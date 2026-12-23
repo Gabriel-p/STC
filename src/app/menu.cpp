@@ -110,12 +110,6 @@ struct MenuBuilder {
         item(menu, "New View into File", "clone_view");
     }
 
-    void themes(GtkWidget *menu) {
-        Window *win = w;
-        check(menu, "Dark (Mariana)", "theme_dark", [win] { return win->settings.theme != "light"; }, true);
-        check(menu, "Light (Solarized)", "theme_light", [win] { return win->settings.theme == "light"; }, true);
-    }
-
     void syntaxes(GtkWidget *menu) {
         for (const Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Rst,
                                     Language::Csv, Language::Plain}) {
@@ -355,7 +349,7 @@ void Window::build_menu() {
         m.item(preferences, "Settings", "open_settings");
         m.item(preferences, "Key Bindings", "open_keymap");
         m.separator(preferences);
-        m.themes(m.submenu(preferences, "Theme"));
+        m.item(preferences, "Select Theme…", "select_theme");
     });
     bar.separator(main_menu);
     bar.item(main_menu, "About STC", "about");
@@ -461,8 +455,10 @@ void Window::show_about() {
         "The dark theme has the colours of Mariana, by Sublime HQ Pty Ltd and Dmitri Voronianski.\n\n"
         "Parts of STC are modelled on Sublime Text, Rainbow CSV (github.com/mechatroner/sublime_rainbow_csv), Origami "
         "(github.com/SublimeText/Origami), pythonREPL (github.com/Gabriel-p/pythonREPL), LSP and LSP-ruff "
-        "(github.com/sublimelsp), fzf (github.com/junegunn/fzf) and the line comparison of git, by Davide Libenzi and "
-        "others. See THIRD_PARTY.txt.");
+        "(github.com/sublimelsp) and fzf (github.com/junegunn/fzf). See THIRD_PARTY.txt.\n\n"
+        "The comparison of lines (src/project/linediff.cpp) is based on that of git, Copyright 2003 Davide Libenzi "
+        "and others, and is under the GNU Lesser General Public License 2.1 or later (LICENSE.LGPL-2.1). The source "
+        "of STC is at github.com/Gabriel-p/STC.");
     gtk_about_dialog_set_wrap_license(about, true);
     g_signal_connect(dialog, "response", G_CALLBACK(gtk_widget_destroy), nullptr);
     gtk_widget_show(dialog);
@@ -478,14 +474,102 @@ void Window::popup_gear() {
     gtk_menu_shell_select_first(GTK_MENU_SHELL(main_menu), false);
 }
 
-// Right-click in a file. Tables, and text that could be one, have the commands
-// for tables there.
+namespace {
+// The items above the others of a menu, which are about the place that was
+// clicked: they go when it opens again.
+struct TopItems {
+    GtkWidget *menu;
+    int count = 0;
+
+    explicit TopItems(GtkWidget *of) : menu(of) {
+        GList *all = gtk_container_get_children(GTK_CONTAINER(menu));
+        for (GList *at = all; at; at = at->next)
+            if (g_object_get_data(G_OBJECT(at->data), "top")) gtk_widget_destroy(GTK_WIDGET(at->data));
+        g_list_free(all);
+    }
+    GtkWidget *put(GtkWidget *item) {
+        g_object_set_data(G_OBJECT(item), "top", item);
+        gtk_menu_shell_insert(GTK_MENU_SHELL(menu), item, count++);
+        gtk_widget_show_all(item);
+        return item;
+    }
+    // Without anything to run it is a heading.
+    void add(const std::string &title, std::function<void()> run) {
+        auto *item = gtk_menu_item_new_with_label(title.c_str());
+        auto *label = GTK_LABEL(gtk_bin_get_child(GTK_BIN(item)));
+        gtk_label_set_ellipsize(label, PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_max_width_chars(label, 64);
+        put(item);
+        if (!run) return gtk_widget_set_sensitive(item, false);
+        g_signal_connect_data(item, "activate", G_CALLBACK(+[](GtkMenuItem *, gpointer data) {
+            (*static_cast<std::function<void()> *>(data))();
+        }), new std::function<void()>(std::move(run)), [](gpointer data, GClosure *) {
+            delete static_cast<std::function<void()> *>(data);
+        }, GConnectFlags(0));
+    }
+    void rule() { put(gtk_separator_menu_item_new()); }
+};
+
+std::string address_at(const Editor &e, const GdkEventButton *event) {
+    const sptr_t at = e.send(SCI_CHARPOSITIONFROMPOINTCLOSE, static_cast<uptr_t>(event->x), static_cast<sptr_t>(event->y));
+    if (at < 0) return {};
+    const sptr_t line = e.line_of(at), first = e.send(SCI_POSITIONFROMLINE, line);
+    // Enough of a very long line for any address.
+    const sptr_t from = e.send(SCI_POSITIONBEFORE, std::max(first, at - 4000)), start = std::max(first, from);
+    const std::string text = e.range(start, std::min(e.send(SCI_GETLINEENDPOSITION, line), e.send(SCI_POSITIONAFTER, at + 4000)));
+    const auto [begin, length] = prose::url_at(text, static_cast<size_t>(at - start));
+    return length ? prose::url_target(std::string_view(text).substr(begin, length)) : "";
+}
+}  // namespace
+
+void Window::open_address(const std::string &address) {
+    if (trace) std::fprintf(stderr, "open address %s\n", address.c_str());
+    GError *error = nullptr;
+    if (gtk_show_uri_on_window(GTK_WINDOW(window), address.c_str(), gtk_get_current_event_time(), &error)) return;
+    message("Could not open " + address + ": " + error->message);
+    g_clear_error(&error);
+}
+
+// Right-click in a file. A misspelled word has its suggestions at the top. They
+// take some milliseconds to find, on a thread; the menu waits for them a little.
 void Window::editor_menu(View &v, GdkEventButton *event) {
-    static GtkWidget *menu = nullptr, *tables = nullptr, *spelled = nullptr;
+    // The caret goes there, but selected text stays selected, as in Sublime.
+    Editor &e = v.edit;
+    const sptr_t at = e.send(SCI_POSITIONFROMPOINT, static_cast<uptr_t>(event->x), static_cast<sptr_t>(event->y));
+    if (e.send(SCI_GETSELECTIONEMPTY) && e.send(SCI_GETSELECTIONS) == 1) e.send(SCI_SETEMPTYSELECTION, at);
+    if (menu_wait) g_source_remove(std::exchange(menu_wait, 0));
+    const uint64_t serial = ++menu_serial;
+    const auto word = v.buf && spelling ? misspelled_at(e, at) : std::nullopt;
+    const std::string address = address_at(e, event);
+    if (!word || !address.empty()) return show_editor_menu(v, reinterpret_cast<GdkEvent *>(event), address, {});
+    const std::shared_ptr<GdkEvent> click(gdk_event_copy(reinterpret_cast<GdkEvent *>(event)), gdk_event_free);
+    auto show = std::make_shared<std::function<void(const std::vector<std::string> *)>>([this, &v, serial, click](const std::vector<std::string> *found) {
+        const auto has = [&v](const auto &g) { return std::any_of(g->views.begin(), g->views.end(), [&v](const auto &each) { return each.get() == &v; }); };
+        if (closed || serial != menu_serial || std::none_of(groups.begin(), groups.end(), has)) return;
+        ++menu_serial;
+        if (menu_wait) g_source_remove(std::exchange(menu_wait, 0));
+        show_editor_menu(v, click.get(), "", MenuWord{found != nullptr, found ? *found : std::vector<std::string>{}});
+    });
+    find_suggestions(v, *word, [show](const std::vector<std::string> &found) { (*show)(&found); });
+    struct Late {
+        Window *win;
+        std::shared_ptr<std::function<void(const std::vector<std::string> *)>> show;
+    };
+    menu_wait = g_timeout_add_full(G_PRIORITY_DEFAULT, 300, [](gpointer data) -> gboolean {
+        auto *late = static_cast<Late *>(data);
+        const auto show = late->show;
+        late->win->menu_wait = 0;
+        (*show)(nullptr);
+        return G_SOURCE_REMOVE;
+    }, new Late{this, show}, [](gpointer data) { delete static_cast<Late *>(data); });
+}
+
+// Tables, and text that could be one, have the commands for tables there.
+void Window::show_editor_menu(View &v, const GdkEvent *event, const std::string &address, const std::optional<MenuWord> &word) {
+    static GtkWidget *menu = nullptr, *tables = nullptr;
     if (!menu) {
         MenuBuilder m{this};
         menu = gtk_menu_new();
-        spelled = m.item(menu, "Spelling Suggestions…", "spelling_suggestions");
         m.item(menu, "Undo", "undo");
         m.item(menu, "Redo", "redo");
         m.separator(menu);
@@ -504,17 +588,27 @@ void Window::editor_menu(View &v, GdkEventButton *event) {
         gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
         g_object_set_data(G_OBJECT(tables), "item", gtk_menu_get_attach_widget(GTK_MENU(sub)));
     }
-    // The caret goes there, but selected text stays selected, as in Sublime.
-    Editor &e = v.edit;
-    if (e.send(SCI_GETSELECTIONEMPTY) && e.send(SCI_GETSELECTIONS) == 1)
-        e.send(SCI_SETEMPTYSELECTION, e.send(SCI_POSITIONFROMPOINT, static_cast<uptr_t>(event->x), static_cast<sptr_t>(event->y)));
-    gtk_widget_set_visible(spelled, misspelled_at(e, e.send(SCI_GETCURRENTPOS)).has_value());
+    TopItems top(menu);
+    if (!address.empty()) {
+        top.add("Open " + address, [this, address] { open_address(address); });
+        top.rule();
+    }
+    if (word) {
+        const std::string text = spell_target.word;
+        top.add("Spelling Suggestions", nullptr);
+        for (const auto &s : word->suggestions) top.add(s, [this, &v, s] { replace_misspelled(v, s); });
+        if (!word->found) top.add("Show Them…", [this] { run_command("spelling_suggestions"); });
+        else if (word->suggestions.empty()) top.add("None found", nullptr);
+        top.add("Add \u201c" + text + "\u201d to Dictionary", [this, text] { accept_word(text, true); });
+        top.add("Ignore \u201c" + text + "\u201d", [this, text] { accept_word(text, false); });
+        top.rule();
+    }
     const bool table = v.buf && !v.buf->results && (v.buf->lang == Language::Csv || v.buf->lang == Language::Plain);
     gtk_widget_set_visible(tables, table);
     gtk_widget_set_visible(GTK_WIDGET(g_object_get_data(G_OBJECT(tables), "item")), table);
     refresh_menu_keys();
-    if (trace) std::fprintf(stderr, "editor menu%s\n", table ? " csv" : "");
-    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
+    if (trace) std::fprintf(stderr, "menu top=%d%s%s\neditor menu%s\n", top.count, address.empty() ? "" : " ", address.c_str(), table ? " csv" : "");
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), event);
 }
 
 void Window::syntax_menu() {
@@ -534,7 +628,7 @@ void Window::syntax_menu() {
 }
 
 // Right-click in a REPL's text.
-void Window::repl_menu(GdkEventButton *event) {
+void Window::repl_menu(View &v, GdkEventButton *event) {
     static GtkWidget *menu = nullptr;
     if (!menu) {
         MenuBuilder m{this};
@@ -549,6 +643,11 @@ void Window::repl_menu(GdkEventButton *event) {
         m.item(menu, "Kill REPL", "python_kill");
         gtk_widget_show_all(menu);
         gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
+    }
+    TopItems top(menu);
+    if (const std::string address = address_at(v.edit, event); !address.empty()) {
+        top.add("Open " + address, [this, address] { open_address(address); });
+        top.rule();
     }
     refresh_menu_keys();
     if (trace) std::fprintf(stderr, "repl menu\n");

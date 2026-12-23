@@ -5,6 +5,7 @@
 #include "app/keymap.hpp"
 #include "app/settings.hpp"
 #include "editor/highlight.hpp"
+#include "theme.hpp"
 #include "io/disk.hpp"
 #include "io/encoding.hpp"
 #include "io/journal.hpp"
@@ -40,6 +41,7 @@
 
 #include <algorithm>
 #include <csignal>
+#include <cstring>
 #include <cstdio>
 #include <map>
 #include <fstream>
@@ -1052,6 +1054,9 @@ void test_spelling(const fs::path &dir) {
     CHECK(!first.empty() && first[0] == "zzñor");
     spelling.accept({"quikc", "habitacion"});
     CHECK(wrong(both) == "zzñors ");
+    spelling.accept({"zzñors"});  // In place of those before.
+    CHECK(wrong(both) != "" && wrong(both).find("quikc") != std::string::npos && wrong(both).find("zzñors") == std::string::npos);
+    spelling.accept({"quikc", "habitacion"});
     // One that comes later is found after look_again.
     write(mine / "xx_NOPE.aff", "SET UTF-8\n");
     write(mine / "xx_NOPE.dic", "1\nzzñors\n");
@@ -1660,6 +1665,62 @@ void test_csv() {
     }
 }
 
+void test_themes() {
+    std::vector<IniProblem> problems;
+    const theme::Palette dark = theme::read(theme::supplied[0].text, problems), light = theme::read(theme::supplied[1].text, problems);
+    CHECK(problems.empty() && !dark.light() && light.light() && dark.paper.light());
+    CHECK(dark.page.back == 0x303841 && dark.keyword == 0xc695c6 && light.page.back == 0xfdf6e3 && light.same != light.ink);
+    // Both files name every colour: without any one line, another theme shows through.
+    for (const auto &own : theme::supplied) {
+        const auto lines = ini_lines(own.text);
+        size_t colours = 0;
+        for (const auto &l : lines) colours += !l.comment && !l.key.empty();
+        CHECK(colours == ini_lines(theme::supplied[0].text).size() - std::count_if(lines.begin(), lines.end(), [](const auto &l) { return l.comment || l.head || l.blank; }));
+        CHECK(colours >= 120);
+    }
+    // What a file leaves out is as in the theme that is as light.
+    theme::Palette mine = theme::read("[page]\nbackground = #101010\n[code]\nkeyword=#ABC\n", problems);
+    theme::Palette want = dark;
+    want.page.back = 0x101010, want.keyword = 0xaabbcc;
+    CHECK(problems.empty() && mine == want);
+    mine = theme::read("[page]\nbackground=#f0f0f0\n", problems);
+    want = light;
+    want.page.back = 0xf0f0f0;
+    CHECK(problems.empty() && mine == want);
+    mine = theme::read("keyword=#ffffff\n[page]\ntext=red\ncaret=#12345\nhello\nwords=#ffffff\n[colours]\na=#fff\n", problems);
+    std::string all;
+    for (const auto &p : problems) all += std::to_string(p.line) + " " + p.text + "\n";
+    CHECK(mine == dark);
+    CHECK(all == "0 keyword is above the first [section]\n2 text must be a colour such as #6699cc, not “red”\n"
+                 "3 caret must be a colour such as #6699cc, not “#12345”\n4 This is not a colour: write name=#rrggbb\n"
+                 "5 [page] has no colour words\n6 There is no section [colours] in a theme\n");
+    CHECK(theme::supplied_as("Mariana") == theme::supplied && theme::supplied_as("light") == theme::supplied + 1 && !theme::supplied_as("Mine"));
+}
+
+void test_addresses() {
+    // The part between | is what a click on any of its bytes finds.
+    auto check = [](const std::string &marked, const std::string &target) {
+        const size_t a = marked.find('|'), b = marked.find('|', a + 1);
+        const std::string line = marked.substr(0, a) + marked.substr(a + 1, b - a - 1) + marked.substr(b + 1);
+        for (size_t at = 0; at < line.size(); ++at) {
+            const auto [start, length] = prose::url_at(line, at);
+            const bool inside = at >= a && at < b - 1;
+            if (inside ? start != a || length != b - 1 - a : length != 0) return false;
+        }
+        return prose::url_target(std::string_view(line).substr(a, b - 1 - a)) == target;
+    };
+    CHECK(check("See |https://x.org/a?b=1&c=2#d|.", "https://x.org/a?b=1&c=2#d"));
+    CHECK(check("[a link](|http://en.wikipedia.org/wiki/A_(b)|), and", "http://en.wikipedia.org/wiki/A_(b)"));
+    CHECK(check("(|www.example.com|)", "http://www.example.com"));
+    CHECK(check("url = '|HTTPS://x.org/a|', 1", "HTTPS://x.org/a"));
+    CHECK(check("\\href{|https://x.org/a\\_b\\%20c|}{text}", "https://x.org/a_b%20c"));
+    CHECK(check("“|https://x.org/ñandú|” dice", "https://x.org/ñandú"));
+    CHECK(check("\"|ftp://x.org/f|\\n\"", "ftp://x.org/f"));
+    CHECK(check("<|https://x.org/a,b|>", "https://x.org/a,b"));
+    for (const char *none : {"https:// x", "xhttps://a.org", "http://", "awww.x.org", "file:///etc/passwd", "", "www. x"})
+        for (size_t at = 0; at <= std::strlen(none); ++at) CHECK(!prose::url_at(none, at).length);
+}
+
 void test_settings() {
     auto load = [](const std::string &text, std::vector<IniProblem> *problems = nullptr) {
         Settings s;
@@ -1677,6 +1738,10 @@ void test_settings() {
                             "exclude_patterns=*.o; b\\;c ;;\n", &problems);
     CHECK(problems.empty() && s.base.look.size == 14 && s.get(Language::Python).look.size == 10 && s.get(Language::LaTeX).look.size == 14);
     CHECK(s.python.ty_command == "/a b" && s.exclude_patterns == std::vector<std::string>({"*.o", "b;c"}));
+
+    const Settings words = load("[editor]\nadded_words=quikc;Ñandú\nignored_words=wrod\ntheme=light\n", &problems);
+    CHECK(problems.empty() && words.added_words == std::vector<std::string>({"quikc", "Ñandú"}) && words.ignored_words.size() == 1 && words.theme == "Solarized Light");
+    CHECK(Settings::list_value({"a", "b;c", "d"}) == "a;b\\;c;d" && Settings::list_value({}).empty());
 
     const Settings bad = load("tab_size=2\n[editor]\nfont_size=big\ntab_size=99\nword_wrap=yes\nword_wrp=true\nhello\nruff=true\n"
                               "fallback_encoding=nope\nruler=70\n[Pyton]\nx=1\n[Python]\ntype_checker=mypy\nhot_exit=false\n[sidebar]\nfont_size=3\n", &problems);
@@ -1844,6 +1909,8 @@ int main() {
     g_free(made);
     test_csv();
     test_settings();
+    test_themes();
+    test_addresses();
     test_words();
     test_project_file(dir);
     test_replay();

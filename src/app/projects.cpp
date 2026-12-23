@@ -220,6 +220,7 @@ void Window::save_project_as() {
         if (reply) g_variant_unref(reply);
     }
     project_app = named;
+    note_used();
     project_disk = disk;
     project_text = text;
     project_held.clear();
@@ -232,6 +233,24 @@ void Window::save_project_as() {
     if (trace) std::fprintf(stderr, "project taken %s\n", file.c_str());
     remember_last();
     message("Saved as " + display_path(file) + ". This window is the project's now and keeps the file up to date.");
+}
+
+// A separate window takes no name of its own from GTK. With one, the settings
+// know that it is there, and files opened in the desktop find it.
+void Window::take_name() {
+    if (own_app || (kind != WindowKind::Separate && kind != WindowKind::NewProject)) return;
+    own_app = second_name(std::string(kAppId) + ".w" + std::to_string(::getpid()));
+    g_object_set_data(G_OBJECT(own_app), "editor", this);
+    serve(own_app);
+    if (!g_application_register(own_app, nullptr, nullptr)) return g_object_unref(std::exchange(own_app, nullptr));
+    note_used();
+}
+
+// Tells launches of STC that this window is the current one. See used_last.
+void Window::note_used() {
+    if (kind == WindowKind::Settings || closed || quitting) return;
+    const std::string state = std::to_string(g_get_monotonic_time()) + "\n" + state_dir.string() + "\n" + project_file.string();
+    for (GApplication *each : {G_APPLICATION(app), project_app, own_app}) mark_used(each, state);
 }
 
 // The project shown last opens again when STC starts without files. The plain

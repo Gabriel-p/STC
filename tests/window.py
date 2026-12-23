@@ -1685,12 +1685,16 @@ def themes(v, home):
 
     with start(v, home, [proj, proj / "a.py"], "a.py", fresh=True) as app:
         app.wait("menus filled")
-        assert "theme dark" in app.text()
+        assert "theme Mariana" in app.text()
         is_(dark)
-        command(v, "light theme")
-        app.wait("theme light")
+        command(v, "ui: select theme")
+        app.wait("themes 2")
+        v.key("Down")
+        app.wait("theme Solarized Light")
         is_(light)
-        assert "theme=light" in ini.read_text(), ini.read_text()
+        v.key("Return")
+        wait_for(lambda: "theme=Solarized Light" in ini.read_text(), ini.read_text)
+        is_(light)
         # Text is darker than its page.
         strokes = [luminance(c) for y in range(40, 60) for c in overview_row(v, 320, y, 100)]
         assert min(strokes) < 140 and max(strokes) > 235, (min(strokes), max(strokes))
@@ -1712,24 +1716,101 @@ def themes(v, home):
         assert not any(sum(luminance(c) < 100 for c in row) > 200 for row in rows)
         v.key("Escape")
         # The other way by hand in the file, as another window would.
-        ini.write_text(ini.read_text().replace("theme=light", "theme=dark"))
-        app.wait("theme dark", count=2)
+        # The names of 0.7.8 are good still.
+        ini.write_text(ini.read_text().replace("theme=Solarized Light", "theme=dark"))
+        app.wait("theme Mariana", count=2)
         sleep(0.2)
         assert near(look()["side"], dark["side"], 3), look()
         assert near(look()["text"], (0xEC, 0xEC, 0xEC), 3), look()  # Markdown's own page.
         command(v, "switch between dark and light")
-        app.wait("theme light", count=2)
+        app.wait("theme Solarized Light", count=2)
         is_(light)
         v.key(CTRL, "q")
         app.process.wait(timeout=10)
     with start(v, home, title="b.md") as app:
-        app.wait("theme light")
-        assert "theme dark" not in app.text(), app.text()
+        app.wait("theme Solarized Light")
+        assert "theme Mariana" not in app.text(), app.text()
         is_(light)
     print("themes: light and dark from the palette, the file and after a restart")
 
 
-TESTS = [open_files, close_commands, themes, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
+def theme_files(v, home):
+    """The themes are files in the settings folder: yours are listed, shown while you choose, and follow the file."""
+    configure(home)
+    folder = home / ".config/stc/themes"
+    ini = home / ".config/stc/settings-user.ini"
+    (home / "a.py").write_text("x = 1\n" * 60)
+    (home / "a.txt").write_text("Some text.\n" * 60)
+    dark, light = (0x30, 0x38, 0x41), (0xFD, 0xF6, 0xE3)
+
+    def page():
+        data = v.pixels((420, 400, 200, 60))
+        pixels = [data[i:i + 3][::-1] for i in range(0, len(data), 4)]
+        return tuple(max(set(pixels), key=pixels.count))
+
+    def is_(colour):
+        wait_for(lambda: page() == colour, lambda: f"{page()} not {colour}", 5)
+
+    with start(v, home, [home / "a.txt", home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("theme written Solarized Light")
+        assert sorted(p.name for p in folder.iterdir()) == ["Mariana.ini", "Solarized Light.ini"]
+        source = Path(__file__).parents[1] / "data/themes"
+        assert all((folder / p.name).read_text() == p.read_text() for p in source.iterdir())
+        # A theme with only one colour of its own is as the one that is as dark.
+        (folder / "Ink.ini").write_text("[page]\nbackground=#101820\n")
+        sleep(0.4)
+        command(v, "ui: select theme")
+        app.wait("themes 3")
+        sleep(0.3)
+        is_(dark)  # The list opens at the theme in use, here the second.
+        v.key("Up")
+        is_((0x10, 0x18, 0x20))
+        v.key("Down")
+        v.key("Down")
+        is_(light)
+        v.key("Escape")
+        is_(dark)
+        assert "theme=" not in ini.read_text()
+        command(v, "ui: select theme")
+        app.wait("themes 3", count=2)
+        type_text(v, "ink")
+        is_((0x10, 0x18, 0x20))
+        v.key("Return")
+        wait_for(lambda: "theme=Ink" in ini.read_text(), ini.read_text)
+        # What is saved in the file shows at once, and a mistake is said.
+        (folder / "Ink.ini").write_text("[page]\nbackground=#203010\n")
+        is_((0x20, 0x30, 0x10))
+        command(v, "ui: edit theme")
+        display.wait_window(v, "Ink.ini")
+        sleep(0.3)
+        v.key(CTRL, "a")
+        type_text(v, "[page]\nbackground=#301020\ntext=blue\n")
+        v.key(CTRL, "s")
+        is_((0x30, 0x10, 0x20))
+        app.wait("message Ink.ini line 3: text must be a colour")
+        app.wait("settings marks 1")
+        # A .txt file has the light page, also under a dark theme.
+        v.key(ALT, "1")
+        is_((0xEC, 0xEC, 0xEC))
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    # A file of STC that you changed stays, one that is gone comes back, and one of an older STC is brought up to date.
+    (folder / "Mariana.ini").write_text("[page]\nbackground=#111111\n")
+    (folder / "Solarized Light.ini").unlink()
+    ini.write_text("[editor]\ntheme=Mariana\n")
+    with start(v, home, [home / "a.py"], "a.py", name="again", fresh=False) as app:
+        is_((0x11, 0x11, 0x11))
+        app.wait("theme written Solarized Light")
+        assert (folder / "Mariana.ini").read_text().endswith("#111111\n") and "theme written Mariana" not in app.text()
+        # The settings name a theme that is not there.
+        ini.write_text("[editor]\ntheme=Gone\n")
+        is_((0x11, 0x11, 0x11))
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    print("theme_files: written, shown while choosing, followed, corrected and kept")
+
+
+TESTS = [open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

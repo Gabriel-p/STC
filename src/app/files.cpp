@@ -472,9 +472,9 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
                     b->lang = lang;
                     b->setup_done = false;
                     with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
-                    for (auto &g : groups)
-                        if (g->shown == b.get()) apply_look(*g, false);
                 }
+                for (auto &g : groups)  // Also a .txt file has its own page.
+                    if (g->shown == b.get()) apply_look(*g, false);
                 b->untitled = 0;
                 python_track(b.get());
             }
@@ -756,6 +756,7 @@ void Window::finish_quit() {
     journal->drain();
     for (auto &b : buffers) b->repl.reset();  // Stops what runs in REPL tabs.
     if (project_app) g_object_unref(std::exchange(project_app, nullptr));
+    if (own_app) g_object_unref(std::exchange(own_app, nullptr));
     if (trace) std::fprintf(stderr, "quit\n");
     if (dialog_open) std::_Exit(0);  // Everything is on disk; avoid tearing down a nested loop.
     closed = true;

@@ -7,9 +7,10 @@ large types into a text of 2 MB while all of it is checked.
 """
 
 import re
+import subprocess as sp
 import sys
 
-from editor import CTRL, desktop, sleep, wait_for
+from editor import APP, CTRL, desktop, sleep, wait_for
 from project import command, latencies, p95
 from projects import dialog
 from display import wait_window  # noqa: I001
@@ -78,8 +79,82 @@ def marks(v, home):
         v.key("End")
         v.key("Return")
         expect(app, 0)
-        assert not (home / ".config/stc/dictionary.txt").exists()
+        assert "ignored_words=of\n" in (home / ".config/stc/settings-user.ini").read_text()
     print("marks: Python, Markdown, LaTeX and plain text counted; fixed, ignored and turned off")
+
+
+def click_menu(v, home):
+    """A right click on a misspelled word lists what it may be, with Add and Ignore, which stay in the settings. On an address it opens it."""
+    configure(home, "font_size=11\n")
+    ini = home / ".config/stc/settings-user.ini"
+    (home / ".config/stc/dictionary.txt").write_text("# From 0.7.8\nqaplah\n")
+    f = home / "a.txt"
+    f.write_text("importnt\n" * 40 + "wrod qaplah kxjhv\n")
+    # The desktop's browser writes what it is given.
+    apps = home / ".local/share/applications"
+    apps.mkdir(parents=True)
+    browser = home / "browser"
+    browser.write_text(f"#!/bin/sh\necho \"$1\" >>{home}/opened\n")
+    browser.chmod(0o755)
+    (apps / "browser.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=Browser\nExec={browser} %u\nMimeType=x-scheme-handler/https;x-scheme-handler/http;\n")
+    (home / ".config/mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/https=browser.desktop\nx-scheme-handler/http=browser.desktop\n")
+
+    def menu(*path):
+        """Opens it, presses the keys and returns how many items there were above Undo."""
+        since = app.text().count("menu top=")
+        v.click(330, 330, 3)
+        wait_for(lambda: app.text().count("menu top=") > since, lambda: app.text()[-800:])
+        sleep(0.3)
+        for key in path:
+            v.key(key)
+            sleep(0.12)
+        return re.findall(r"^menu top=(\d+)(?: (.*))?$", app.text(), re.M)[-1]
+
+    def page(name, line):
+        """A tab of its own with every line the same, wherever the click lands."""
+        (home / name).write_text(line * 40)
+        sp.run([APP, home / name], env=v.env, check=True, timeout=10, stderr=sp.DEVNULL)
+        wait_window(v, name)
+        app.wait(f"minimap group=0 {name} at")
+
+    with start(v, home, [f], "a.txt", fresh=True) as app:
+        expect(app, 42)
+        app.wait("menus filled")
+        # The heading cannot be chosen, so Down goes to the first suggestion.
+        menu("Down", "Return")
+        expect(app, 41)
+        found = int(re.search(r"word=importnt count=(\d+)", app.text())[1])
+        assert found and "menu top=" + str(found + 4) in app.text(), app.text()[-500:]
+        assert app.clipboard().decode().count("important\n") == 1
+        v.key(CTRL, "z")
+        expect(app, 42)
+        # Undo is the first item after them, and Add and Ignore are the two above it.
+        menu(*["Down"] * (found + 1), "Return")
+        app.wait('message Added "importnt": it is in added_words')
+        expect(app, 2)
+        assert ini.read_text() == "[editor]\nfont_size=11\nadded_words=importnt\n", ini.read_text()
+        page("b.txt", "zzyzzxq\n")
+        expect(app, 40)
+        menu("Up", "Escape")
+        count = int(re.search(r"word=zzyzzxq count=(\d+)", app.text())[1])
+        menu(*["Down"] * (count + 2), "Return")
+        app.wait('message Ignored "zzyzzxq": it is in ignored_words')
+        expect(app, 0)
+        assert "added_words=importnt\nignored_words=zzyzzxq\n" in ini.read_text(), ini.read_text()
+        # A word taken out of the settings is wrong again.
+        ini.write_text("[editor]\nadded_words=importnt\n")
+        expect(app, 40)
+        page("c.txt", "https://x.org/a_(b)?c=1.\n")
+        assert menu("Down", "Return") == ("2", "https://x.org/a_(b)?c=1"), app.text()[-300:]
+        wait_for(lambda: (home / "opened").exists(), lambda: app.text()[-500:], 5)
+        wait_for(lambda: (home / "opened").read_text() == "https://x.org/a_(b)?c=1\n", lambda: (home / "opened").read_text(), 5)
+        page("d.txt", "Right words\n")
+        assert menu("Escape") == ("0", ""), app.text()[-300:]
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, [f], "a.txt", name="again") as app:
+        expect(app, 2)  # Only the two that are in no list.
+    print("click_menu: suggestions, added and ignored words kept, and an address opened")
 
 
 def dictionaries(v, home):
@@ -159,7 +234,7 @@ def large(v, home):
 
 
 def run():
-    names = sys.argv[1:] or ["marks", "dictionaries", "large"]
+    names = sys.argv[1:] or ["marks", "click_menu", "dictionaries", "large"]
     for name in names:
         with desktop() as (v, home):
             v.env.update(STC_TRACE="1")

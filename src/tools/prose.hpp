@@ -26,4 +26,10 @@ std::vector<Span> words(std::string_view text, Kind kind);
 // Those with digits, underscores or capitals inside, and acronyms, are names.
 void collect(std::string_view text, const std::vector<bool> &hidden, size_t base, std::vector<Span> &out);
 
+// The web address in a line at a byte of it, such as one under the pointer, or
+// an empty one. It ends before punctuation that belongs to the sentence.
+Span url_at(std::string_view line, size_t at);
+// The address to open: with a scheme, and without the backslashes of LaTeX.
+std::string url_target(std::string_view url);
+
 }  // namespace stc::prose

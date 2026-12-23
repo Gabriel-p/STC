@@ -710,8 +710,8 @@ void Window::draw_glows(cairo_t *cr) {
         if (area.height <= 0) continue;
         int x = 0, y = 0;
         gtk_tree_view_convert_bin_window_to_widget_coords(GTK_TREE_VIEW(tree), 0, area.y, &x, &y);
-        const double tone = theme::now.light ? 0 : 1;
-        cairo_set_source_rgba(cr, tone, tone, tone, (theme::now.light ? 0.05 : 0.09) * r.level);
+        const double tone = theme::now.light() ? 0 : 1;
+        cairo_set_source_rgba(cr, tone, tone, tone, (theme::now.light() ? 0.05 : 0.09) * r.level);
         cairo_rectangle(cr, 0, y, gtk_widget_get_allocated_width(tree), area.height);
         cairo_fill(cr);
     }
@@ -1444,9 +1444,9 @@ void Window::moved_on_disk(const fs::path &from, const fs::path &to) {
             b->lang = lang;
             b->setup_done = false;
             with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
-            for (auto &g : groups)
-                if (g->shown == b.get()) apply_look(*g, false);
         }
+        for (auto &g : groups)  // Also a .txt file has its own page.
+            if (g->shown == b.get()) apply_look(*g, false);
         python_track(b.get());
         b->need_base = true;  // Journal metadata must name the new path.
         update_tabs(b.get());

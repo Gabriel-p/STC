@@ -12,6 +12,7 @@ namespace stc {
 namespace {
 constexpr int kIconWidth = 18, kIconHeight = 16;
 constexpr int kLowRow = 19, kPad = 12, kEdge = 7;
+constexpr int kAbove = 7;  // More room over the monitor.
 constexpr guint kSampleMs = 2000;
 
 void source(cairo_t *cr, unsigned c, double alpha = 1) {
@@ -129,7 +130,7 @@ void Window::apply_sidebar_font() {
         g_object_unref(text);
         monitor_row = std::max(kLowRow, high + 2);
     }
-    gtk_widget_set_size_request(monitor, -1, 2 * monitor_row + 2 * kEdge);
+    gtk_widget_set_size_request(monitor, -1, kAbove + 2 * monitor_row + 2 * kEdge);
     size_marks();
     if (tree) gtk_tree_view_columns_autosize(GTK_TREE_VIEW(tree));
     if (trace) std::fprintf(stderr, "side bar font=%d row=%d\n", settings.sidebar_font, monitor_row);
@@ -139,7 +140,7 @@ void Window::apply_sidebar_font() {
 
 void Window::build_monitor() {
     monitor = gtk_drawing_area_new();
-    gtk_widget_set_size_request(monitor, -1, 2 * monitor_row + 2 * kEdge);
+    gtk_widget_set_size_request(monitor, -1, kAbove + 2 * monitor_row + 2 * kEdge);
     gtk_widget_set_no_show_all(monitor, true);
     gtk_widget_set_visible(monitor, monitor_visible);
     gtk_box_pack_end(GTK_BOX(sidebar), monitor, false, false, 0);
@@ -239,7 +240,7 @@ void Window::draw_monitor(cairo_t *cr) {
         value = std::max(value, w);
     }
     auto row = [&](int index, const char *name, const std::string &shown, double share) {
-        const double top = kEdge + index * monitor_row, middle = top + monitor_row / 2.0;
+        const double top = kAbove + kEdge + index * monitor_row, middle = top + monitor_row / 2.0;
         source(cr, theme::now.faint);
         pango_layout_set_text(text, name, -1);
         cairo_move_to(cr, kPad, std::round(middle - high / 2.0));

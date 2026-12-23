@@ -17,6 +17,7 @@
 #include "tools/pydef.hpp"
 #include "tools/prose.hpp"
 #include "tools/spell.hpp"
+#include "theme.hpp"
 
 #include <array>
 #include <atomic>
@@ -31,6 +32,10 @@
 #include <vector>
 
 namespace stc {
+// Small files, in preferences.cpp. Writing gives back what went wrong, or nothing.
+bool read_file(const fs::path &path, std::string &out);
+std::string write_file(const fs::path &path, const std::string &text);
+
 
 // What a process shows. Only the first keeps the session, or its project.
 enum class WindowKind { Session, Separate, NewProject, Settings };
@@ -144,6 +149,7 @@ struct View {
     int content = -1;
     std::array<size_t, 4> content_for{};
     Language style_lang = Language::Plain;
+    bool paper = false;  // Shown on the light page of Markdown and .txt files.
     unsigned look_version = 0;
     guint tick = 0;
     gint64 last_edit = 0;
@@ -221,6 +227,8 @@ struct PaletteItem {
     std::function<void()> run;
     sptr_t line = -1;  // Symbols: the line to preview.
     sptr_t at = -1;    // Problems: the position to go to while the list is open.
+    std::function<void()> show = {};  // Themes: what to do while the item is selected.
+    bool start = false;               // The list opens with this one selected.
 };
 
 // One cached Go to File ranking, for refining and for Backspace.
@@ -386,8 +394,25 @@ struct Window {
     void set_margins(Group &g);
     void apply_settings();
     GtkCssProvider *style = nullptr;  // The style sheet, in the colours of the theme.
-    void apply_theme();
+    bool apply_theme();  // Whether other colours are in force now.
+    void restyle();      // Every view, after another look or theme.
+    // Themes (themes.cpp).
+    std::string theme_tried;  // The one selected in the list of themes while it is open.
+    GFileMonitor *theme_monitor = nullptr;
+    guint theme_timer = 0, settle_timer = 0;
+    fs::path themes_folder() const;
+    fs::path theme_path(const std::string &name) const;
+    bool has_theme(const std::string &name) const;
+    theme::Palette read_theme(const std::string &name, std::vector<IniProblem> &problems) const;
+    std::vector<std::string> theme_names() const;
     void set_theme(const std::string &name);
+    void choose_theme();
+    void edit_theme();
+    void take_name();  // Of a separate window (projects.cpp).
+    void note_used();
+    void write_themes();
+    void watch_themes();
+    void themes_changed();
     void set_dirty(Buffer *b, bool dirty);
     template <typename F> void with_doc(Buffer *b, F &&f) {
         if (Group *g = group_showing(b)) {
@@ -467,6 +492,7 @@ struct Window {
     struct ProjectDisk;
     std::shared_ptr<ProjectDisk> project_disk;
     project_file::OpenMark project_mark;
+    GApplication *own_app = nullptr;      // Holds the name of a separate window.
     GApplication *project_app = nullptr;  // Holds the project's name after Save Project As.
     // What a project names but is not there, such as on a drive that is not
     // connected, stays in its file.
@@ -521,7 +547,7 @@ struct Window {
     void editors_changed();
     std::set<std::string> editors;
     GDBusConnection *editors_bus = nullptr;
-    guint editors_watch = 0, editors_timer = 0, bus_name = 0;
+    guint editors_watch = 0, editors_timer = 0;
     void recheck_soon();  // Marks what is wrong in the tab again once typing pauses.
     guint settings_timer = 0, alert_timer = 0;
     void settings_alert();
@@ -1115,6 +1141,10 @@ struct Window {
     void show_misspelled();
     void next_misspelled(int direction);
     std::optional<std::pair<sptr_t, sptr_t>> misspelled_at(const Editor &e, sptr_t at) const;
+    std::vector<std::string> accepted_words() const;
+    void accept_word(const std::string &word, bool add);  // Adds or ignores it, in the settings.
+    void find_suggestions(View &v, std::pair<sptr_t, sptr_t> at, std::function<void(const std::vector<std::string> &)> show);
+    void replace_misspelled(View &v, const std::string &choice);
     void spell_suggest();
     void spell_selected(Group &g, const SCNotification *n);
     void toggle_spelling();
@@ -1188,7 +1218,15 @@ struct Window {
     void show_about();
     void tab_menu(Group &g, int index, GdkEventButton *event);
     void pane_menu(Group &g, GdkEventButton *event);  // For the empty part of its tab bar.
+    struct MenuWord {
+        bool found = false;  // Whether the suggestions came in time.
+        std::vector<std::string> suggestions;
+    };
+    guint menu_wait = 0;
+    uint64_t menu_serial = 0;
     void editor_menu(View &v, GdkEventButton *event);  // Right click in the text.
+    void show_editor_menu(View &v, const GdkEvent *event, const std::string &address, const std::optional<MenuWord> &word);
+    void open_address(const std::string &address);
     void syntax_menu();
     void update_menu_checks();
     std::vector<std::pair<GtkWidget *, std::function<bool()>>> menu_checks;  // Check items and their state.
@@ -1218,13 +1256,14 @@ struct Window {
     void python_kill();
     bool repl_open_location(Buffer *b, const std::string &text, bool own_code);
     void repl_traceback();
-    void repl_menu(GdkEventButton *event);  // Right click in the text (menu.cpp).
+    void repl_menu(View &v, GdkEventButton *event);  // Right click in the text (menu.cpp).
 };
 
 constexpr const char *kHint = "Ctrl+Shift+P  Commands     Ctrl+P  Go to file";  // At the bottom, without a message.
 GtkWidget *plus_icon();  // The + of the tab bars and the side bar, drawn.
 
 Window *instance(GApplication *app, bool with_files);
+void mark_used(GApplication *app, const std::string &state);  // What note_used says (main.cpp).
 GApplication *second_name(const std::string &id);  // For a window that already has one (main.cpp).
 void serve(GApplication *app);  // Answers what other launches ask of the application (main.cpp).
 std::string escape_markup(std::string_view text);

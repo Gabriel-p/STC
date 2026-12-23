@@ -179,9 +179,10 @@ std::string Settings::template_text(bool common_keys) {
 # [reStructuredText], [CSV] or [Plain text]. The keys are at the end, under [keys].
 
 [editor]
-# dark is Mariana, Sublime Text's colours. light is Solarized Light. Also under
-# Preferences > Theme.
-theme=dark
+# The colours of the whole window: Mariana, those of Sublime Text, Solarized
+# Light, or the name of a file of yours in the folder themes, beside this one.
+# "UI: Select Theme" lists them and shows each one.
+theme=Mariana
 # DejaVu Sans Mono comes with STC. Any installed font name works.
 font_face=DejaVu Sans Mono
 font_size=11
@@ -207,6 +208,10 @@ spell_check=true
 # Dictionary" takes others. "% !TEX spellcheck = de_DE" in the first lines of a
 # LaTeX file sets its own.
 dictionaries=en_US;es_ES
+# Words that are right whatever the dictionaries say, separated by semicolons.
+# "Add to Dictionary" and "Ignore" in the menu of a misspelled word write them.
+added_words=
+ignored_words=
 trim_trailing_white_space_on_save=false
 ensure_newline_at_eof_on_save=false
 # How to read files that are not UTF-8 or UTF-16, such as ISO-8859-2 or
@@ -366,6 +371,15 @@ std::vector<IniLine> ini_lines(const std::string &text) {
     return out;
 }
 
+std::string Settings::list_value(const std::vector<std::string> &items) {
+    std::string out;
+    for (const auto &item : items) {
+        if (&item != &items.front()) out += ';';
+        for (char c : item) out += c == ';' || c == '\\' ? std::string("\\") + c : std::string(1, c);
+    }
+    return out;
+}
+
 std::string Settings::with_value(const std::string &text, const std::string &section, const std::string &key, const std::string &value) {
     const std::vector<IniLine> lines = ini_lines(text);
     size_t at = lines.size(), end = lines.size();  // The line that has it, and the one to put it after.
@@ -448,7 +462,12 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     std::vector<IniProblem> problems;
     Reader in(lines, problems);
     read(in, "editor", base);
-    in.choice("editor", "theme", theme, {"dark", "light"});
+    in.list("editor", "added_words", added_words);
+    in.list("editor", "ignored_words", ignored_words);
+    in.text("editor", "theme", theme);
+    // As they were called up to 0.7.8.
+    if (theme == "dark") theme = "Mariana";
+    if (theme == "light") theme = "Solarized Light";
     in.flag("editor", "hot_exit", hot_exit);
     in.flag("editor", "remember_session", remember_session);
     in.flag("editor", "mini_diff", mini_diff);

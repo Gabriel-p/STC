@@ -351,6 +351,7 @@ void Window::hide_palette(bool accept) {
         g.view->edit.send(SCI_SETFIRSTVISIBLELINE, palette_saved.line);
         g.view->edit.send(SCI_SETXOFFSET, palette_saved.x);
     }
+    if (!accept && !std::exchange(theme_tried, "").empty() && apply_theme()) restyle();
     palette_preview = nullptr;
     gtk_widget_grab_focus(current().view->edit.widget);
     if (View *kept = std::exchange(palette_kept, nullptr)) {
@@ -394,13 +395,19 @@ void Window::filter_palette() {
         title = highlight(item.title, fuzzy_positions(q, item.title), 0);
         hint = escape_markup(item.hint);
     });
+    if (q.empty() && palette_mode == PaletteMode::Items)
+        for (size_t i = 0; i < palette_shown.size(); ++i)
+            if (palette_items[palette_shown[i]].start) scroll_palette_to(palette_selected = static_cast<int>(i));
     show_item_place();
 }
 
-// Goes to the selected problem while the list is open. Escape goes back.
+// Goes to the selected problem, or shows the selected theme, while the list is
+// open. Escape goes back.
 void Window::show_item_place() {
     if (palette_mode != PaletteMode::Items || palette_selected < 0) return;
-    const sptr_t at = palette_items[palette_shown[static_cast<size_t>(palette_selected)]].at;
+    const PaletteItem &item = palette_items[palette_shown[static_cast<size_t>(palette_selected)]];
+    if (item.show) return item.show();
+    const sptr_t at = item.at;
     Group &g = *palette_group;
     if (at < 0 || !g.shown || g.shown != palette_origin) return;
     palette_moved = true;

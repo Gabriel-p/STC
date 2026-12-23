@@ -397,7 +397,7 @@ def snippets_and_navigation(v, home):
     main.write_text(main.read_text().replace("% \\bibliography{refs}\n", "").replace(
         "\\end{document}", "\\bibliography{refs}\n\\end{document}"))
     latex_settings(home, "view_after_build=false\n")
-    dictionary = home / ".config/stc/dictionary.txt"
+    ini = home / ".config/stc/settings-user.ini"
     with start(v, home, [proj, main], "main.tex", fresh=True) as app:
         app.wait("latex status main.tex", timeout=10)
         # \begin{fig… completes to a figure with fields visited by Tab.
@@ -442,7 +442,7 @@ def snippets_and_navigation(v, home):
         v.key("Up")
         v.key("Return")
         app.wait('message Added "Wordz"')
-        assert dictionary.read_text().splitlines() == ["Wordz"]
+        assert "added_words=Wordz\n" in ini.read_text(), ini.read_text()
         v.key(CTRL, "q")
 
 
