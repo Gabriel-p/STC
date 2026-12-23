@@ -229,11 +229,17 @@ An open project holds a lock on `projects/ID/open`, which lists its folders. A l
 
 `~/.local/state/stc/last-project` names the project shown last, and `stc` without files opens it since 0.7.5. A project's window writes the name when it opens and when it closes; a plain window that closes with something in it removes it, so the start brings back what was used last. The look costs the plain launch one read of a file that is usually not there.
 
+The two themes are two tables of the same colours in `src/theme.hpp` since 0.7.7, and `theme::now` is a copy of the one shown. Everything drawn reads it at that moment: the style sheet, which is filled in from it and loaded again on a change, the styles of each view, the minimap, the side bar's icons and marks. Colours of code have names of their own (keyword, string, number), because Solarized gives them other hues than Mariana does. A change is a change of the setting `theme`, so it reaches every window the way other settings do. The first frame costs the same as before: one theme is one style sheet.
+
+`src/editor/rst.cpp` highlights reStructuredText a line at a time, as Markdown is, from 22 bits that the line above leaves: the block it is in and its indentation, the language of the code, markup that goes on in the next line, and whether a title or the line over one came before. The line below is looked at to tell a title from text. The spelling uses the same styles to find the prose.
+
+`src/app/openfiles.cpp` lists the tabs whose file no folder has at the top of the side bar. The list is compared 40 ms after a change of tabs, at low priority and between keys, and only made anew when it differs.
+
 Not yet: signed or system-wide packages, automatic update checks, a restart that keeps undo history, and restart from a `--new-instance` window. A launch that arrives while the old process is exiting and the new one is starting may start a second window instead of reaching the restarted one.
 
 ## Defaults from the existing setup
 
-The defaults follow the existing Linux setup. Start with a compact dark theme (Mariana since 0.6.6), 11-point type, spaces, a column-88 ruler, Python formatting on save and LaTeX forward sync with editor focus retained. Keep settings editable in a simple user configuration file with language overrides. Do not modify Sublime's settings.
+The defaults follow the existing Linux setup. Start with a compact dark theme (Mariana since 0.6.6, with Solarized Light beside it since 0.7.7), 11-point type, spaces, a column-88 ruler, Python formatting on save and LaTeX forward sync with editor focus retained. Keep settings editable in a simple user configuration file with language overrides. Do not modify Sublime's settings.
 
 | Keys | Command |
 | --- | --- |

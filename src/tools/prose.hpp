@@ -17,6 +17,7 @@ enum class Kind {
     Plain,
     LaTeX,     // Not commands, their keys, math, code or comments.
     Markdown,  // Not code, links, HTML or the front matter.
+    Rst,       // reStructuredText: not code, directives, roles, targets or comments.
     Python,    // Comments and docstrings, without the names the code uses.
 };
 std::vector<Span> words(std::string_view text, Kind kind);

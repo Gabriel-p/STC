@@ -47,6 +47,7 @@ std::optional<std::string> Window::tree_key(const fs::path &path) const {
 }
 
 void Window::mark_tree_soon() {
+    open_files_soon();
     if (closed || marks_timer || !tree) return;
     marks_timer = g_timeout_add_full(G_PRIORITY_LOW, 40, [](gpointer data) -> gboolean {
         auto *w = static_cast<Window *>(data);
@@ -170,11 +171,11 @@ void Window::build_marks(GtkTreeViewColumn *column) {
             g_object_get(cell, "is-expanded", &open, nullptr);
             if (m && dir) {
                 // An open folder shows its files.
-                if (!open) text = colored(m & kUnsaved ? theme::orange : m & kConflict ? theme::red : m & kChanged ? theme::link : theme::green, "●");
+                if (!open) text = colored(m & kUnsaved ? theme::now.orange : m & kConflict ? theme::now.red : m & kChanged ? theme::now.link : theme::now.green, "●");
             } else if (m) {
-                if (m & kUnsaved) text = colored(theme::orange, "●");
+                if (m & kUnsaved) text = colored(theme::now.orange, "●");
                 if (m & ~kUnsaved)
-                    text += (text.empty() ? "" : " ") + (m & kConflict ? colored(theme::red, "!") : m & kChanged ? colored(theme::link, "M") : colored(theme::green, "N"));
+                    text += (text.empty() ? "" : " ") + (m & kConflict ? colored(theme::now.red, "!") : m & kChanged ? colored(theme::now.link, "M") : colored(theme::now.green, "N"));
             }
             if (!text.empty()) text += kEdge;
             g_object_set(cell, "markup", text.c_str(), nullptr);

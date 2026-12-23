@@ -768,6 +768,7 @@ def hover_fixes(v, home):
         wait_for(lambda: app.text().count("hover shown") >= count, lambda: f"no card:\n{app.text()[-1500:]}", 5)
         x, y, w, h, n = map(int, re.findall(r"hover shown group=0 x=(\d+) y=(\d+) w=(\d+) h=(\d+) places=\d+ fixes=(\d+)", app.text())[-1])
         assert n == fixes, (n, app.text()[-1500:])
+        sleep(0.25)  # It is on the screen from the next frame; a click before that goes to the text.
         # The last link; one line of about 22 px each.
         return lambda k: v.click(x + 60, y + h - 19 - 22 * (fixes - 1 - k))
 

@@ -14,7 +14,7 @@
 namespace stc {
 namespace {
 constexpr Language kLanguages[] = {Language::Plain, Language::Python, Language::LaTeX, Language::BibTeX,
-                                   Language::Ini, Language::Markdown, Language::Csv};
+                                   Language::Ini, Language::Markdown, Language::Rst, Language::Csv};
 constexpr const char *kOldHead = "# STC settings. Save this file to apply changes.";
 
 std::string trimmed(const std::string &s) {
@@ -176,9 +176,12 @@ std::string Settings::template_text(bool common_keys) {
 #
 # The settings from font_face to ensure_newline_at_eof_on_save can also have a
 # value for one language, under [Python], [LaTeX], [BibTeX], [INI], [Markdown],
-# [CSV] or [Plain text]. The keys are at the end, under [keys].
+# [reStructuredText], [CSV] or [Plain text]. The keys are at the end, under [keys].
 
 [editor]
+# dark is Mariana, Sublime Text's colours. light is Solarized Light. Also under
+# Preferences > Theme.
+theme=dark
 # DejaVu Sans Mono comes with STC. Any installed font name works.
 font_face=DejaVu Sans Mono
 font_size=11
@@ -196,8 +199,8 @@ scroll_past_end=true
 auto_match_enabled=true
 # Underline the brackets around the caret.
 match_brackets=true
-# Underline misspelled words in plain text, LaTeX, Markdown and the comments and
-# docstrings of Python, and count them at the bottom.
+# Underline misspelled words in plain text, LaTeX, Markdown, reStructuredText
+# and the comments and docstrings of Python, and count them at the bottom.
 spell_check=true
 # The dictionaries, separated by semicolons. A word is right if one of them has
 # it. "Spelling: Choose Dictionaries" lists what there is, and "Spelling: Add
@@ -271,7 +274,7 @@ pyright_command=
 # "Python: Select Interpreter" overrides both for one project.
 python_venv_path=
 # Where REPL tabs open: true for the next pane, if there is one, false for
-# the current pane, or a group's number counted from 0.
+# the current pane, or a pane's number counted from 0.
 open_repl_in_group=true
 # Close a REPL tab as soon as its process ends.
 view_auto_close=false
@@ -443,6 +446,7 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     std::vector<IniProblem> problems;
     Reader in(lines, problems);
     read(in, "editor", base);
+    in.choice("editor", "theme", theme, {"dark", "light"});
     in.flag("editor", "hot_exit", hot_exit);
     in.flag("editor", "remember_session", remember_session);
     in.flag("editor", "mini_diff", mini_diff);
@@ -473,7 +477,7 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.text("Python", "pyright_command", python.pyright_command);
     in.text("Python", "python_venv_path", python.python_venv_path);
     in.value("Python", "open_repl_in_group", [&](const std::string &v) {
-        if (v != "true" && v != "false" && (v.size() != 1 || !g_ascii_isdigit(v[0]))) return std::string("must be true, false or a group from 0 to 9");
+        if (v != "true" && v != "false" && (v.size() != 1 || !g_ascii_isdigit(v[0]))) return std::string("must be true, false or a pane from 0 to 9");
         python.open_repl_in_group = v;
         return std::string();
     });

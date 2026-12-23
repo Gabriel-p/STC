@@ -287,6 +287,7 @@ void Window::show_tree(const fs::path &root) {
     gtk_widget_set_tooltip_text(tree_where, root.c_str());
     gtk_widget_set_sensitive(tree_up, root.has_relative_path());
     gtk_widget_set_visible(tree_back, away);
+    open_files_soon();
     if (trace) std::fprintf(stderr, "tree root=%s project=%d\n", root.c_str(), int(!away));
     if (!away) follow_file();
 }
@@ -364,6 +365,7 @@ void Window::build_sidebar_frame() {
     place_sidebar();
     g_signal_connect(side_paned, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Window *w) {
         if (w->sidebar_place_pending) w->place_sidebar();
+        if (w->open_files && gtk_widget_get_visible(w->open_files)) w->open_files_soon();
     }), this);
     g_signal_connect(groups_area, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Window *w) {
         if (w->ratios_pending) w->apply_ratios();
@@ -476,7 +478,7 @@ void Window::build_sidebar() {
             gboolean ignored = false;
             gtk_tree_model_get(model, iter, kIgnored, &ignored, -1);
             const bool top = !gtk_tree_store_iter_depth(GTK_TREE_STORE(model), iter);
-            static constexpr theme::Hex shade(theme::dim);
+            const theme::Hex shade(theme::now.dim);
             g_object_set(cell, "foreground", ignored ? shade.text : nullptr, "foreground-set", ignored,
                          "weight", top ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, nullptr);
         }, nullptr, nullptr);
@@ -708,7 +710,8 @@ void Window::draw_glows(cairo_t *cr) {
         if (area.height <= 0) continue;
         int x = 0, y = 0;
         gtk_tree_view_convert_bin_window_to_widget_coords(GTK_TREE_VIEW(tree), 0, area.y, &x, &y);
-        cairo_set_source_rgba(cr, 1, 1, 1, 0.09 * r.level);
+        const double tone = theme::now.light ? 0 : 1;
+        cairo_set_source_rgba(cr, tone, tone, tone, (theme::now.light ? 0.05 : 0.09) * r.level);
         cairo_rectangle(cr, 0, y, gtk_widget_get_allocated_width(tree), area.height);
         cairo_fill(cr);
     }
@@ -739,6 +742,7 @@ void Window::show_sidebar(bool visible) {
     }
     if (trace && was != visible) std::fprintf(stderr, "sidebar %s\n", visible ? "shown" : "hidden");
     if (visible) follow_file();
+    if (visible) open_files_soon();
     if (visible && !was) schedule_branch(false);
     gtk_widget_set_tooltip_text(sidebar_button, visible ? "Hide the side bar" : "Show the side bar");
     gtk_widget_queue_draw(sidebar_button);

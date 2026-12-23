@@ -753,7 +753,7 @@ void Window::finish_quit() {
     // Language servers and their callbacks go before the widgets they update.
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &search_timer, &search_idle,
-                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &editors_timer, &message_timer, &marks_timer, &alert_timer, &signature_timer, &detail_timer})
+                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &editors_timer, &message_timer, &marks_timer, &open_files_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     if (file_search) {
         // Results must not reach the widgets destroyed below.

@@ -97,22 +97,27 @@ struct MenuBuilder {
             item(clone, title, std::string("clone_file_to_pane_") + id);
             item(close, title, std::string("destroy_pane_") + id);
         }
+        separator(go);
+        separator(carry_to);
+        for (int i = 1; i <= 4; ++i) {
+            const std::string n = std::to_string(i), title = "Pane " + n;
+            item(go, title.c_str(), "focus_group_" + n);
+            item(carry_to, title.c_str(), "move_to_group_" + n);
+        }
         separator(menu);
         item(menu, "Zoom Pane", "zoom_pane");
         item(menu, "Even Out Panes", "unzoom_pane");
         item(menu, "New View into File", "clone_view");
-        separator(menu);
-        GtkWidget *focus = submenu(menu, "Focus Group");
-        GtkWidget *move = submenu(menu, "Move Tab to Group");
-        for (int i = 1; i <= 4; ++i) {
-            const std::string n = std::to_string(i), title = "Group " + n;
-            item(focus, title.c_str(), "focus_group_" + n);
-            item(move, title.c_str(), "move_to_group_" + n);
-        }
+    }
+
+    void themes(GtkWidget *menu) {
+        Window *win = w;
+        check(menu, "Dark (Mariana)", "theme_dark", [win] { return win->settings.theme != "light"; }, true);
+        check(menu, "Light (Solarized)", "theme_light", [win] { return win->settings.theme == "light"; }, true);
     }
 
     void syntaxes(GtkWidget *menu) {
-        for (const Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown,
+        for (const Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Rst,
                                     Language::Csv, Language::Plain}) {
             const std::string name = language_name(lang);
             std::string id = "syntax_";
@@ -246,7 +251,6 @@ void Window::build_menu() {
     });
     top("View", [](MenuBuilder &m, GtkWidget *view) {
         m.view_toggles(view);
-        m.item(view, "Build Output", "toggle_build_output");
         m.separator(view);
         m.layouts(m.submenu(view, "Layout"));
         m.separator(view);
@@ -315,6 +319,7 @@ void Window::build_menu() {
         m.item(latex, "Open PDF", "view_pdf");
         m.item(latex, "Next Build Problem", "next_build_problem");
         m.item(latex, "Previous Build Problem", "previous_build_problem");
+        m.item(latex, "Show or Hide Build Output", "toggle_build_output");
         m.item(latex, "Open TeX Log", "open_build_log");
         m.separator(latex);
         m.item(latex, "Set Main Document", "set_main_document");
@@ -345,13 +350,12 @@ void Window::build_menu() {
         m.item(project, "Close Folder", "close_folder");
         m.separator(project);
         m.item(project, "Refresh Folders", "refresh_folders");
-        m.item(project, "Reveal File in Side Bar", "reveal_in_sidebar");
-        m.item(project, "Focus Side Bar", "focus_sidebar");
-
     });
     top("Preferences", [](MenuBuilder &m, GtkWidget *preferences) {
         m.item(preferences, "Settings", "open_settings");
         m.item(preferences, "Key Bindings", "open_keymap");
+        m.separator(preferences);
+        m.themes(m.submenu(preferences, "Theme"));
     });
     bar.separator(main_menu);
     bar.item(main_menu, "About STC", "about");
@@ -451,6 +455,8 @@ void Window::show_about() {
         "The side bar's file icons are from FileIcons (github.com/braver/FileIcons), Copyright 2018 Koen Lageveen, "
         "under the MIT License (data/icons/LICENSE.txt).\n\n"
         "The colours for Markdown are from MarkdownEditing (github.com/SublimeText-Markdown/MarkdownEditing), "
+        "under the MIT License (see THIRD_PARTY.txt).\n\n"
+        "The light theme is Solarized Light (ethanschoonover.com/solarized), Copyright 2011 Ethan Schoonover, "
         "under the MIT License (see THIRD_PARTY.txt).");
     gtk_about_dialog_set_wrap_license(about, true);
     g_signal_connect(dialog, "response", G_CALLBACK(gtk_widget_destroy), nullptr);
@@ -544,33 +550,47 @@ void Window::repl_menu(GdkEventButton *event) {
     gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
 }
 
-// Right-click on a tab: the tab becomes active, then the chosen command runs on it.
+// Right-click on a tab: the tab becomes active, then the chosen command runs
+// on it. The menu is Sublime's, without the two for several selected tabs.
 void Window::tab_menu(Group &g, int index, GdkEventButton *event) {
     select(g, index);
     static GtkWidget *menu = nullptr;
     if (!menu) {
         MenuBuilder m{this};
         menu = gtk_menu_new();
-        m.item(menu, "Close", "close_tab");
+        m.item(menu, "Close Tab", "close_tab");
         m.item(menu, "Close Other Tabs", "close_other_tabs");
         m.separator(menu);
-        m.item(menu, "Move to New Pane Right", "create_pane_with_file_right");
-        m.item(menu, "Move to New Pane Below", "create_pane_with_file_down");
-        m.item(menu, "Clone to Pane Right", "clone_file_to_pane_right");
-        GtkWidget *move = m.submenu(menu, "Move to Group");
-        for (int i = 1; i <= 4; ++i) {
-            const std::string n = std::to_string(i), title = "Group " + n;
-            m.item(move, title.c_str(), "move_to_group_" + n);
-        }
-        m.item(menu, "Close Pane", "close_group");
+        m.item(menu, "Close Tabs to the Right", "close_to_right");
+        m.item(menu, "Close Unmodified Tabs", "close_unmodified");
+        m.item(menu, "Close Unmodified Tabs to the Right", "close_unmodified_to_right");
+        m.item(menu, "Close Tabs with Deleted Files", "close_deleted_files");
         m.separator(menu);
-        m.item(menu, "Copy Path", "copy_path");
-        m.item(menu, "Reveal in Side Bar", "reveal_in_sidebar");
+        m.item(menu, "Split View", "clone_file_to_pane_right");
+        m.separator(menu);
+        m.item(menu, "New File", "new_file");
+        m.item(menu, "Open File…", "open_file");
         gtk_widget_show_all(menu);
         gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
     }
     refresh_menu_keys();
     if (trace) std::fprintf(stderr, "tab menu group=%d tab=%d\n", g.index, index);
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
+}
+
+// Right-click on the empty part of a tab bar: View > Layout, for that pane.
+void Window::pane_menu(Group &g, GdkEventButton *event) {
+    focus_group(g.index);
+    static GtkWidget *menu = nullptr;
+    if (!menu) {
+        MenuBuilder m{this};
+        menu = gtk_menu_new();
+        m.layouts(menu);
+        gtk_widget_show_all(menu);
+        gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
+    }
+    refresh_menu_keys();
+    if (trace) std::fprintf(stderr, "pane menu group=%d\n", g.index);
     gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
 }
 

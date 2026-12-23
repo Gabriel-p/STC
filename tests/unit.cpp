@@ -997,6 +997,9 @@ void test_prose_kinds() {
     check("---\ntitle: xx\n---\n# Headng one\n\nSome `code` and [link txt](http://a.b/cc \"titel here\") <b class=\"zz\">bold</b> &nbsp; $x_1 yy$.\n\n"
           "```python\nimprt os\n```\n\n    indented code\n\n- item one\n\n    more of itt\n\n[ref]: http://zz.yy\n$$\nmath aa\n$$\nend\n",
           Kind::Markdown, "Headng one Some and link txt titel here bold item one more of itt end");
+    check(".. _some_target:\n\nTitel here\n==========\n\nUse :ref:`other txt <there>` or ``litral`` and `a linkk <http://x.org/ab>`_, see name_ and *emphasised* txt.\n\n"
+          ".. note:: Read thiss.\n\n.. image:: pic.png\n   :alt: some valu\n\n.. a commnt\n\n.. code-block:: python\n\n   imprt os\n\nLast oen::\n\n   raww\n",
+          Kind::Rst, "Titel here Use or and linkk see and emphasised txt Read thiss Last oen");
     check("#!/usr/bin/env python\n\"\"\"Modul docstring with `code`.\n\n>>> doctest here\n:param widht: the widthh\n\"\"\"\nimport os  # noqa: F401\n"
           "def area(widht, h):\n    '''Retuns the area of widht.'''\n    s = \"not checkd\"\n    # A coment about area and foo.bar(x)\n"
           "    # s = widht * h\n    # print(widht)\n    return widht * h  # teh result  # type: ignore\nx = \"\"\"sql txt\"\"\"\ncall(\n    \"argment\",\n)\n",
@@ -1413,17 +1416,40 @@ void test_highlight() {
     CHECK(md.of("python") == md_language && md.of("def") == md_code_word && md.of("# why") == md_code_comment);
     CHECK(md.of("# not a heading") == md_code_string && md.of("return") == md_code_word && md.of("indented") == md_block);
     CHECK(md.of("# inside") == md_block && md.of("gone") == md_comment && md.of("plain end") == md_text);
-    const std::string whole_md = md.style;
-    const Sci_Position rows = std::count(md.text.begin(), md.text.end(), '\n');
-    for (Sci_Position line = 0; line < rows; ++line) {
-        const Sci_Position from = md.LineStart(line);
-        md.style.replace(static_cast<size_t>(from), std::string::npos, md.text.size() - static_cast<size_t>(from), '\0');
-        for (Sci_Position at = line; md.LineStart(at) < md.Length(); at += 3) {
-            const Sci_Position a = md.LineStart(at), z = md.LineStart(at + 3);
-            lexer->Lex(static_cast<Sci_PositionU>(a), z - a, a ? static_cast<unsigned char>(md.StyleAt(a - 1)) : 0, &md);
+    // Styled anew from any line, a few at a time, it stays the same.
+    auto restyled = [&](Page &page) {
+        const std::string whole_page = page.style;
+        const Sci_Position rows = std::count(page.text.begin(), page.text.end(), '\n');
+        for (Sci_Position line = 0; line < rows; ++line) {
+            const Sci_Position from = page.LineStart(line);
+            page.style.replace(static_cast<size_t>(from), std::string::npos, page.text.size() - static_cast<size_t>(from), '\0');
+            for (Sci_Position at = line; page.LineStart(at) < page.Length(); at += 3) {
+                const Sci_Position a = page.LineStart(at), z = page.LineStart(at + 3);
+                lexer->Lex(static_cast<Sci_PositionU>(a), z - a, a ? static_cast<unsigned char>(page.StyleAt(a - 1)) : 0, &page);
+            }
+            CHECK(page.style == whole_page);
         }
-        CHECK(md.style == whole_md);
-    }
+    };
+    restyled(md);
+    lexer->Release();
+
+    Page rst(".. _target:\n\n=====\nOver\n=====\n\nUnder **t\n---------\n\nSome *slanted* and **bold** words, ``li*teral`` and 2 * 3 * 4, snake_case_name.\n"
+             "See :py:class:`~a.Klass`, `a link\n<https://a.org/x>`_, named_ and [1]_ or |subst| \\*sign.\n\n----\n\n"
+             "* - item one\n  #. second\n\n.. note:: Mind *this*\n   and that\n\n.. image:: pic.png\n   :width: 50%\n\n"
+             ".. code-block:: python\n   :linenos:\n\n   def f(x):  # why\n       \"\"\"Doc\n\n       *not slanted*\"\"\"\n\nBlock::\n\n   raw *text*\n\nback `role`:sub:\n\n"
+             ".. gone\n   still gone\n\n:field: value\n\n===== =====\none   two\n===== =====\n\n>>> print(1)\n1\n\n.. [1] A foot\n.. |subst| replace:: other\n\nplain end\n");
+    lexer = lex(rst, lmProps, Language::Rst);
+    CHECK(rst.of("target") == md_link && rst.of("Over") == md_heading && rst.of("Under **t") == md_heading && rst.of("---------") == md_heading_mark);
+    CHECK(rst.of("Some ") == md_text && rst.of("slanted") == md_emphasis && rst.of("bold") == md_strong && rst.of("li*teral") == md_code);
+    CHECK(rst.of("2 * 3 * 4") == md_text && rst.of("snake_case_name") == md_text && rst.of(":py:class:") == md_entity && rst.of("~a.Klass") == md_code);
+    CHECK(rst.of("a link") == md_link && rst.of("https://a.org/x") == md_url && rst.of("named") == md_link && rst.of("|subst|") == md_break);
+    CHECK(rst.of("\\*") == md_escape && rst.style[rst.text.find("\n----\n") + 1] == char(md_rule) && rst.of("* - item") != md_text && rst.of("item one") == md_text && rst.of("#.") == md_bullet);
+    CHECK(rst.of("note") == md_tag && rst.of("this") == md_emphasis && rst.of("and that") == md_text && rst.of("pic.png") == md_language);
+    CHECK(rst.of("width") == md_key && rst.of("linenos") == md_key && rst.of("def") == md_code_word && rst.of("# why") == md_code_comment);
+    CHECK(rst.of("*not slanted*") == md_code_string && rst.of("raw *text*") == md_code && rst.of("back ") == md_text && rst.of(":sub:") == md_entity);
+    CHECK(rst.of("still gone") == md_comment && rst.of("field") == md_key && rst.of("value") == md_text && rst.of("===== =====") == md_rule);
+    CHECK(rst.of("print") == md_code_call && rst.of("A foot") == md_text && rst.of("replace") == md_tag && rst.of("plain end") == md_text);
+    restyled(rst);
     lexer->Release();
 }
 

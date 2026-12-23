@@ -56,15 +56,15 @@ struct Kind {
 };
 Kind kind_named(int64_t lsp) {
     switch (lsp) {
-    case 2: return {"method", "m", theme::blue};
-    case 3: case 4: return {"function", "f", theme::blue};
-    case 5: case 10: return {"attribute", "a", theme::ink};
-    case 6: return {"variable", "v", theme::ink};
-    case 7: case 8: case 13: case 22: case 25: return {"class", "C", theme::orange};
-    case 9: return {"module", "M", theme::accent_bright};
-    case 14: return {"keyword", "k", theme::grey};
-    case 12: case 20: case 21: return {"constant", "c", theme::orange};
-    case 1: return {"word in the open files", "w", theme::grey};
+    case 2: return {"method", "m", theme::now.blue};
+    case 3: case 4: return {"function", "f", theme::now.blue};
+    case 5: case 10: return {"attribute", "a", theme::now.ink};
+    case 6: return {"variable", "v", theme::now.ink};
+    case 7: case 8: case 13: case 22: case 25: return {"class", "C", theme::now.orange};
+    case 9: return {"module", "M", theme::now.accent_bright};
+    case 14: return {"keyword", "k", theme::now.grey};
+    case 12: case 20: case 21: return {"constant", "c", theme::now.orange};
+    case 1: return {"word in the open files", "w", theme::now.grey};
     default: return {"", "", 0};
     }
 }
@@ -245,7 +245,7 @@ void Window::show_signature(Group &g, sptr_t open, const json::Value &help) {
     const std::string_view view = label;
     if (marked && spans[static_cast<size_t>(active)].first >= first && spans[static_cast<size_t>(active)].second <= last) {
         const auto [a, z] = spans[static_cast<size_t>(active)];
-        markup += escape_markup(view.substr(first, a - first)) + "<b><span foreground=\"" + theme::Hex(theme::orange).text + "\">" +
+        markup += escape_markup(view.substr(first, a - first)) + "<b><span foreground=\"" + theme::Hex(theme::now.orange).text + "\">" +
                   escape_markup(view.substr(a, z - a)) + "</span></b>" + escape_markup(view.substr(z, last - z));
     } else {
         markup += escape_markup(view.substr(first, last - first));

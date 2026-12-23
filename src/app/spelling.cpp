@@ -63,6 +63,7 @@ std::optional<prose::Kind> Window::prose_kind(const Buffer *b) const {
     switch (b->lang) {
     case Language::LaTeX: return prose::Kind::LaTeX;
     case Language::Markdown: return prose::Kind::Markdown;
+    case Language::Rst: return prose::Kind::Rst;
     case Language::Python: return prose::Kind::Python;
     case Language::Plain: return is_text(b->path) ? std::optional(prose::Kind::Plain) : std::nullopt;
     default: return {};

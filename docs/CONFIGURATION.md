@@ -68,7 +68,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 Settings are in two files, as in Sublime Text. `settings-default.ini` holds every setting with its default value and explanation. `settings-user.ini` is yours and holds only what you want different: a line in it wins over the default for the same setting, and removing the line brings the default back. "Preferences: Settings", or `stc --settings`, opens both side by side in a window of their own, which all of STC shares; closing either file closes it, after asking about changes you have not saved. To change a setting, copy its line from the left to the right, under the same `[section]`, and save. Every open window follows at once. New versions can improve a default or add settings without touching your file.
 
-`[editor]` holds for every file. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[CSV]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
+`[editor]` holds for every file. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[reStructuredText]`, `[CSV]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
 
 **Errors.** STC checks `settings-user.ini` as you type: a section or setting that does not exist, a value that is not allowed, an unknown command or key. It underlines the line, and F8 lists the errors. A file with errors cannot be saved. A window lists the lines and what is wrong with each, and the text stays in the tab for you to correct. If another program saved the file with errors, a window says so when STC starts, or when you come back to STC while it is running. Until you correct them, those lines have their defaults and the rest of the file is in force.
 
@@ -77,6 +77,7 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | Key | Default | Meaning |
 | --- | --- | --- |
 | **[editor]** | | |
+| `theme` | `dark` | Colours of the whole window: `dark` is Mariana, `light` is Solarized Light. Preferences > Theme and the commands `theme_dark`, `theme_light` and `toggle_theme` write it. |
 | `font_face` | `DejaVu Sans Mono` | Per language. Editor font. STC brings DejaVu Sans Mono with it, for its own windows only; any installed font name works. |
 | `font_size` | `11` | Per language. Points, 6–72. |
 | `ruler` | `88` | Per language. Column of the vertical guide, 0 for none. |
@@ -140,20 +141,21 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 
 ## The window
 
-The gear button at the bottom left, or F10, opens the menu, with the commands by topic and their keys. The settings and the key bindings are under Preferences. The button before it, at the corner, hides and shows the side bar; with the side bar on the right, it is at the right end of the bottom. A click on the name of the syntax changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, move or clone it to a new pane, or move it to another group. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings-user.ini`:
+The gear button at the bottom left, or F10, opens the menu, with the commands by topic and their keys. The settings and the key bindings are under Preferences. The button before it, at the corner, hides and shows the side bar; with the side bar on the right, it is at the right end of the bottom. A click on the name of the syntax changes the syntax of the file. Right-click the text for the usual editing commands and, in tables and plain text, those for tables. Right-click a tab to close it or others, or to show its file in a second pane (Split View), as in Sublime Text; the empty part of a tab bar has the menu of View > Layout for its pane. Right-click a file or folder in the side bar for its menu. These choices are remembered in `session.ini`, not in `settings-user.ini`:
 
 | Choice | Default | Commands |
 | --- | --- | --- |
 | Side bar | Shown. Without a folder it offers "Add Folder…" and recent folders. Files have icons by type, from the FileIcons package for Sublime Text. | `toggle_sidebar` (Ctrl+K Ctrl+B, or the button at the bottom), `sidebar_left`, `sidebar_right`, `sidebar_switch_side` |
 | Marks in the side bar | An orange dot: unsaved changes. M: changed since the last commit. N: new to git. !: a conflict. A closed folder with such files has a dot in the colour of what is in it. Resting the pointer on a row says it in words. | |
-| Side bar folder | The project folder. The buttons above the tree go up a folder, to the home folder and back to the project; a folder's right-click menu can browse into it. Browsing changes neither the project nor its index. | `reveal_in_sidebar` |
+| Side bar folder | The project folder. The buttons above the tree go up a folder, to the home folder and back to the project; a folder's right-click menu can browse into it. Browsing changes neither the project nor its index. The file being edited is selected (`follow_file`); if you turn that off, `reveal_in_sidebar` selects it on request. | `reveal_in_sidebar` |
+| Files of no folder | Listed above the folders, under the number of their pane, with a dot for unsaved changes. A click shows the tab, a middle click closes it and a right click has the tab's menu. They take at most two fifths of the side bar. | |
 | Project folders | "Project: Add Folder to Project…" or the + above the folders puts more of them in the side bar, as in Sublime Text; dropping a folder on the window does the same. Go to File and Find in Files cover all of them, and their files are listed under the folder's name. Right-click an added folder to take it out, which leaves the disk as it is. "File: Open Folder…" starts over with one folder. | `add_folder`, `open_folder`, `close_folder` |
 | Processor and memory use | Shown at the foot of the side bar for the whole computer, read every two seconds. The bars turn orange at 80% and red at 95%. | `toggle_monitor` |
 | Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
-| Minimap | Shown, beside the text of each group at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results have one since 0.6.9; large files have none. | `toggle_minimap` |
+| Minimap | Shown, beside the text of each pane at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results have one since 0.6.9; large files have none. | `toggle_minimap` |
 | Panes | One. Up to eight, as in Sublime's Origami package: a new pane splits the focused one in half on the chosen side and starts with an empty tab, and the focus stays. Going to, moving or cloning a file to a side with no pane makes one. Closing a pane moves its tabs into its neighbour. A pane left without tabs is still empty after a restart. The dividers' positions are remembered. | `create_pane_left`/`right`/`up`/`down` (Ctrl+K Ctrl+arrow), `travel_to_pane_*` (Ctrl+K arrow), `carry_file_to_pane_*` (Ctrl+K Shift+arrow), `clone_file_to_pane_*` (Ctrl+K Alt+arrow), `create_pane_with_file_*` (Ctrl+K Ctrl+Alt+arrow), `destroy_pane_*` (Ctrl+K Ctrl+Shift+arrow), `close_group`, `zoom_pane`, `unzoom_pane`. The presets `layout_single` … `layout_grid` remain on Alt+Shift+1–5, 8 and 9 and in the palette. |
 
-Typing or pasting into a group that has no tabs starts a new untitled file there, as in Sublime Text. The + at the right of each tab bar, or a double click on its empty part, opens a new tab in that pane.
+Typing or pasting into a pane that has no tabs starts a new untitled file there, as in Sublime Text. The + at the right of each tab bar, or a double click on its empty part, opens a new tab in that pane.
 
 Drop files from a file manager on a pane's text or tab bar to open them there, even when another pane already shows them. On a tab bar they go where the tabs slide apart. A folder joins the project. The files are never moved or changed by the drop.
 
@@ -165,9 +167,10 @@ Misspelled words are underlined once typing pauses. What is checked depends on t
 
 | File | Checked |
 | --- | --- |
-| Plain text (`.txt`, `.rst` and similar, files such as `README`, and new files) | All of it |
+| Plain text (`.txt` and similar, files such as `README`, and new files) | All of it |
 | LaTeX | The prose, without commands, maths, comments, citation keys and code environments |
 | Markdown | The prose, without code, links' addresses and HTML |
+| reStructuredText | The prose, without code, directives, roles, targets and comments |
 | Python | Comments and docstrings, without the names that the code uses |
 
 Acronyms, words with digits or inner capitals, addresses and paths are skipped everywhere. Ctrl+. on a word lists suggestions, "Add to the dictionary" and "Ignore", and Ctrl+F6 and Ctrl+Shift+F6 go to the next and the previous misspelled word. "Spelling: Toggle Spell Check" turns it off until STC closes, `spell_check=false` for good.
@@ -232,6 +235,10 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `close_tab` | File: Close Tab | `ctrl+w` |
 | `close_all` | File: Close All Tabs |  |
 | `close_other_tabs` | File: Close Other Tabs |  |
+| `close_to_right` | File: Close Tabs to the Right |  |
+| `close_unmodified` | File: Close Unmodified Tabs |  |
+| `close_unmodified_to_right` | File: Close Unmodified Tabs to the Right |  |
+| `close_deleted_files` | File: Close Tabs with Deleted Files |  |
 | `copy_path` | File: Copy Path |  |
 | `reopen_closed` | File: Reopen Closed Tab | `ctrl+shift+t` |
 | `open_folder` | File: Open Folder… |  |
@@ -285,15 +292,15 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `zoom_pane` | Layout: Zoom Pane |  |
 | `unzoom_pane` | Layout: Even Out Panes |  |
 | `close_group` | Layout: Close Pane |  |
-| `focus_group_1` | Layout: Focus Group 1 | `ctrl+1` |
-| `focus_group_2` | Layout: Focus Group 2 | `ctrl+2` |
-| `focus_group_3` | Layout: Focus Group 3 | `ctrl+3` |
-| `focus_group_4` | Layout: Focus Group 4 |  |
-| `move_to_group_1` | Layout: Move Tab to Group 1 | `ctrl+shift+1` |
-| `move_to_group_2` | Layout: Move Tab to Group 2 | `ctrl+shift+2` |
-| `move_to_group_3` | Layout: Move Tab to Group 3 | `ctrl+shift+3` |
-| `move_to_group_4` | Layout: Move Tab to Group 4 |  |
-| `clone_view` | Layout: New View into File (Other Group) |  |
+| `focus_group_1` | Layout: Go to Pane 1 | `ctrl+1` |
+| `focus_group_2` | Layout: Go to Pane 2 | `ctrl+2` |
+| `focus_group_3` | Layout: Go to Pane 3 | `ctrl+3` |
+| `focus_group_4` | Layout: Go to Pane 4 |  |
+| `move_to_group_1` | Layout: Move File to Pane 1 | `ctrl+shift+1` |
+| `move_to_group_2` | Layout: Move File to Pane 2 | `ctrl+shift+2` |
+| `move_to_group_3` | Layout: Move File to Pane 3 | `ctrl+shift+3` |
+| `move_to_group_4` | Layout: Move File to Pane 4 |  |
+| `clone_view` | Layout: New View into File (Other Pane) |  |
 | `jump_back` | Go: Back | `alt+-` |
 | `jump_forward` | Go: Forward | `alt+shift+-` |
 | `undo` | Edit: Undo | `ctrl+z` |
@@ -349,6 +356,9 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `toggle_hidden_files` | View: Toggle Hidden Files |  |
 | `toggle_monitor` | View: Toggle CPU and Memory |  |
 | `toggle_minimap` | View: Toggle Minimap |  |
+| `theme_dark` | Preferences: Dark Theme |  |
+| `theme_light` | Preferences: Light Theme |  |
+| `toggle_theme` | Preferences: Switch between Dark and Light Theme |  |
 | `open_menu` | View: Open Menu | `f10` |
 | `reveal_in_sidebar` | File: Reveal in Side Bar |  |
 | `refresh_folders` | Project: Refresh Folders |  |
@@ -400,7 +410,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `csv_query` | CSV: Query with SQL… |  |
 | `build` | LaTeX: Build | `ctrl+b`, `f7` |
 | `cancel_build` | LaTeX: Cancel Build | `ctrl+break`, `ctrl+pause`, `ctrl+alt+c` |
-| `toggle_build_output` | View: Toggle Build Output |  |
+| `toggle_build_output` | LaTeX: Show or Hide Build Output |  |
 | `next_build_problem` | LaTeX: Next Build Problem |  |
 | `previous_build_problem` | LaTeX: Previous Build Problem |  |
 | `forward_search` | LaTeX: Show in PDF (SyncTeX) | `ctrl+alt+j` |

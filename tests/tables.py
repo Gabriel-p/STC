@@ -21,7 +21,7 @@ STARS = '''id,name,"V, mag",B-V,note
 '''
 
 
-SIGNS = KEYS | {"<": ("less",), "*": (SHIFT, "asterisk"), "-": ("minus",), "/": ("slash",)}
+SIGNS = KEYS | {"_": (SHIFT, "underscore"), "<": ("less",), "*": (SHIFT, "asterisk"), "-": ("minus",), "/": ("slash",)}
 
 
 def keys(v, text):

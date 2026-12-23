@@ -2,6 +2,16 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.7-alpha · 23 December 2026
+
+- A light theme, Solarized Light, beside the dark one. Preferences > Theme switches between them in every open window at once; the setting is `theme`.
+- reStructuredText is highlighted: titles, directives, roles, links, tables and the code in its blocks. Its prose is checked for spelling without the markup.
+- Open files that are in none of the folders are listed at the top of the side bar, under the number of their pane, and the one being edited is selected there.
+- A right click on the empty part of a pane's tab bar opens the menu of View > Layout for that pane.
+- The right-click menu of a tab is that of Sublime Text: it closes the tabs to the right, the unmodified ones or those whose file was deleted, and Split View shows the file in a second pane.
+- Panes are called panes everywhere; some menus and commands said groups. The names of commands in your key bindings stay the same.
+- "Build Output" moved from the View menu to Tools > LaTeX, where it belongs. The Project menu no longer has "Reveal File in Side Bar" and "Focus Side Bar", as the side bar follows the file by itself.
+
 ## 0.7.6-alpha · 23 December 2026
 
 - Resting the pointer on a problem shows its fixes as links, such as Ruff's "Organize imports" and "Disable for this line". A click makes the change, and Ctrl+Z undoes it in one step.

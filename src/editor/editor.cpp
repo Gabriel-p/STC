@@ -28,6 +28,7 @@ const char *comment_prefix(Language language) {
     case Language::Ini: return "#";
     case Language::LaTeX:
     case Language::BibTeX: return "%";
+    case Language::Rst: return "..";
     default: return nullptr;
     }
 }
@@ -57,6 +58,7 @@ Language language_for(const std::filesystem::path &path) {
     if (ext == ".bib") return Language::BibTeX;
     if (ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd" || ext == ".mdx" || ext == ".rmd" || ext == ".qmd")
         return Language::Markdown;
+    if (ext == ".rst" || ext == ".rest") return Language::Rst;
     if (ext == ".ini" || ext == ".cfg" || ext == ".conf" || ext == ".toml" || ext == ".desktop" ||
         ext == ".properties" || ext == ".stc")
         return Language::Ini;
@@ -119,31 +121,31 @@ void Editor::configure(const Look &look, Language language) {
     send(SCI_INDICSETOUTLINEALPHA, word_indicator, 150);
     send(SCI_INDICSETUNDER, word_indicator, 1);
     send(SCI_INDICSETSTYLE, bracket_indicator, INDIC_COMPOSITIONTHICK);
-    send(SCI_INDICSETFORE, bracket_indicator, rgb(page.light ? 0xd08020 : theme::orange));
+    send(SCI_INDICSETFORE, bracket_indicator, rgb(page.light ? 0xd08020 : theme::now.orange));
     send(SCI_INDICSETOUTLINEALPHA, bracket_indicator, 255);
     send(SCI_BRACEHIGHLIGHTINDICATOR, 1, bracket_indicator);
     send(SCI_INDICSETSTYLE, result_indicator, INDIC_ROUNDBOX);
-    send(SCI_INDICSETFORE, result_indicator, rgb(theme::gold));
+    send(SCI_INDICSETFORE, result_indicator, rgb(theme::now.gold));
     send(SCI_INDICSETALPHA, result_indicator, 70);
     send(SCI_INDICSETOUTLINEALPHA, result_indicator, 160);
     send(SCI_INDICSETUNDER, result_indicator, 1);
     send(SCI_INDICSETSTYLE, heading_indicator, INDIC_TEXTFORE);
-    send(SCI_INDICSETFORE, heading_indicator, rgb(theme::teal));
+    send(SCI_INDICSETFORE, heading_indicator, rgb(theme::now.teal));
     send(SCI_INDICSETSTYLE, dim_indicator, INDIC_TEXTFORE);
-    send(SCI_INDICSETFORE, dim_indicator, rgb(theme::gutter));
+    send(SCI_INDICSETFORE, dim_indicator, rgb(theme::now.gutter));
     // Diagnostics: squiggles under the text and a mark in the symbol margin.
     send(SCI_INDICSETSTYLE, info_indicator, INDIC_DOTS);
-    send(SCI_INDICSETFORE, info_indicator, rgb(theme::blue));
+    send(SCI_INDICSETFORE, info_indicator, rgb(theme::now.blue));
     send(SCI_INDICSETSTYLE, warning_indicator, INDIC_SQUIGGLEPIXMAP);
-    send(SCI_INDICSETFORE, warning_indicator, rgb(theme::orange));
+    send(SCI_INDICSETFORE, warning_indicator, rgb(theme::now.orange));
     send(SCI_INDICSETSTYLE, error_indicator, INDIC_SQUIGGLEPIXMAP);
-    send(SCI_INDICSETFORE, error_indicator, rgb(theme::red));
+    send(SCI_INDICSETFORE, error_indicator, rgb(theme::now.red));
     send(SCI_INDICSETSTYLE, spell_indicator, INDIC_SQUIGGLELOW);
-    send(SCI_INDICSETFORE, spell_indicator, rgb(theme::red));
+    send(SCI_INDICSETFORE, spell_indicator, rgb(theme::now.red));
     send(SCI_INDICSETALPHA, spell_indicator, 180);
     const std::pair<int, unsigned> marks[] = {
-        {added_marker, rgb(theme::green)}, {modified_marker, rgb(theme::orange)},
-        {info_marker, rgb(theme::blue)}, {warning_marker, rgb(theme::orange)}, {error_marker, rgb(theme::red)}};
+        {added_marker, rgb(theme::now.green)}, {modified_marker, rgb(theme::now.orange)},
+        {info_marker, rgb(theme::now.blue)}, {warning_marker, rgb(theme::now.orange)}, {error_marker, rgb(theme::now.red)}};
     for (const auto &[marker, shade] : marks) {
         send(SCI_MARKERDEFINE, marker, marker < info_marker ? SC_MARK_FULLRECT : SC_MARK_CIRCLE);
         send(SCI_MARKERSETFORE, marker, shade);
@@ -153,7 +155,6 @@ void Editor::configure(const Look &look, Language language) {
     send(SCI_SETMARGINMASKN, symbol_margin, (1 << info_marker) | (1 << warning_marker) | (1 << error_marker));
     send(SCI_SETMOUSEDWELLTIME, 400);
     send(SCI_CALLTIPSETPOSITION, 1);  // Below the text.
-
 }
 
 void Editor::show_numbers(bool numbers, bool changes) {
@@ -177,9 +178,9 @@ void Editor::shape_removals() {
             const int length = w * (half - y) / half;
             for (int x = 0; x < length; ++x) {
                 char *p = &pixels[(static_cast<size_t>(row) * w + x) * 4];
-                p[0] = static_cast<char>(theme::red >> 16 & 255);
-                p[1] = static_cast<char>(theme::red >> 8 & 255);
-                p[2] = static_cast<char>(theme::red & 255);
+                p[0] = static_cast<char>(theme::now.red >> 16 & 255);
+                p[1] = static_cast<char>(theme::now.red >> 8 & 255);
+                p[2] = static_cast<char>(theme::now.red & 255);
                 p[3] = static_cast<char>(255);
             }
         }
@@ -189,35 +190,54 @@ void Editor::shape_removals() {
     }
 }
 
-// The MarkdownEditor scheme of MarkdownEditing (MIT License).
+// The MarkdownEditor scheme of MarkdownEditing (MIT License), or the same on
+// a page of Solarized.
 void Editor::markdown_colors(bool slant) {
-    constexpr unsigned page = theme::light_page.back, code = 0xdedede;
-    struct {
+    struct Look {
         int style;
-        unsigned text, back = page;
+        unsigned text, back = theme::now.markdown.back;
         bool fill = false, line = false;
-    } const looks[] = {
-        {md_text, 0x555555}, {md_heading, 0x333333}, {md_heading_mark, 0xaaaaaa}, {md_mark, 0xaaaaaa},
-        {md_emphasis, 0x777777, 0xe8e8e8}, {md_strong, 0x555555}, {md_strong_emphasis, 0x555555}, {md_strike, 0xc0c0c0},
-        {md_code, 0x7f7f7f, code}, {md_code_mark, 0xaaaaaa, code}, {md_block, 0x555555, code, true}, {md_language, 0x7653c1},
-        {md_link, 0x333333}, {md_url, 0xaaaaaa, page, false, true}, {md_plain_link, 0x444488, page, false, true},
-        {md_quote, 0x999999}, {md_quote_strong, 0x999999}, {md_quote_mark, 0xd0d0d0, 0xd0d0d0}, {md_list, 0x666666}, {md_bullet, 0x333333},
-        {md_rule, 0xaaaaaa, 0xe5e5e5, true}, {md_break, 0x555555, 0xe1e1e1}, {md_escape, 0xbc670f, 0xf8eab9},
-        {md_tag, 0xaaaaaa}, {md_entity, 0x6d98cf}, {md_comment, 0xadadad}, {md_key, 0x6700b9},
-        {md_code_string_plain, 0xbc670f}, {md_code_comment_plain, 0xadadad},
-        {md_code_word, 0x61862f, code}, {md_code_string, 0xbc670f, code}, {md_code_comment, 0x9a9a9a, code},
-        {md_code_number, 0x7653c1, code}, {md_code_call, 0x61862f, code}, {md_code_operator, 0x626fc9, code}};
-    for (const auto &look : looks) {
-        send(SCI_STYLESETFORE, look.style, rgb(look.text));
-        send(SCI_STYLESETBACK, look.style, rgb(look.back));
-        send(SCI_STYLESETEOLFILLED, look.style, look.fill);
-        send(SCI_STYLESETUNDERLINE, look.style, look.line);
+    };
+    auto show = [this](std::initializer_list<Look> looks) {
+        for (const auto &look : looks) {
+            send(SCI_STYLESETFORE, look.style, rgb(look.text));
+            send(SCI_STYLESETBACK, look.style, rgb(look.back));
+            send(SCI_STYLESETEOLFILLED, look.style, look.fill);
+            send(SCI_STYLESETUNDERLINE, look.style, look.line);
+        }
+    };
+    const unsigned page = theme::now.markdown.back;
+    if (theme::now.light) {
+        using namespace theme::solar;
+        const unsigned code = 0xf3ecd9;
+        show({{md_text, base01}, {md_heading, orange}, {md_heading_mark, base1}, {md_mark, base1},
+              {md_emphasis, base01}, {md_strong, base02}, {md_strong_emphasis, base02}, {md_strike, base1},
+              {md_code, cyan, code}, {md_code_mark, base1, code}, {md_block, base01, code, true}, {md_language, violet},
+              {md_link, blue}, {md_url, base1, page, false, true}, {md_plain_link, violet, page, false, true},
+              {md_quote, base00}, {md_quote_strong, base00}, {md_quote_mark, 0xd3ccb8, 0xd3ccb8}, {md_list, base01}, {md_bullet, green},
+              {md_rule, base1, base2, true}, {md_break, base01, base2}, {md_escape, orange, 0xf6e8c6},
+              {md_tag, base1}, {md_entity, blue}, {md_comment, base1}, {md_key, violet},
+              {md_code_string_plain, cyan}, {md_code_comment_plain, base1},
+              {md_code_word, green, code}, {md_code_string, cyan, code}, {md_code_comment, base1, code},
+              {md_code_number, magenta, code}, {md_code_call, blue, code}, {md_code_operator, green, code}});
+    } else {
+        const unsigned code = 0xdedede;
+        show({{md_text, 0x555555}, {md_heading, 0x333333}, {md_heading_mark, 0xaaaaaa}, {md_mark, 0xaaaaaa},
+              {md_emphasis, 0x777777, 0xe8e8e8}, {md_strong, 0x555555}, {md_strong_emphasis, 0x555555}, {md_strike, 0xc0c0c0},
+              {md_code, 0x7f7f7f, code}, {md_code_mark, 0xaaaaaa, code}, {md_block, 0x555555, code, true}, {md_language, 0x7653c1},
+              {md_link, 0x333333}, {md_url, 0xaaaaaa, page, false, true}, {md_plain_link, 0x444488, page, false, true},
+              {md_quote, 0x999999}, {md_quote_strong, 0x999999}, {md_quote_mark, 0xd0d0d0, 0xd0d0d0}, {md_list, 0x666666}, {md_bullet, 0x333333},
+              {md_rule, 0xaaaaaa, 0xe5e5e5, true}, {md_break, 0x555555, 0xe1e1e1}, {md_escape, 0xbc670f, 0xf8eab9},
+              {md_tag, 0xaaaaaa}, {md_entity, 0x6d98cf}, {md_comment, 0xadadad}, {md_key, 0x6700b9},
+              {md_code_string_plain, 0xbc670f}, {md_code_comment_plain, 0xadadad},
+              {md_code_word, 0x61862f, code}, {md_code_string, 0xbc670f, code}, {md_code_comment, 0x9a9a9a, code},
+              {md_code_number, 0x7653c1, code}, {md_code_call, 0x61862f, code}, {md_code_operator, 0x626fc9, code}});
     }
     if (slant) italics();
 }
 
 const theme::Page &page_for(Language language) {
-    return language == Language::Markdown ? theme::light_page : theme::dark_page;
+    return language == Language::Markdown ? theme::now.markdown : theme::now.page;
 }
 
 void Editor::italics() {
@@ -235,8 +255,8 @@ void Editor::colors(Language language, bool slant) {
     send(SCI_STYLESETFORE, STYLE_INDENTGUIDE, rgb(page.guides));
     // Call tips keep the text font and size. A smaller size is one more font
     // for the first frame to load, about 8 ms of every launch.
-    send(SCI_CALLTIPSETBACK, rgb(theme::chrome));
-    send(SCI_CALLTIPSETFORE, rgb(theme::ink));
+    send(SCI_CALLTIPSETBACK, rgb(theme::now.chrome));
+    send(SCI_CALLTIPSETFORE, rgb(theme::now.ink));
     send(SCI_SETMARGINWIDTHN, symbol_margin, language == Language::Python ? 12 : 0);
     auto color = [&](unsigned shade, std::initializer_list<int> styles) {
         for (int style : styles) send(SCI_STYLESETFORE, style, rgb(shade));
@@ -244,42 +264,60 @@ void Editor::colors(Language language, bool slant) {
     if (language == Language::Plain) return;
     if (language == Language::Markdown) return markdown_colors(slant);
     if (language == Language::Csv) {
-        for (int i = 0; i < 10; ++i) color(theme::columns[i], {csv_first + i});
-        color(theme::gutter, {ink_separator, ink_comment});
+        for (int i = 0; i < 10; ++i) color(theme::now.columns[i], {csv_first + i});
+        color(theme::now.gutter, {ink_separator, ink_comment});
+        return;
+    }
+    const theme::Palette &t = theme::now;
+    if (language == Language::Rst) {
+        color(t.definition, {md_heading});
+        color(t.comment, {md_heading_mark, md_mark, md_code_mark, md_comment, md_rule, md_url, md_code_comment, md_strike, md_quote_mark});
+        color(t.keyword, {md_tag, md_code_word});         // Directives.
+        color(t.call, {md_entity, md_link, md_code_call, md_plain_link});  // Roles and links.
+        color(t.string, {md_code, md_code_string});
+        color(t.name, {md_language, md_key, md_break});   // Arguments, fields and substitutions.
+        color(t.operation, {md_bullet, md_code_operator});
+        color(t.number, {md_code_number});
+        color(t.constant, {md_escape});
+        for (int style : {md_url, md_plain_link}) send(SCI_STYLESETUNDERLINE, style, 1);
+        if (slant) italics();
         return;
     }
     // The classes highlight.cpp adds, as Mariana shows them.
-    color(theme::pink, {ink_storage, ink_control, ink_escape, ink_reference});
-    color(theme::coral, {ink_word_operator, ink_operator});
-    color(theme::red, {ink_constant});
-    color(theme::blue, {ink_call, ink_builtin, ink_command, ink_package});
-    color(theme::orange, {ink_parameter, ink_name, ink_number});
-    color(theme::teal, {ink_base, ink_mark, ink_key});
-    color(theme::white, {ink_bracket});
-    color(theme::grey, {ink_separator, ink_docstring, ink_docstring_single, ink_comment});
-    color(theme::green, {ink_string});
+    color(t.keyword, {ink_storage, ink_control, ink_escape, ink_reference});
+    color(t.operation, {ink_word_operator, ink_operator});
+    color(t.constant, {ink_constant});
+    color(t.call, {ink_call, ink_builtin, ink_command, ink_package});
+    color(t.name, {ink_parameter, ink_name});
+    color(t.number, {ink_number});
+    color(t.light ? t.string : t.definition, {ink_mark});
+    color(t.definition, {ink_base, ink_key});
+    color(t.bracket, {ink_bracket});
+    color(t.comment, {ink_separator, ink_docstring, ink_docstring_single, ink_comment});
+    color(t.string, {ink_string});
     if (slant) italics();
     switch (language) {
     case Language::Python:
-        color(theme::pink, {SCE_P_WORD});
-        color(theme::teal, {SCE_P_DEFNAME});
-        color(theme::orange, {SCE_P_CLASSNAME, SCE_P_NUMBER});
-        color(theme::green, {SCE_P_STRING, SCE_P_CHARACTER, SCE_P_TRIPLE, SCE_P_TRIPLEDOUBLE, SCE_P_STRINGEOL,
-                             SCE_P_FSTRING, SCE_P_FCHARACTER, SCE_P_FTRIPLE, SCE_P_FTRIPLEDOUBLE});
-        color(theme::grey, {SCE_P_COMMENTLINE, SCE_P_COMMENTBLOCK});
-        color(theme::coral, {SCE_P_OPERATOR});
+        color(t.keyword, {SCE_P_WORD});
+        color(t.definition, {SCE_P_DEFNAME});
+        color(t.name, {SCE_P_CLASSNAME});
+        color(t.number, {SCE_P_NUMBER});
+        color(t.string, {SCE_P_STRING, SCE_P_CHARACTER, SCE_P_TRIPLE, SCE_P_TRIPLEDOUBLE, SCE_P_STRINGEOL,
+                         SCE_P_FSTRING, SCE_P_FCHARACTER, SCE_P_FTRIPLE, SCE_P_FTRIPLEDOUBLE});
+        color(t.comment, {SCE_P_COMMENTLINE, SCE_P_COMMENTBLOCK});
+        color(t.operation, {SCE_P_OPERATOR});
         break;
     case Language::LaTeX:
-        color(theme::grey, {SCE_L_COMMENT, SCE_L_COMMENT2});
-        color(theme::green, {SCE_L_VERBATIM});
-        color(theme::red, {SCE_L_ERROR});
+        color(t.comment, {SCE_L_COMMENT, SCE_L_COMMENT2});
+        color(t.string, {SCE_L_VERBATIM});
+        color(t.red, {SCE_L_ERROR});
         break;
     case Language::BibTeX:
-        color(theme::pink, {SCE_BIBTEX_ENTRY, SCE_BIBTEX_UNKNOWN_ENTRY});
-        color(theme::green, {SCE_BIBTEX_VALUE});
-        color(theme::orange, {SCE_BIBTEX_KEY});
-        color(theme::teal, {SCE_BIBTEX_PARAMETER});
-        color(theme::grey, {SCE_BIBTEX_COMMENT});
+        color(t.keyword, {SCE_BIBTEX_ENTRY, SCE_BIBTEX_UNKNOWN_ENTRY});
+        color(t.string, {SCE_BIBTEX_VALUE});
+        color(t.name, {SCE_BIBTEX_KEY});
+        color(t.definition, {SCE_BIBTEX_PARAMETER});
+        color(t.comment, {SCE_BIBTEX_COMMENT});
         break;
     default:
         break;
@@ -310,7 +348,8 @@ void Editor::setup_document(Language language, bool lexer, int eol, int tab, boo
     case Language::LaTeX: attach(lmLatex); break;
     case Language::BibTeX: attach(lmBibTeX); break;
     case Language::Ini:
-    case Language::Markdown:  // These two only borrow its shell.
+    case Language::Markdown:  // These three only borrow its shell.
+    case Language::Rst:
     case Language::Csv: attach(lmProps); break;
     default:
         if (send(SCI_GETLEXER)) {  // A syntax change back to plain text.

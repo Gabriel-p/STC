@@ -27,7 +27,7 @@ bool pairs_quote(Language language, char c) {
     switch (c) {
     case '"': return language != Language::LaTeX;
     case '\'': return language == Language::Python;
-    case '`': return language == Language::Markdown;
+    case '`': return language == Language::Markdown || language == Language::Rst;
     case '$': return language == Language::LaTeX;
     default: return false;
     }

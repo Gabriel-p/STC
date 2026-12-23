@@ -23,6 +23,7 @@ std::vector<std::string> get_list(GKeyFile *key, const char *group, const char *
 }  // namespace
 
 void Window::schedule_session() {
+    open_files_soon();
     if (session_timer || quitting || !session_enabled) return;
     session_timer = g_timeout_add(2000, [](gpointer data) -> gboolean {
         auto *w = static_cast<Window *>(data);

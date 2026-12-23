@@ -38,7 +38,7 @@ const char *css = R"(
   #tab, #tab-active, #tab-current {color:@soft; border-right:1px solid @strip_line; min-height:34px;
       border-radius:5px 5px 0 0;}
   #tab:hover {background:@strip_hover; color:@white;}
-  #tab-active {background:@accent; color:@white; border-right-color:transparent;}
+  #tab-active {background:@accent; color:@on_accent; border-right-color:transparent;}
   #tab-current {background:@strip_current; color:@white; box-shadow: inset 0 -2px @blue;}
   #tab.dirty {box-shadow: inset 0 -3px @orange;}
   #tab-active.dirty {box-shadow: inset 0 -3px @orange;}
@@ -47,25 +47,27 @@ const char *css = R"(
   #close {color:@soft; background:none; border:none; box-shadow:none; text-shadow:none;
       -gtk-icon-shadow:none; padding:0 6px; min-height:22px; min-width:14px; border-radius:4px;}
   #close:hover {background:alpha(@white,0.18); color:@white;}
+  #tab-active #close {color:@on_accent_soft;}
+  #tab-active #close:hover {background:alpha(@on_accent,0.18); color:@on_accent;}
   #bottom {background:@chrome; color:@soft; padding:5px 12px; border-top:1px solid @line;}
   #mode {color:@accent_bright;}
   #modebox:hover #mode {color:@white;}
   #findbar {background:@chrome; color:@ink; padding:6px 10px; border-top:1px solid @line;}
   #findbar entry {background:@field; color:@white; border:1px solid @strip; box-shadow:none;
       min-height:26px; caret-color:@orange;}
-  #findbar entry:focus {background:@hover; border-color:@accent;}
+  #findbar entry:focus {background:@field_focus; border-color:@accent;}
   #findbar button {color:@ink; background:@raised; border:none; box-shadow:none; text-shadow:none;
       -gtk-icon-shadow:none; border-radius:5px; min-height:26px; padding:0 9px;}
   #findbar button:hover {background:@strip;}
-  #findbar button:checked {background:@accent_low; color:@white;}
+  #findbar button:checked {background:@accent_low; color:@on_accent;}
   /* Desktop themes draw a light shadow behind selected text, which here
      looks like the text twice. */
   #findbar entry, #palette entry {text-shadow:none; -gtk-icon-shadow:none;}
   #findbar entry selection, #findbar entry:focus selection, #palette entry selection, #palette entry:focus selection {
-      background-color:@accent_low; background-image:none; color:@white; text-shadow:none;}
+      background-color:@accent_low; background-image:none; color:@on_accent; text-shadow:none;}
   #findcount {color:@grey; padding:0 6px;}
   #palette {background:@chrome; border:1px solid @strip; border-radius:6px; padding:6px;
-      box-shadow:0 8px 24px rgba(0,0,0,0.45);}
+      box-shadow:0 8px 24px alpha(@shadow,0.45);}
   #palette entry {background:@field; color:@white; border:1px solid @strip; box-shadow:none;
       min-height:30px; caret-color:@orange;}
   #palette list, #palette row {background:@chrome; color:@ink;}
@@ -74,7 +76,7 @@ const char *css = R"(
   #palette .match {color:@accent_bright;}
   paned > separator {background:@line; min-width:1px;}
   #sidebar, #sidebar .view {background:@sidebar; color:@soft;}
-  #sidebar .view:selected {background:@field; color:@white;}
+  #sidebar .view:selected {background:@row; color:@white;}
   #sidebar .view.expander {color:@faint;}
   #sidebar scrollbar, #sidebar trough {background:@sidebar; border:none;}
   #sidebar slider {background:@strip; border:2px solid @sidebar; border-radius:5px;}
@@ -112,9 +114,9 @@ const char *css = R"(
   #branch:hover label, #branch:hover {color:@white;}
   #branch #branch-count {border:1px solid @dim; border-radius:4px; padding:0 5px; margin:-3px 0; font-size:90%;}
   #minimap {border-left:1px solid @line_soft;}
-  #hover {background:@chrome; border:1px solid @strip; border-radius:4px; box-shadow:0 4px 14px rgba(0,0,0,0.4);}
+  #hover {background:@chrome; border:1px solid @strip; border-radius:4px; box-shadow:0 4px 14px alpha(@shadow,0.4);}
   #hover-text {padding:9px 12px;}
-  #hover-problem {color:@orange;}
+  #hover-problem {color:@problem;}
   #hover-docs {color:@soft;}
   #hover-fixes {margin:-3px -7px 0;}
   #hover separator {background:@strip; min-height:1px;}
@@ -128,6 +130,11 @@ const char *css = R"(
   #assist-docs {color:@soft;}
   #assist-note {color:@faint;}
   #sidebar-empty {padding:10px 12px;}
+  #open-files .stc-heading {color:@soft; padding:7px 4px 4px 12px;}
+  #open-file, #open-file-shown {color:@soft;}
+  #open-file:hover {background:alpha(@white,0.07);}
+  #open-file-shown {background:@row; color:@white;}
+  #open-mark {color:@orange;}
   #tree-head {padding:6px 4px 4px 12px;}
   #tree-head .stc-heading {color:@soft;}
   #tree-button {color:@faint; background:none; border:none; box-shadow:none; -gtk-icon-shadow:none;
@@ -136,7 +143,7 @@ const char *css = R"(
   #tree-button:disabled {color:@hover;}
   #sidebar-empty .stc-heading {color:@soft; margin-top:6px;}
   #sidebar-empty .stc-note {color:@grey;}
-  #open-folder {color:@white; background:@accent_low; border:none; box-shadow:none; text-shadow:none; border-radius:5px;
+  #open-folder {color:@on_accent; background:@accent_low; border:none; box-shadow:none; text-shadow:none; border-radius:5px;
       padding:4px 10px;}
   #open-folder:hover {background:@accent;}
   #sidebar-empty button.recent {color:@soft; padding:2px 4px; border:none; box-shadow:none; background:none;}
@@ -144,15 +151,16 @@ const char *css = R"(
 )";
 
 std::string style_sheet() {
-    static constexpr std::pair<const char *, unsigned> names[] = {
-        {"ink", theme::ink}, {"canvas", theme::canvas}, {"white", theme::white}, {"blue", theme::blue},
-        {"grey", theme::grey}, {"orange", theme::orange}, {"link", theme::link}, {"chrome", theme::chrome}, {"sidebar", theme::sidebar},
-        {"strip", theme::strip}, {"strip_hover", theme::strip_hover}, {"strip_line", theme::strip_line},
-        {"strip_current", theme::strip_current}, {"raised", theme::raised}, {"field", theme::field},
-        {"hover", theme::hover}, {"line", theme::line}, {"line_soft", theme::line_soft}, {"bar", theme::bar},
-        {"bar_hover", theme::bar_hover}, {"accent", theme::accent}, {"accent_low", theme::accent_low},
-        {"accent_bright", theme::accent_bright}, {"soft", theme::soft}, {"faint", theme::faint}, {"dim", theme::dim},
-        {"page_light", theme::light_page.back}, {"page_bar", 0xb8b8b8}, {"page_bar_hover", 0x989898}, {"page_edge", 0xd6d6d6}};
+    const theme::Palette &t = theme::now;
+    const std::pair<const char *, unsigned> names[] = {
+        {"ink", t.ink}, {"canvas", t.canvas}, {"white", t.white}, {"blue", t.blue}, {"grey", t.grey}, {"orange", t.orange},
+        {"link", t.link}, {"chrome", t.chrome}, {"sidebar", t.sidebar}, {"strip", t.strip}, {"strip_hover", t.strip_hover},
+        {"strip_line", t.strip_line}, {"strip_current", t.strip_current}, {"raised", t.raised}, {"field", t.field},
+        {"field_focus", t.field_focus}, {"row", t.row}, {"hover", t.hover}, {"line", t.line}, {"line_soft", t.line_soft},
+        {"bar", t.bar}, {"bar_hover", t.bar_hover}, {"accent", t.accent}, {"accent_low", t.accent_low}, {"accent_bright", t.accent_bright},
+        {"on_accent", t.on_accent}, {"on_accent_soft", t.on_accent_soft}, {"soft", t.soft}, {"faint", t.faint}, {"dim", t.dim},
+        {"problem", t.problem}, {"shadow", t.shadow},
+        {"page_light", t.markdown.back}, {"page_bar", t.page_bar}, {"page_bar_hover", t.page_bar_hover}, {"page_edge", t.page_edge}};
     std::string out;
     for (const auto &[name, value] : names) {
         char line[64];
@@ -226,11 +234,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         sidebar_hidden = true;
     }
     gtk_window_set_title(GTK_WINDOW(window), "STC");
-    auto *provider = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(provider, style_sheet().c_str(), -1, nullptr);
-    gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window),
-        GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(provider);
+    apply_theme();
 
     auto *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(window), outer);
@@ -487,7 +491,7 @@ Window::~Window() {
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
                           &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &start_guard_timer,
                           &search_timer, &search_idle, &menu_fill_idle, &slot_leave, &slant_timer, &hover_watch, &name_timer,
-                          &line_scan_timer, &word_idle, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &editors_timer, &message_timer, &marks_timer, &alert_timer, &signature_timer, &detail_timer})
+                          &line_scan_timer, &word_idle, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &editors_timer, &message_timer, &marks_timer, &open_files_timer, &alert_timer, &signature_timer, &detail_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -576,9 +580,14 @@ Group &Window::ensure_group(int index) {
             grp->win->new_file(grp);
         }), g.get());
         gtk_box_pack_start(GTK_BOX(g->bar), plus, false, false, 0);
-        // Double-clicking the bar outside the tabs opens a new tab as well.
+        // Double-clicking the bar outside the tabs opens a new tab as well, and
+        // a right click has the menu for panes.
         gtk_widget_add_events(g->scroller, GDK_BUTTON_PRESS_MASK);
         g_signal_connect(g->scroller, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Group *grp) -> gboolean {
+            if (ev->type == GDK_BUTTON_PRESS && ev->button == 3) {
+                grp->win->pane_menu(*grp, ev);
+                return true;
+            }
             if (ev->type != GDK_2BUTTON_PRESS || ev->button != 1) return false;
             grp->win->new_file(grp);
             return true;
@@ -669,8 +678,31 @@ void Window::set_margins(Group &g) {
     symbol_room(*g.view, b);
 }
 
+// Takes the theme of the settings, for the window and everything drawn in it.
+void Window::apply_theme() {
+    const theme::Palette &wanted = settings.theme == "light" ? theme::solarized : theme::mariana;
+    if (style && wanted.light == theme::now.light) return;
+    theme::now = wanted;
+    const bool fresh = !style;
+    if (fresh) style = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(style, style_sheet().c_str(), -1, nullptr);
+    if (trace) std::fprintf(stderr, "theme %s\n", settings.theme.c_str());
+    if (fresh) {
+        // Filled first: loading into one already in use styles every widget twice.
+        gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window), GTK_STYLE_PROVIDER(style),
+                                                  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        return;
+    }
+    hide_hover();
+    hide_signature();
+    hide_detail();
+    icons.clear();  // Folders are drawn in its colours.
+    gtk_widget_queue_draw(window);
+}
+
 void Window::apply_settings() {
     ++look_version;
+    apply_theme();
     for (auto &g : groups) {
         apply_look(*g, true);
         set_margins(*g);
@@ -1176,6 +1208,15 @@ void Window::close_tab(Group &g, int index) {
     if (views == 1) forget(b.get());
 }
 
+void Window::close_tabs(Group &g, int from, const std::function<bool(const Buffer &)> &which) {
+    for (int i = static_cast<int>(g.tabs.size()) - 1; i >= from; --i) {
+        if (!which(*g.tabs[i].buf)) continue;
+        const size_t before = g.tabs.size();
+        close_tab(g, i);
+        if (g.tabs.size() == before) return;  // Cancelled.
+    }
+}
+
 void Window::drop_tab(Group &g, int index) {
     if (!tab_slots.empty()) clear_tab_slots();
     const bool was_active = index == g.active;
@@ -1269,6 +1310,7 @@ void Window::title() {
     }
     gtk_window_set_title(GTK_WINDOW(window), ((text.empty() ? "" : text + " - ") + "STC").c_str());
     follow_file();
+    open_files_soon();
 }
 
 void Window::refresh() {

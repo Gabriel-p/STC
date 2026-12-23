@@ -114,6 +114,10 @@ bool Window::has_setting(const std::string &section, const std::string &key) con
     return std::any_of(lines.begin(), lines.end(), [&](const IniLine &l) { return !l.comment && l.section == section && l.key == key; });
 }
 
+void Window::set_theme(const std::string &name) {
+    if (settings.theme != name) change_setting("editor", "theme", name);
+}
+
 // Writes one setting that was chosen in a list. The rest of the file stays as it is.
 bool Window::change_setting(const std::string &section, const std::string &key, const std::string &value) {
     if (const BufferPtr b = find_buffer(settings_path()); b && (b->dirty || b->saving)) {

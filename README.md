@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.7.6-alpha](https://img.shields.io/badge/version-0.7.6--alpha-3f9c8f)
+![Version 0.7.7-alpha](https://img.shields.io/badge/version-0.7.7--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -50,10 +50,11 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
 - **A minimap** that marks the selection, search matches and problems.
 - **Git at a glance**: marks beside changed lines and on changed files in the side bar, and the branch with its count of them at the bottom. A click there can open the program you choose, such as Sublime Merge.
-- **Spell checking in English and Spanish**, both at once, in text, LaTeX, Markdown and the comments of Python. Any Hunspell dictionary can be added.
+- **Spell checking in English and Spanish**, both at once, in text, LaTeX, Markdown, reStructuredText and the comments of Python. Any Hunspell dictionary can be added.
 - **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
 - **CSV and other tables** with a colour for each column, which you can line up, search for errors and query with SQL.
-- **Markdown** on a light page of its own, with highlighted code blocks.
+- **Markdown** on a light page of its own and **reStructuredText**, with highlighted code blocks.
+- **A dark and a light theme**, Mariana and Solarized Light, which you can switch while you work.
 
 ### Your work is safe
 
@@ -67,7 +68,8 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 <td width="50%"><img src="docs/images/command-palette.png" alt="The command palette listing Python commands and their keys"><br><b>Command palette</b> with every command and its keys</td>
 </tr>
 <tr>
-<td colspan="2"><img src="docs/images/markdown.png" alt="A Markdown file with headings, a table, a code block and a task list"><br><b>Markdown</b> with highlighted code, tables and task lists</td>
+<td width="50%"><img src="docs/images/markdown.png" alt="A Markdown file with headings, a table, a code block and a task list"><br><b>Markdown</b> with highlighted code, tables and task lists</td>
+<td width="50%"><img src="docs/images/light.png" alt="The Python file of the first picture in the light theme"><br><b>The light theme</b>, Solarized Light</td>
 </tr>
 </table>
 
@@ -154,13 +156,13 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is in alpha: the current release is 0.7.6-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
+STC is in alpha: the current release is 0.7.7-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
 Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 
 ## Credits
 
-STC builds on [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It includes the [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons) and Markdown colours from [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing). Their licenses are in [THIRD_PARTY.txt](THIRD_PARTY.txt).
+STC builds on [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It includes the [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons), the light theme from [Solarized](https://ethanschoonover.com/solarized/) by Ethan Schoonover and Markdown colours from [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing). Their licenses are in [THIRD_PARTY.txt](THIRD_PARTY.txt).
 
 STC is an independent project. It is not affiliated with or endorsed by Sublime HQ, and contains none of Sublime Text's code. Sublime Text is a trademark of its owner.
 

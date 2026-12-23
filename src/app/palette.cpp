@@ -34,7 +34,7 @@ std::string highlight(std::string_view text, const std::vector<uint16_t> &positi
             ++p;
         }
         if (hit != open) {
-            static constexpr theme::Hex shade(theme::accent_bright);
+            const theme::Hex shade(theme::now.accent_bright);
             out += hit ? std::string("<span foreground=\"") + shade.text + "\" weight=\"bold\">" : "</span>";
             open = hit;
         }
@@ -203,7 +203,7 @@ void Window::set_rows(size_t count, const std::function<void(size_t, std::string
 void Window::draw_palette_list(cairo_t *cr) {
     const int width = gtk_widget_get_allocated_width(palette_list);
     const int rh = palette_row_height;
-    set_color(cr, theme::chrome);
+    set_color(cr, theme::now.chrome);
     cairo_paint(cr);
     PangoLayout *title = gtk_widget_create_pango_layout(palette_list, nullptr);
     PangoLayout *hint = gtk_widget_create_pango_layout(palette_list, nullptr);
@@ -220,7 +220,7 @@ void Window::draw_palette_list(cairo_t *cr) {
         const int y = (i - palette_top) * rh;
         const bool selected = i == palette_selected;
         if (selected) {
-            set_color(cr, theme::strip);
+            set_color(cr, theme::now.strip);
             cairo_rectangle(cr, 0, y, width, rh);
             cairo_fill(cr);
         }
@@ -233,7 +233,7 @@ void Window::draw_palette_list(cairo_t *cr) {
             pango_layout_get_pixel_size(hint, &hw, &hh);
             hint_width = std::min(hw, hint_max);
             pango_layout_set_width(hint, hint_width * PANGO_SCALE);
-            set_color(cr, theme::faint);
+            set_color(cr, theme::now.faint);
             cairo_move_to(cr, width - kPad - hint_width, y + (rh - hh) / 2);
             pango_cairo_show_layout(cr, hint);
         }
@@ -241,7 +241,7 @@ void Window::draw_palette_list(cairo_t *cr) {
         pango_layout_set_width(title, std::max(1, width - 2 * kPad - (hint_width ? hint_width + 12 : 0)) * PANGO_SCALE);
         int tw = 0, th = 0;
         pango_layout_get_pixel_size(title, &tw, &th);
-        set_color(cr, selected ? theme::white : theme::ink);
+        set_color(cr, selected ? theme::now.white : theme::now.ink);
         cairo_move_to(cr, kPad, y + (rh - th) / 2);
         pango_cairo_show_layout(cr, title);
     }
@@ -251,7 +251,7 @@ void Window::draw_palette_list(cairo_t *cr) {
         const double height = gtk_widget_get_allocated_height(palette_list);
         const double thumb = std::max(16.0, height * kVisible / total);
         const double top = (height - thumb) * palette_top / std::max(1, total - kVisible);
-        set_color(cr, theme::bar);
+        set_color(cr, theme::now.bar);
         cairo_rectangle(cr, width - 3, top, 3, thumb);
         cairo_fill(cr);
     }

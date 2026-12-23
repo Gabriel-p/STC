@@ -24,7 +24,7 @@ fs::path icon_folder() {
 }
 
 void folder_shape(cairo_t *cr, bool open) {
-    source(cr, theme::faint);
+    source(cr, theme::now.faint);
     cairo_new_path(cr);
     // The back with its tab.
     cairo_move_to(cr, 2, 13);
@@ -61,7 +61,7 @@ std::string gigabytes(double value) {
 
 // Each icon is read once, the first time a row shows it.
 cairo_surface_t *Window::tree_icon(const std::string &name, bool dir, bool open, bool faded) {
-    const int scale = gtk_widget_get_scale_factor(tree);
+    const int scale = gtk_widget_get_scale_factor(window);
     const std::string key = (dir ? open ? "/open" : "/closed" : name) + (faded ? "~" : "@") + std::to_string(scale);
     if (const auto it = icons.find(key); it != icons.end()) return it->second.get();
     auto &kept = icons[key];
@@ -222,7 +222,7 @@ bool Window::read_usage() {
 
 void Window::draw_monitor(cairo_t *cr) {
     const int width = gtk_widget_get_allocated_width(monitor);
-    source(cr, theme::line);
+    source(cr, theme::now.line);
     cairo_rectangle(cr, 0, 0, width, 1);
     cairo_fill(cr);
     if (usage.memory_total <= 0) return;  // Not read yet.
@@ -240,14 +240,14 @@ void Window::draw_monitor(cairo_t *cr) {
     }
     auto row = [&](int index, const char *name, const std::string &shown, double share) {
         const double top = kEdge + index * monitor_row, middle = top + monitor_row / 2.0;
-        source(cr, theme::faint);
+        source(cr, theme::now.faint);
         pango_layout_set_text(text, name, -1);
         cairo_move_to(cr, kPad, std::round(middle - high / 2.0));
         pango_cairo_show_layout(cr, text);
         int w = 0;
         pango_layout_set_text(text, shown.c_str(), -1);
         pango_layout_get_pixel_size(text, &w, nullptr);
-        source(cr, theme::soft);
+        source(cr, theme::now.soft);
         cairo_move_to(cr, width - kPad - w, std::round(middle - high / 2.0));
         pango_cairo_show_layout(cr, text);
         const double left = kPad + label + 10, right = width - kPad - value - 10, size = right - left;
@@ -259,10 +259,10 @@ void Window::draw_monitor(cairo_t *cr) {
             cairo_close_path(cr);
             cairo_fill(cr);
         };
-        source(cr, theme::field);
+        source(cr, theme::now.field);
         bar(size);
         if (share <= 0) return;
-        source(cr, share >= 0.95 ? theme::red : share >= 0.8 ? theme::orange : theme::accent_bright);
+        source(cr, share >= 0.95 ? theme::now.red : share >= 0.8 ? theme::now.orange : theme::now.accent_bright);
         bar(std::max(4.0, size * std::min(share, 1.0)));
     };
     row(0, "CPU", cpu, usage.cpu / 100.0);

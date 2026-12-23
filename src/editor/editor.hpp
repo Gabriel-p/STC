@@ -11,7 +11,7 @@ namespace stc {
 
 namespace csv { struct Dialect; }
 
-enum class Language { Plain, Python, LaTeX, BibTeX, Ini, Markdown, Csv };
+enum class Language { Plain, Python, LaTeX, BibTeX, Ini, Markdown, Rst, Csv };
 
 // Indicators shared by every view.
 constexpr int find_indicator = 8;     // Find bar matches.

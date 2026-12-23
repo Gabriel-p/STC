@@ -688,7 +688,7 @@ public:
 
     void SCI_METHOD Lex(Sci_PositionU start, Sci_Position length, int, IDocument *doc) override {
         if (length <= 0) return;
-        if (language_ == Language::Markdown) return markdown(static_cast<Sci_Position>(start), length, doc);
+        if (language_ == Language::Markdown || language_ == Language::Rst) return markup(static_cast<Sci_Position>(start), length, doc);
         if (language_ == Language::Csv) return table(static_cast<Sci_Position>(start), length, doc);
         Draft draft(doc, language_);
         const int before = start ? static_cast<unsigned char>(draft.StyleAt(static_cast<Sci_Position>(start) - 1)) : 0;
@@ -713,7 +713,7 @@ public:
         doc->SetStyles(size, t.style.data());
     }
     void SCI_METHOD Fold(Sci_PositionU start, Sci_Position length, int style, IDocument *doc) override {
-        if (language_ == Language::Markdown || language_ == Language::Csv) return;
+        if (language_ == Language::Markdown || language_ == Language::Rst || language_ == Language::Csv) return;
         Draft draft(doc, language_);
         base_->Fold(start, length, plain_style(language_, style), &draft);
     }
@@ -780,7 +780,7 @@ private:
     }
 
     // Starts a line early: a line of === or --- makes the one above it a heading.
-    void markdown(Sci_Position start, Sci_Position length, IDocument *doc) {
+    void markup(Sci_Position start, Sci_Position length, IDocument *doc) {
         const Sci_Position line = std::max<Sci_Position>(0, doc->LineFromPosition(start) - 1);
         const Sci_Position from = doc->LineStart(line);
         Sci_Position end = start + length;
@@ -798,7 +798,7 @@ private:
         for (size_t at = 0; at < size; ++row) {
             const size_t stop = after_line(text, at), below = after_line(text, stop);
             const std::string_view all = text;
-            state = style_markdown(all.substr(at, std::min(stop, size) - at), all.substr(stop, below - stop), !row, state, &style[at]);
+            state = (language_ == Language::Rst ? style_rst : style_markdown)(all.substr(at, std::min(stop, size) - at), all.substr(stop, below - stop), !row, state, &style[at]);
             if (row < lines_.size()) lines_[row] = state;
             else lines_.push_back(state);
             at = stop;
@@ -879,6 +879,7 @@ const char *language_name(Language language) {
     case Language::BibTeX: return "BibTeX";
     case Language::Ini: return "INI";
     case Language::Markdown: return "Markdown";
+    case Language::Rst: return "reStructuredText";
     case Language::Csv: return "CSV";
     default: return "Plain text";
     }

@@ -1,4 +1,5 @@
 #include "tools/prose.hpp"
+#include "editor/highlight.hpp"
 #include "tools/tex.hpp"
 
 #include <algorithm>
@@ -217,6 +218,29 @@ Mask markdown(std::string_view text) {
     return hidden;
 }
 
+// ── reStructuredText ────────────────────────────────────────────────────
+
+// What its highlighter shows as text.
+Mask rst(std::string_view text) {
+    Mask hidden(text.size(), true);
+    std::string style(text.size(), '\0');
+    uint32_t state = 0;
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(line_end(text, at) + 1, text.size()), below = end < text.size() ? line_end(text, end) : end;
+        state = style_rst(text.substr(at, end - at), text.substr(end, below - end), !at, state, &style[at]);
+        const std::string_view line = trimmed(text.substr(at, end - at));
+        const bool target = line.starts_with(".. ") || line.starts_with("__");
+        bool named = false;  // The words of `a link`_ are text, those of link_ a name.
+        for (size_t i = at; i < end; ++i) {
+            const auto now = static_cast<unsigned char>(style[i]);
+            if (now == md_link && (i == at || static_cast<unsigned char>(style[i - 1]) != md_link)) named = i > at && text[i - 1] != '`';
+            hidden[i] = !(now == md_text || now == md_heading || now == md_strong || now == md_emphasis || (now == md_link && !target && !named));
+        }
+        at = end;
+    }
+    return hidden;
+}
+
 // ── Python ──────────────────────────────────────────────────────────────
 
 // Comments that tools read, and code that was commented out.
@@ -392,6 +416,8 @@ std::vector<Span> words(std::string_view text, Kind kind) {
     Mask hidden;
     if (kind == Kind::Markdown) {
         hidden = markdown(text);
+    } else if (kind == Kind::Rst) {
+        hidden = rst(text);
     } else {
         hidden.assign(text.size(), false);
         for (size_t at = 0; at < text.size();) {

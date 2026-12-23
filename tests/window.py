@@ -182,13 +182,12 @@ def panes(v, home):
         assert app.text().count("new file group=") == 2, app.text()
         sleep(0.3)
         display.wait_window(v, "a.py")
-        # Right-click a tab: Move to New Pane Right puts the file in a new pane.
-        # The panes merged into the right one, so a.py is its second tab.
-        v.click(400, 20, which=3)
-        app.wait("tab menu group=0 tab=1")
-        for key in ("Down", "Down", "Down", "Return"):
+        # Right-click the tab bar beside the tabs: Move File to New Pane > Right.
+        v.click(700, 20, which=3)
+        app.wait("pane menu group=0")
+        for key in ("Down",) * 5 + ("Right", "Return"):
             v.key(key)
-            sleep(0.1)
+            sleep(0.15)
         app.wait("pane created group=1 right of group=0", count=2)
         app.wait("layout h0.500(g0,g1) groups=2", count=3)
         v.key(CTRL, "q")
@@ -213,7 +212,7 @@ def panes(v, home):
         sleep(0.2)
         type_text(v, "hi")
         app.wait("typed into empty group 0")
-    print("panes: Origami new, go to and close pane, empty new tabs, tab menu and session restore, empty panes stay empty")
+    print("panes: Origami new, go to and close pane, empty new tabs, tab bar menu and session restore, empty panes stay empty")
 
 
 def presets(v, home):
@@ -1026,7 +1025,7 @@ def added_folders(v, home):
         app.wait(f"index folder={home / 'two'} files=2")  # .gitignore and b.py
         app.wait(f"tree fill rel={home / 'two'} rows=")
         # The + above the folders asks for one, like the command.
-        v.click(224, 17)
+        v.click(224, 64)  # Below z.py, which is in no folder.
         app.wait("dialog folder Add Folder to Project", count=3)
         title = ["xwininfo", "-name", "Add Folder to Project"]
         wait_for(lambda: "IsViewable" in sp.run(title, env=v.env, capture_output=True, text=True).stdout, "no folder dialog")
@@ -1062,7 +1061,7 @@ def added_folders(v, home):
         v.shot("/tmp/folders.png")
         # Find in one added folder, from its menu.
         app.wait(f"index folder={home / 'one/inner'} files=0")
-        v.click(60, 129, which=3)
+        v.click(60, 176, which=3)
         app.wait(f"tree menu folder {home / 'two'}")
         for _ in range(6):
             v.key("Up")
@@ -1074,7 +1073,7 @@ def added_folders(v, home):
         app.wait("search done files=2 matches=2 ")
         v.key("Escape")
         # Remove the first folder: the next one takes its place.
-        v.click(60, 41, which=3)
+        v.click(60, 88, which=3)
         app.wait("tree menu folder ")
         for _ in range(3):  # Over Hidden Files and Refresh.
             v.key("Up")
@@ -1540,7 +1539,156 @@ def zoom_keys(v, home):
     print("zoom_keys: Ctrl++ with Shift, Ctrl+= and Ctrl+0")
 
 
-TESTS = [zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
+def open_files(v, home):
+    """Files of no folder are listed above the folders under their pane, where the one shown is selected."""
+    proj, other = home / "proj", home / "elsewhere"
+    proj.mkdir()
+    other.mkdir()
+    for path in (proj / "a.py", other / "b.py", other / "c.rst"):
+        path.write_text("x = 1\n")
+    configure(home)
+    shown = (0x3A, 0x3F, 0x46)
+
+    def lit(y):
+        return sum(near(c, shown, 4) for c in overview_row(v, 120, y, 100)) > 60
+
+    with start(v, home, [proj, proj / "a.py", other / "b.py", other / "c.rst"], "c.rst", fresh=True) as app:
+        app.wait("open files 1:b.py 1:c.rst<\n")
+        sleep(0.3)
+        rows = [y for y in range(20, 90) if lit(y)]
+        assert 15 < len(rows) < 26 and rows[-1] - rows[0] == len(rows) - 1, rows
+        # A click on the name shows its tab, and one of the folder unselects it.
+        v.click(80, rows[0] - 8)
+        display.wait_window(v, "b.py")
+        app.wait("open files 1:b.py< 1:c.rst\n")
+        v.key(ALT, "1")
+        app.wait("open files 1:b.py 1:c.rst\n")
+        app.wait("revealed a.py")
+        v.key(ALT, "2")
+        app.wait("open files 1:b.py< 1:c.rst\n", count=2)
+        type_text(v, "y")
+        app.wait("open files 1:b.py*< 1:c.rst\n")
+        # Back in the project's file, the folders select it again.
+        v.key(ALT, "1")
+        app.wait("revealed a.py", count=2)
+        # In another pane it goes under that one's name.
+        v.key(ALT, "3")
+        display.wait_window(v, "c.rst")
+        command(v, "move file to new pane right")
+        app.wait("open files 1:b.py* 2:c.rst<\n")
+        v.key(CTRL, "w")
+        app.wait("open files 1:b.py*\n")
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    # Without a folder every file is one of these.
+    (home / ".local/state/stc/session.ini").unlink(missing_ok=True)
+    with start(v, home, [other / "c.rst"], "c.rst", fresh=True) as app:
+        app.wait("open files 1:c.rst<\n")
+    print("open_files: listed by pane above the folders, selected, marked, moved and without a folder")
+
+
+def close_commands(v, home):
+    """The tab menu's commands: to the right, unmodified, unmodified to the right and deleted files."""
+    configure(home)
+    names = [f"{n}.txt" for n in "abcdefg"]
+    for name in names:
+        (home / name).write_text(name + "\n")
+
+    def tabs(app, want):
+        app.wait("open files" + want + "\n")
+
+    with start(v, home, [home / n for n in names], "g.txt", fresh=True) as app:
+        tabs(app, " 1:a.txt 1:b.txt 1:c.txt 1:d.txt 1:e.txt 1:f.txt 1:g.txt<")
+        v.key(ALT, "2")
+        display.wait_window(v, "b.txt")
+        type_text(v, "x")
+        v.key(ALT, "5")
+        display.wait_window(v, "e.txt")
+        command(v, "close tabs to the right")
+        tabs(app, " 1:a.txt 1:b.txt* 1:c.txt 1:d.txt 1:e.txt<")
+        (home / "d.txt").unlink()
+        command(v, "close tabs with deleted")
+        tabs(app, " 1:a.txt 1:b.txt* 1:c.txt 1:e.txt<")
+        v.key(ALT, "1")
+        display.wait_window(v, "a.txt")
+        command(v, "close unmodified tabs to the right")
+        tabs(app, " 1:a.txt< 1:b.txt*")
+        # From the menu of the tab: the fourth entry closes those without changes.
+        v.click(300, 20, which=3)
+        app.wait("tab menu group=0 tab=0")
+        for key in ("Down",) * 4 + ("Return",):
+            v.key(key)
+            sleep(0.1)
+        tabs(app, " 1:b.txt*<")
+    print("close_commands: tabs to the right, unmodified ones and those of deleted files")
+
+
+def themes(v, home):
+    """The light theme from the palette and the settings, in every open window, and kept."""
+    configure(home)
+    proj = home / "proj"
+    proj.mkdir()
+    (proj / "a.py").write_text("def f(x):\n    return x\n")
+    (proj / "b.md").write_text("# Title\n\nText.\n")
+    ini = home / ".config/stc/settings-user.ini"
+    dark = {"text": (0x30, 0x38, 0x41), "side": (0x22, 0x26, 0x2A), "bar": (0x2E, 0x32, 0x38)}
+    light = {"text": (0xFD, 0xF6, 0xE3), "side": (0xEE, 0xE8, 0xD5), "bar": (0xEE, 0xE8, 0xD5)}
+
+    def look():
+        height = geometry(v, "STC")[1]
+        spots = {"text": (450, 300), "side": (120, 300), "bar": (400, height - 3)}
+        return {k: overview_row(v, x, y, 1)[0] for k, (x, y) in spots.items()}
+
+    def is_(want):
+        wait_for(lambda: all(near(look()[k], c, 3) for k, c in want.items()), lambda: f"{look()} not {want}", 5)
+
+    with start(v, home, [proj, proj / "a.py"], "a.py", fresh=True) as app:
+        app.wait("menus filled")
+        assert "theme dark" in app.text()
+        is_(dark)
+        command(v, "light theme")
+        app.wait("theme light")
+        is_(light)
+        assert "theme=light" in ini.read_text(), ini.read_text()
+        # Text is darker than its page.
+        strokes = [luminance(c) for y in range(40, 60) for c in overview_row(v, 320, y, 100)]
+        assert min(strokes) < 140 and max(strokes) > 235, (min(strokes), max(strokes))
+        # Markdown keeps to it, and so does the menu.
+        v.key(CTRL, "p")
+        sleep(0.3)
+        type_text(v, "b.md")
+        sleep(0.3)
+        v.key("Return")
+        display.wait_window(v, "b.md")
+        is_(light)
+        v.key("F10")
+        app.wait("main menu")
+        sleep(0.5)
+        height = geometry(v, "b.md")[1]
+        rows = [overview_row(v, 20, y, 280) for y in range(height - 300, height - 60)]
+        ink = sum(luminance(c) < 150 for row in rows for c in row[25:125])
+        assert ink > 300, ink
+        assert not any(sum(luminance(c) < 100 for c in row) > 200 for row in rows)
+        v.key("Escape")
+        # The other way by hand in the file, as another window would.
+        ini.write_text(ini.read_text().replace("theme=light", "theme=dark"))
+        app.wait("theme dark", count=2)
+        sleep(0.2)
+        assert near(look()["side"], dark["side"], 3), look()
+        assert near(look()["text"], (0xEC, 0xEC, 0xEC), 3), look()  # Markdown's own page.
+        command(v, "switch between dark and light")
+        app.wait("theme light", count=2)
+        is_(light)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="b.md") as app:
+        app.wait("theme light")
+        assert "theme dark" not in app.text(), app.text()
+        is_(light)
+    print("themes: light and dark from the palette, the file and after a restart")
+
+
+TESTS = [open_files, close_commands, themes, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

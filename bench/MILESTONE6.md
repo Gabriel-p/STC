@@ -563,3 +563,27 @@ For launch the median of the paired differences was 0.9 ms in 30 pairs, and 0.6 
 A picture for the README showed what no test looked at: room for the scroll bar, first made as a second cell in each row, moved the marks of rows of different depths apart. `tests/branch.py` now reads their positions.
 
 All suites and the Wayland tests passed on the final binary, `tests/projects.py` on a second run because its private X server had not started in the first. An AddressSanitizer build ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors. Tests that measure typing speed or memory missed their limits there, which that build is too slow and too large for, and one test of `tests/window.py` now waits for a menu to close before it opens the next.
+
+## 0.7.7 A light theme, reStructuredText and the open files in the side bar
+
+Nine requests from daily use. Six are changes: a Solarized Light theme beside the dark one, reStructuredText with the highlighting Markdown already had, files outside the folders listed at the top of the side bar by pane, the layout menu on a right click in a tab bar, Sublime Text's menu for tabs, and panes called panes everywhere. Three menu items that were out of place moved or went.
+
+One was a question: Ruff reported unsorted imports in a file that Sublime Text shows without a warning. Ruff decides whether a package belongs to the project by looking in the folder it was started from, unless `pyproject.toml` or `ruff.toml` says so. STC starts it in the root of the repository. Sublime Text had started it one folder above, where the repository's own folder has the name of the package. Run by hand from both folders, the same Ruff gives both answers. With `src = ["."]` in the project's `[tool.ruff]`, both folders give the same one.
+
+Measured on 23 December 2026 in alternation with the 0.7.6-alpha release `8a878d749582`. Edits, switches and files were measured with `8c0993a868e3`. The launches are those of the final binary, `1e024f8f9ca0`, which differs only in when the style sheet is attached. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.7 p50 | 0.7.7 p95 | 0.7.6 p50 | 0.7.6 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.62 | 17.27–17.36 | 16.44–16.58 | 17.47–17.58 |
+| LaTeX edit | 1000 per run, 2 runs | 16.60–16.62 | 17.30–17.51 | 16.58–16.61 | 17.37–17.58 |
+| Tab switch, every 40 ms | 100 per run, 2 runs | 14.8–14.9 | 16.9–17.9 | 14.4–14.5 | 16.7–17.5 |
+| Tab switch, at random moments | 112 per run, 2 runs | 11.3–11.4 | 13.7–13.8 | 11.2–11.4 | 11.6–13.5 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 137.4–138.7 | 155.1–155.5 | 137.9–138.1 | 154.8 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 138.1–139.9 | 154.8–155.3 | 138.5–139.3 | 154.9–158.0 |
+| Launch to first edit, no folder | 80 pairs | 139.7 | | 137.5 | |
+
+The first measurement of the launch found 1.5 ms more to the first frame and 2 ms more to the first edit. The style sheet had been attached to the screen before it was filled, so GTK computed every style twice. With the order of 0.7.6, STC's own trace has the first frame at 110.9 ms against 110.8 ms, in 60 pairs. Seen from outside, the median of the paired differences was 0.6 ms for the first frame and 1.4 ms for the first edit, in 80 pairs. The list of open files is built right after the first frame and is part of the second.
+
+Two tests that failed now and then on a busy computer failed on 0.7.6 as well. `tests/tables.py` typed the path of its private folder without the underscore that its random name sometimes has. `tests/python.py` clicked on a card in the moment before the card was on the screen.
+
+All suites and the Wayland tests passed on the final binary. An AddressSanitizer build of the sources before the change to the style sheet ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors. One test of speed and one of memory missed their limits there, which that build is too slow and too large for.

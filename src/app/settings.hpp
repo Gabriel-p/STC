@@ -44,7 +44,7 @@ struct PythonPrefs {
     bool show_signatures = true;      // Show the arguments of the call at the caret.
     // REPL tabs and interpreter discovery, as in the pythonREPL package.
     std::string python_venv_path;            // An environment to use instead of the nearest .venv.
-    std::string open_repl_in_group = "true";  // true (the next pane), false (this one) or a group, from 0.
+    std::string open_repl_in_group = "true";  // true (the next pane), false (this one) or a pane, from 0.
     bool view_auto_close = false;            // Close the tab when its process ends.
     bool history_arrows = true;              // Up and Down for history, or Alt+P and Alt+N.
     std::string venv_tools = "ask";          // ask per project, or always run ty and Ruff from its .venv.
@@ -77,6 +77,7 @@ struct CsvPrefs {
 // User preferences from settings-user.ini. [editor] holds defaults and
 // [Python], [LaTeX], [BibTeX] or [Plain text] override them per language.
 struct Settings {
+    std::string theme = "dark";  // Or light.
     Values base;
     std::map<Language, Values> languages;
     bool hot_exit = true, remember_session = true;

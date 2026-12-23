@@ -735,6 +735,11 @@ struct Window {
     fs::path followed;       // The file last selected.
     guint follow_timer = 0;
     void apply_sidebar_font();
+    GtkCssProvider *style = nullptr;  // The style sheet, in the colours of the theme.
+    void apply_theme();
+    void set_theme(const std::string &name);
+    // Closes those tabs, until one asks and is cancelled.
+    void close_tabs(Group &g, int from, const std::function<bool(const Buffer &)> &which);
     GtkCssProvider *side_font = nullptr;
     int side_font_shown = 0;
     void show_tree(const fs::path &root);
@@ -758,6 +763,24 @@ struct Window {
     std::set<std::string> tree_fresh;  // Folders that are new to git, whose files all are.
     GtkCellRenderer *mark_cell = nullptr;
     guint marks_timer = 0;
+    // Files of no folder, above the folders (openfiles.cpp).
+    struct OpenRow {
+        int pane;
+        uint64_t serial;  // Of its buffer.
+        std::string name, tip;
+        GtkWidget *box = nullptr, *label = nullptr, *mark = nullptr;
+    };
+    std::vector<OpenRow> open_rows;
+    GtkWidget *open_files = nullptr;  // Made with the first of them.
+    guint open_files_timer = 0;
+    uint64_t open_active = 0;
+    int open_focus = 0;
+    std::string open_listed;
+    bool outside_folders(const Buffer *b) const;
+    void open_files_soon();
+    void list_open_files();
+    void add_open_row(GtkWidget *box, OpenRow &r);
+    void mark_open_files(bool fresh);
     void build_marks(GtkTreeViewColumn *column);
     void size_marks();
     unsigned char row_mark(GtkTreeIter *row, bool *is_dir) const;
@@ -1140,6 +1163,7 @@ struct Window {
     void popup_gear();
     void show_about();
     void tab_menu(Group &g, int index, GdkEventButton *event);
+    void pane_menu(Group &g, GdkEventButton *event);  // For the empty part of its tab bar.
     void editor_menu(View &v, GdkEventButton *event);  // Right click in the text.
     void syntax_menu();
     void update_menu_checks();

@@ -74,13 +74,26 @@ void Window::register_commands() {
     add_command("close_other_tabs", "File: Close Other Tabs", [this] {
         Group &g = current();
         if (g.active < 0) return;
-        BufferPtr keep = g.tabs[g.active].buf;
-        for (int i = static_cast<int>(g.tabs.size()) - 1; i >= 0; --i) {
-            if (g.tabs[i].buf == keep) continue;
-            const size_t before = g.tabs.size();
-            close_tab(g, i);
-            if (g.tabs.size() == before) return;  // Cancelled.
-        }
+        const Buffer *keep = g.tabs[g.active].buf.get();
+        close_tabs(g, 0, [keep](const Buffer &b) { return &b != keep; });
+    });
+    // A running REPL counts as modified: closing it would end its process.
+    auto unmodified = [](const Buffer &b) { return !b.dirty && !(b.repl && !b.repl->ended); };
+    add_command("close_to_right", "File: Close Tabs to the Right", [this] {
+        close_tabs(current(), current().active + 1, [](const Buffer &) { return true; });
+    });
+    add_command("close_unmodified", "File: Close Unmodified Tabs", [this, unmodified] { close_tabs(current(), 0, unmodified); });
+    add_command("close_unmodified_to_right", "File: Close Unmodified Tabs to the Right", [this, unmodified] {
+        close_tabs(current(), current().active + 1, unmodified);
+    });
+    add_command("close_deleted_files", "File: Close Tabs with Deleted Files", [this] {
+        auto deleted = [](const Buffer &b) {
+            std::error_code ec;
+            return !b.path.empty() && b.disk.exists && !fs::exists(b.path, ec) && !ec;
+        };
+        const auto &tabs = current().tabs;
+        if (std::none_of(tabs.begin(), tabs.end(), [&](const Tab &t) { return deleted(*t.buf); })) message("No tab here has a deleted file.");
+        else close_tabs(current(), 0, deleted);
     });
     add_command("copy_path", "File: Copy Path", [this, active] {
         auto b = active();
@@ -199,21 +212,21 @@ void Window::register_commands() {
     add_command("unzoom_pane", "Layout: Even Out Panes", [this] { even_out_panes(); });
     add_command("close_group", "Layout: Close Pane", [this] { close_group(focus); });
     auto focus_to = [this](int i) {
-        if (columns <= i) ensure_groups(i + 1, true);  // New groups start with an empty tab.
+        if (columns <= i) ensure_groups(i + 1, true);  // New panes start with an empty tab.
         focus_group(i);
     };
     auto move_to = [this](int i) {
         if (focus != i) move_tab(focus, current().active, i);
     };
-    add_command("focus_group_1", "Layout: Focus Group 1", [focus_to] { focus_to(0); });
-    add_command("focus_group_2", "Layout: Focus Group 2", [focus_to] { focus_to(1); });
-    add_command("focus_group_3", "Layout: Focus Group 3", [focus_to] { focus_to(2); });
-    add_command("focus_group_4", "Layout: Focus Group 4", [focus_to] { focus_to(3); });
-    add_command("move_to_group_1", "Layout: Move Tab to Group 1", [move_to] { move_to(0); });
-    add_command("move_to_group_2", "Layout: Move Tab to Group 2", [move_to] { move_to(1); });
-    add_command("move_to_group_3", "Layout: Move Tab to Group 3", [move_to] { move_to(2); });
-    add_command("move_to_group_4", "Layout: Move Tab to Group 4", [move_to] { move_to(3); });
-    add_command("clone_view", "Layout: New View into File (Other Group)", [this, active] {
+    add_command("focus_group_1", "Layout: Go to Pane 1", [focus_to] { focus_to(0); });
+    add_command("focus_group_2", "Layout: Go to Pane 2", [focus_to] { focus_to(1); });
+    add_command("focus_group_3", "Layout: Go to Pane 3", [focus_to] { focus_to(2); });
+    add_command("focus_group_4", "Layout: Go to Pane 4", [focus_to] { focus_to(3); });
+    add_command("move_to_group_1", "Layout: Move File to Pane 1", [move_to] { move_to(0); });
+    add_command("move_to_group_2", "Layout: Move File to Pane 2", [move_to] { move_to(1); });
+    add_command("move_to_group_3", "Layout: Move File to Pane 3", [move_to] { move_to(2); });
+    add_command("move_to_group_4", "Layout: Move File to Pane 4", [move_to] { move_to(3); });
+    add_command("clone_view", "Layout: New View into File (Other Pane)", [this, active] {
         auto b = active();
         if (!b) return;
         ensure_groups(2);
@@ -375,6 +388,11 @@ void Window::register_commands() {
         show_minimaps(!minimap_visible);
         schedule_session();
     });
+    add_command("theme_dark", "Preferences: Dark Theme", [this] { set_theme("dark"); });
+    add_command("theme_light", "Preferences: Light Theme", [this] { set_theme("light"); });
+    add_command("toggle_theme", "Preferences: Switch between Dark and Light Theme", [this] {
+        set_theme(settings.theme == "light" ? "dark" : "light");
+    });
     add_command("open_menu", "View: Open Menu", [this] { popup_gear(); });
     add_command("reveal_in_sidebar", "File: Reveal in Side Bar", [this, active] {
         if (auto b = active(); b && !b->path.empty()) reveal(b->path);
@@ -464,7 +482,7 @@ void Window::register_commands() {
     auto set_syntax = [this](Language lang) {
         if (Buffer *b = current().shown) set_language(b, lang);
     };
-    for (Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Csv, Language::Plain}) {
+    for (Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Rst, Language::Csv, Language::Plain}) {
         std::string name = language_name(lang), id = "syntax_";
         for (char c : name) id += c == ' ' ? '_' : static_cast<char>(g_ascii_tolower(c));
         add_command(id, "Syntax: " + name, [set_syntax, lang] { set_syntax(lang); });
@@ -546,7 +564,7 @@ void Window::register_commands() {
     // LaTeX.
     add_command("build", "LaTeX: Build", [this] { latex_build(); });
     add_command("cancel_build", "LaTeX: Cancel Build", [this] { latex_cancel(); });
-    add_command("toggle_build_output", "View: Toggle Build Output", [this] { toggle_build_panel(); });
+    add_command("toggle_build_output", "LaTeX: Show or Hide Build Output", [this] { toggle_build_panel(); });
     add_command("next_build_problem", "LaTeX: Next Build Problem", [this] { latex_step_problem(1); });
     add_command("previous_build_problem", "LaTeX: Previous Build Problem", [this] { latex_step_problem(-1); });
     add_command("forward_search", "LaTeX: Show in PDF (SyncTeX)", [this] { latex_forward_search(false); });

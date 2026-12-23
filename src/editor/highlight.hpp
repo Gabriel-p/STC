@@ -38,7 +38,7 @@ enum Ink : unsigned char {
     ink_key,
     ink_string,
     ink_comment,
-    // Markdown.
+    // Markdown and reStructuredText.
     md_text, md_heading, md_heading_mark,
     md_mark,  // The signs around emphasis, links and code.
     md_emphasis, md_strong, md_strong_emphasis, md_strike,
@@ -66,6 +66,7 @@ TextKind kind_of(Language language, int style);
 // `next` is the text of the line below, `first` whether this is the file's
 // first line and `before` what the line above returned.
 uint32_t style_markdown(std::string_view line, std::string_view next, bool first, uint32_t before, char *style);
+uint32_t style_rst(std::string_view line, std::string_view next, bool first, uint32_t before, char *style);
 
 // Wraps one of Lexilla's lexers and refines what it writes into the classes
 // Mariana colours. The document owns the result.
