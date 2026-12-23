@@ -657,7 +657,6 @@ void test_index(const fs::path &dir) {
     index.rescan();
     wait_main(complete);
     CHECK(complete && last->files == files.size() + 1);
-    CHECK(!index.scanning() || true);
 }
 
 std::vector<SearchFile> run_search(const fs::path &root, std::vector<TextSearch::Source> sources, SearchOptions o,
@@ -916,6 +915,10 @@ void test_tex_log() {
     int errors = 0;
     for (const auto &q : problems) errors += q.severity == 1;
     CHECK(errors == 1);
+
+    // A number too large for a line is none.
+    problems = parse_log("./a.tex:99999999999999999999: Odd.\n\n! Odd too.\nl.99999999999999999999 x\n");
+    CHECK(problems.size() == 2 && problems[0].line == 0 && problems[1].line == 0);
 
     problems = parse_log(fixture("undefined.log"));
     p = find_problem(problems, "Undefined control sequence");
@@ -1356,6 +1359,11 @@ void test_highlight() {
     CHECK(py.of("lambda") == ink_storage);
     CHECK(py.of("reverse") == ink_parameter && py.of("sorted") == ink_builtin && py.of("True") == ink_constant);
     CHECK(py.of("not", 1) == ink_word_operator);
+    // What a name is: not a keyword, a constant, a number, or text in quotes or a comment.
+    CHECK(names_something("fetch", SCE_P_DEFNAME) && names_something("get", ink_call) && names_something("url", ink_parameter));
+    CHECK(names_something("self", ink_constant) && !names_something("True", ink_constant));
+    CHECK(!names_something("def", ink_storage) && !names_something("if", SCE_P_WORD) && !names_something("not", ink_word_operator));
+    CHECK(!names_something("raw", SCE_P_STRING) && !names_something("Doc", ink_docstring) && !names_something("n", SCE_P_COMMENTLINE));
     CHECK(py.of("get") == ink_call && py.of("ValueError") == ink_builtin && py.of("Meta") == ink_base);
     CHECK(py.of("Module") == ink_base && py.of("__len__") == ink_builtin && py.of("self") == ink_constant);
     CHECK(py.of("after") == SCE_P_DEFNAME && py.of("unclosed") == ink_parameter);

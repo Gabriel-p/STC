@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <set>
 
 namespace stc::tex {
@@ -404,18 +405,15 @@ std::string clean_path(std::string f) {
     return f;
 }
 
+// The number a text starts with, or 0 for none or one no file has lines for.
+int leading_number(std::string_view s) {
+    int n = 0;
+    return std::from_chars(s.data(), s.data() + s.size(), n).ec == std::errc() ? std::max(n, 0) : 0;
+}
+
 int number_after(std::string_view s, std::string_view marker) {
     const auto at = s.rfind(marker);
-    if (at == std::string_view::npos) return 0;
-    size_t i = at + marker.size();
-    int n = 0;
-    bool any = false;
-    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
-        n = n * 10 + (s[i] - '0');
-        any = true;
-        ++i;
-    }
-    return any ? n : 0;
+    return at == std::string_view::npos ? 0 : leading_number(s.substr(at + marker.size()));
 }
 
 }  // namespace
@@ -472,7 +470,7 @@ std::vector<Problem> parse_log(std::string_view log) {
             if (file.find(' ') != std::string_view::npos && !starts_with(file, "./") && !starts_with(file, "/")) break;
             Problem p;
             p.file = clean_path(std::string(file));
-            p.line = std::stoi(std::string(l.substr(c + 1, d - c - 1)));
+            p.line = leading_number(l.substr(c + 1));
             p.severity = 1;
             p.message = std::string(l.substr(d + 2));
             // The explanation runs to the next blank line.
@@ -483,7 +481,7 @@ std::vector<Problem> parse_log(std::string_view log) {
             }
             out.push_back(std::move(p));
             just_closed.clear();
-            n = m - 1 < n ? n : m - 1;
+            n = m - 1;
             handled = true;
             break;
         }
@@ -501,7 +499,7 @@ std::vector<Problem> parse_log(std::string_view log) {
                 p.context += std::string(lines[m]);
             }
             out.push_back(std::move(p));
-            n = m - 1 < n ? n : m - 1;
+            n = m - 1;
             continue;
         }
         // Warnings: LaTeX, package and class warnings, with continuation lines.

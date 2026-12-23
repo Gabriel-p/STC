@@ -69,9 +69,11 @@ std::string quote_arg(const std::string &a) {
     return out;
 }
 
-std::string first_line(const std::string &s) {
-    const auto cut = s.find('\n');
-    return cut == std::string::npos ? s : s.substr(0, cut);
+// The file that \bibliography or \addbibresource names.
+fs::path bibliography_path(const LatexRoot &r, const std::string &name) {
+    fs::path p = name;
+    if (p.extension() != ".bib") p += ".bib";
+    return p.is_absolute() ? p : (r.dir() / p).lexically_normal();
 }
 
 std::string seconds(gint64 us) {
@@ -371,7 +373,7 @@ void Window::latex_with_root(Buffer *b, bool ask, std::function<void(LatexRoot &
                 }
         }
         if (!best) {
-            if (ask) message("Build the main document once from a .tex file, then Ctrl+B works here too.");
+            if (ask) message("Build the main document once from a .tex file, then " + way_to("build") + " works here too.");
             return;
         }
         then(*best);
@@ -399,8 +401,7 @@ void Window::latex_with_root(Buffer *b, bool ask, std::function<void(LatexRoot &
                 then(latex_root_object(option));
             }});
         }
-        show_palette(PaletteMode::Items);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Several documents include this file: choose the main one");
+        show_items("Several documents include this file: choose the main one");
         return;
     }
     if (ask) message(found.problem);
@@ -443,8 +444,7 @@ void Window::latex_choose_root() {
             schedule_python_status();
         }});
     }
-    show_palette(PaletteMode::Items);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), ("Main document for " + file.filename().string()).c_str());
+    show_items("Main document for " + file.filename().string());
 }
 
 void Window::latex_choose_engine() {
@@ -458,8 +458,7 @@ void Window::latex_choose_engine() {
                 schedule_python_status();
             }});
         }
-        show_palette(PaletteMode::Items);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "TeX engine (a % !TEX program comment overrides this)");
+        show_items("TeX engine (a % !TEX program comment overrides this)");
     });
 }
 
@@ -484,9 +483,7 @@ std::vector<fs::path> Window::latex_participants(const LatexRoot &r, tex::FileFa
         if (!text) continue;
         tex::FileFacts facts = tex::scan(*text);
         for (const auto &bib : facts.bibliographies) {
-            fs::path p = bib;
-            if (p.extension() != ".bib") p += ".bib";
-            p = p.is_absolute() ? p : (r.dir() / p).lexically_normal();
+            fs::path p = bibliography_path(r, bib);
             if (std::find(files.begin(), files.end(), p) == files.end()) files.push_back(p);
         }
         if (merged) {
@@ -749,7 +746,6 @@ void Window::latex_finished(LatexRoot &r) {
     r.state = ok ? LatexRoot::State::Ok : LatexRoot::State::Failed;
     const fs::path pdf = r.output(".pdf");
     if (ok) {
-        r.last_success_us = r.finished_us;
         r.pdf_from_failure = false;
     } else {
         r.pdf_from_failure = is_file(pdf) && mtime_us(pdf) >= since;
@@ -764,12 +760,12 @@ void Window::latex_finished(LatexRoot &r) {
     for (auto &b : buffers)
         if (b->lang == Language::LaTeX || b->lang == Language::BibTeX) latex_mark(b.get());
     step_build = !r.problems.empty();
-    build_cursor = std::string::npos;  // F4 starts at the first problem.
+    build_cursor = std::string::npos;  // The next step goes to the first problem.
     latex_show_results(r, !ok);
     std::string summary = ok ? "Built " + pdf.filename().string() + " in " + seconds(took)
                              : "Build failed with " + std::to_string(errors) + (errors == 1 ? " error" : " errors");
     if (warnings) summary += ", " + std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");
-    if (!ok) summary += ". " + keymap.label("next_result") + " goes to the next problem.";
+    if (!ok) summary += ". " + way_to("next_result") + " goes to the next problem.";
     else summary += ".";
     message(summary);
     if (ok && settings.latex.view_after_build && r.view_from) {
@@ -809,8 +805,7 @@ void Window::latex_mark(Buffer *b) {
                     const sptr_t line = std::min<sptr_t>(p.line - 1, e.send(SCI_GETLINECOUNT) - 1);
                     const sptr_t start = e.send(SCI_POSITIONFROMLINE, line);
                     const sptr_t end = e.send(SCI_GETLINEENDPOSITION, line);
-                    std::string text(static_cast<size_t>(end - start), '\0');
-                    if (end > start) std::memcpy(text.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, start, end - start)), text.size());
+                    const std::string text = e.range(start, end);
                     sptr_t from = start, to = end;
                     // Skip the indentation.
                     while (from < to && (text[from - start] == ' ' || text[from - start] == '\t')) ++from;
@@ -954,7 +949,7 @@ void Window::latex_status() {
         const bool finished = r->state != LatexRoot::State::None && r->state != LatexRoot::State::Running;
         if (finished && latex_stale(*r)) {
             text += "  · PDF stale";
-            tip += "\nThe text changed since the last build. Ctrl+B builds again.";
+            tip += "\nThe text changed since the last build. " + way_to("build") + " builds again.";
         } else if (finished) {
             latex_fresh_shown = true;  // The next edit refreshes this.
         }
@@ -1017,7 +1012,7 @@ void Window::ensure_build_panel() {
     gtk_label_set_xalign(GTK_LABEL(build_title), 0);
     gtk_label_set_ellipsize(GTK_LABEL(build_title), PANGO_ELLIPSIZE_MIDDLE);
     gtk_box_pack_start(GTK_BOX(header), build_title, true, true, 0);
-    auto *hint = gtk_label_new(("Double-click or " + keymap.label("next_result") + " to go to a problem · Ctrl+Break cancel").c_str());
+    auto *hint = gtk_label_new(("Double-click or " + way_to("next_result") + " to go to a problem · " + way_to("cancel_build") + " cancels").c_str());
     gtk_widget_set_name(hint, "panel-hint");
     gtk_box_pack_end(GTK_BOX(header), hint, false, false, 0);
     gtk_box_pack_start(GTK_BOX(build_box), header, false, false, 0);
@@ -1087,7 +1082,7 @@ void Window::toggle_build_panel() {
         return;
     }
     if (!last_latex_root && !build_shown) {
-        message("No build yet. Ctrl+B builds the main document.");
+        message("No build yet. " + way_to("build") + " builds the main document.");
         return;
     }
     show_build_panel(true, false);
@@ -1254,7 +1249,7 @@ void Window::latex_step_problem(int direction) {
         return;
     }
     ensure_build_panel();
-    if (build_shown != r) {
+    if (build_shown != r || build_lines.empty()) {
         build_shown = r;
         build_fill(*r);
     }
@@ -1320,7 +1315,7 @@ void Window::latex_forward_search(bool after_build) {
     latex_with_root(b, !after_build, [this, line, tex, after_build](LatexRoot &r) {
         const fs::path pdf = r.output(".pdf");
         if (!is_file(pdf)) {
-            message("No PDF yet. Ctrl+B builds " + r.main.filename().string() + ".");
+            message("No PDF yet. " + way_to("build") + " builds " + r.main.filename().string() + ".");
             return;
         }
         const bool synctex = is_file(r.output(".synctex.gz")) || is_file(r.output(".synctex"));
@@ -1487,7 +1482,7 @@ void Window::inverse_requests() {
         if (GDBusConnection *bus = g_application_get_dbus_connection(G_APPLICATION(app)); !other && bus && !project_file.empty()) {
             GVariant *reply = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
                                                           "org.freedesktop.DBus", "NameHasOwner",
-                                                          g_variant_new("(s)", "io.github.stc.Editor"), nullptr,
+                                                          g_variant_new("(s)", kAppId), nullptr,
                                                           G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr);
             if (reply) {
                 gboolean owned = false;
@@ -1522,8 +1517,7 @@ ArgContext arg_context(Editor &e, sptr_t pos) {
     const sptr_t line = e.line_of(pos);
     const sptr_t line_start = e.send(SCI_POSITIONFROMLINE, line);
     const sptr_t from = std::max(line_start, pos - 400);
-    std::string text(static_cast<size_t>(pos - from), '\0');
-    if (pos > from) std::memcpy(text.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, from, pos - from)), text.size());
+    const std::string text = e.range(from, pos);
     // The innermost unclosed { before the caret.
     int depth = 0;
     sptr_t open = -1;
@@ -1580,9 +1574,7 @@ std::string key_at(Editor &e, sptr_t pos, std::string &command) {
         if (ch == ',' || ch == '}' || ch == '\n' || ch == ' ') break;
         ++end;
     }
-    std::string key;
-    for (sptr_t p = c.start; p < end; ++p) key += static_cast<char>(e.send(SCI_GETCHARAT, p));
-    return key;
+    return e.range(c.start, end);
 }
 }  // namespace
 
@@ -1597,9 +1589,7 @@ LatexIndex Window::latex_index(const LatexRoot &r) {
         for (auto &l : facts.labels) index.labels.push_back({std::move(l), f});
         for (auto &env : facts.environments) index.environments.push_back(env);
         for (const auto &bib : facts.bibliographies) {
-            fs::path p = bib;
-            if (p.extension() != ".bib") p += ".bib";
-            p = p.is_absolute() ? p : (r.dir() / p).lexically_normal();
+            fs::path p = bibliography_path(r, bib);
             if (std::find(bibs.begin(), bibs.end(), p) == bibs.end()) bibs.push_back(p);
         }
     }
@@ -1658,7 +1648,7 @@ void Window::latex_char_added(Group &g, int ch) {
             return;
         }
         if (ch != ',') {
-            completion_typed(g, nullptr);
+            completion_typed(g);
             return;
         }
     }
@@ -1699,7 +1689,7 @@ void Window::latex_complete(bool asked) {
         completion_start = start;
         if (trace) std::fprintf(stderr, "completion items=%zu us=%ld\n", completion_items.size(),
                                 long(g_get_monotonic_time() - asked_at));
-        completion_typed(g, nullptr);
+        completion_typed(g);
         if (asked && completion_shown.empty()) message(empty);
     };
     if (word > 0 && e.send(SCI_GETCHARAT, word - 1) == '\\' && (c.open < 0 || word > c.open)) {
@@ -1718,8 +1708,7 @@ void Window::latex_complete(bool asked) {
         if (c.command == "end") {
             // The innermost open environment first.
             const sptr_t from = std::max<sptr_t>(0, pos - 20000);
-            std::string before(static_cast<size_t>(pos - from), '\0');
-            std::memcpy(before.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, from, pos - from)), before.size());
+            const std::string before = e.range(from, pos);
             std::vector<std::string> open;
             for (size_t at = before.find('\\'); at != std::string::npos; at = before.find('\\', at + 1)) {
                 const bool begins = before.compare(at, 7, "\\begin{") == 0, ends = before.compare(at, 5, "\\end{") == 0;

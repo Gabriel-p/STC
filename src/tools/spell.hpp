@@ -58,6 +58,7 @@ private:
     const std::vector<std::filesystem::path> folders;
     std::mutex busy;  // Hunspell works on one word at a time.
     std::map<std::string, std::unique_ptr<Dictionary>> opened;  // Null if missing.
+    std::map<std::string, std::string> nearest;  // The dictionary that stands in for one that is missing.
     std::atomic<bool> added = false;
     std::mutex accepting;
     std::shared_ptr<const std::unordered_set<std::string>> accepted = std::make_shared<std::unordered_set<std::string>>();

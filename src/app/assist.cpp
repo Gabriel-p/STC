@@ -237,10 +237,9 @@ void Window::show_signature(Group &g, sptr_t open, const json::Value &help) {
         }
         if (last - first > 2 * kLongSignature) last = static_cast<size_t>(g_utf8_find_prev_char(label.c_str(), label.c_str() + first + 2 * kLongSignature) - label.c_str());
     }
-    std::string name;
     sptr_t start = open;
     while (start > 0 && word_char(static_cast<int>(e.send(SCI_GETCHARAT, start - 1)) & 0xff)) --start;
-    for (sptr_t p = start; p < open; ++p) name += static_cast<char>(e.send(SCI_GETCHARAT, p));
+    const std::string name = e.range(start, open);
     std::string markup = "<b>" + escape_markup(name) + "</b>" + (first ? "(… " : "");
     const std::string_view view = label;
     if (marked && spans[static_cast<size_t>(active)].first >= first && spans[static_cast<size_t>(active)].second <= last) {
@@ -398,7 +397,7 @@ GtkWidget *Window::completion_list() {
 
 // The kind of each completion is a letter before it.
 void Window::kind_letters(View &v) {
-    if (std::exchange(v.kinds, true)) return;
+    if (std::exchange(v.kinds, look_version) == look_version) return;
     constexpr int side = 16;
     Editor &e = v.edit;
     e.send(SCI_RGBAIMAGESETWIDTH, side);
@@ -511,7 +510,7 @@ void Window::complete_from_words(Group &g, bool asked) {
     for (auto &[word, seen] : all)
         completion_items.push_back(json::Value::object({{"label", word}, {"kind", seen.kind}, {"sortText", seen.sort}}));
     if (trace) std::fprintf(stderr, "completion words=%zu us=%ld\n", completion_items.size(), long(g_get_monotonic_time() - began));
-    completion_typed(g, nullptr);
+    completion_typed(g);
     if (asked && completion_shown.empty()) message("No completions.");
 }
 

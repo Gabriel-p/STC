@@ -6,6 +6,7 @@
 #include "project/ignore.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <glib.h>
@@ -25,19 +26,12 @@ bool read_file(const fs::path &path, std::string &data, Stamp &stamp) {
         close(fd);
         return false;
     }
-    stamp.exists = true;
-    stamp.dev = st.st_dev;
-    stamp.ino = st.st_ino;
-    stamp.size = st.st_size;
-    stamp.mtime_ns = int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
-    stamp.mode = st.st_mode;
-    stamp.nlink = st.st_nlink;
-    stamp.uid = st.st_uid;
-    stamp.gid = st.st_gid;
+    stamp = Stamp::of(st);
     data.resize(st.st_size);
     size_t got = 0;
     while (got < data.size()) {
         const ssize_t n = read(fd, data.data() + got, data.size() - got);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         got += n;
     }

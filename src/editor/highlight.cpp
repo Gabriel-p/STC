@@ -166,10 +166,7 @@ void refine_python(Span &t, Python st, Save save) {
                 if ((t.text[p] | 32) == 'r') st.raw = true;
                 ++p;
             }
-            t.ink(i, p, ink_storage);
-            if (doc) {
-                t.ink(i, p, ink_docstring);
-            }
+            t.ink(i, p, doc ? ink_docstring : ink_storage);
             const size_t q = std::min(end, p + (triple(style) ? 3 : 1));
             t.ink(p, q, ink_mark);
             p = q;
@@ -861,6 +858,13 @@ TextKind kind_of(Language language, int style) {
         if (style == SCE_L_VERBATIM) return TextKind::string;
     }
     return TextKind::code;
+}
+
+bool names_something(std::string_view w, int style) {
+    if (style == ink_constant) return w == "self" || w == "cls";
+    if (style == ink_mark || style == ink_escape || style == ink_comment) return false;
+    const int plain = plain_style(Language::Python, style);
+    return plain == SCE_P_IDENTIFIER || plain == SCE_P_CLASSNAME || plain == SCE_P_DEFNAME || plain == SCE_P_DECORATOR;
 }
 
 ILexer5 *highlighter(ILexer5 *base, Language language) { return new Highlighter(base, language); }

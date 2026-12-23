@@ -14,7 +14,6 @@
 
 namespace stc {
 namespace {
-const std::string kEditors = "io.github.stc.Editor";  // The plain window; the others add to it.
 
 bool read_file(const fs::path &path, std::string &out) {
     std::ifstream in(path, std::ios::binary);
@@ -237,7 +236,7 @@ void Window::open_settings(const std::string &place) {
     if (kind == WindowKind::Settings) return show_settings(place);
     if (kind != WindowKind::Session && !bus_name) {
         if (GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr)) {
-            const std::string name = kEditors + ".w" + std::to_string(::getpid());
+            const std::string name = std::string(kAppId) + ".w" + std::to_string(::getpid());
             bus_name = g_bus_own_name_on_connection(bus, name.c_str(), G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr);
             g_object_unref(bus);
         }
@@ -318,12 +317,12 @@ void Window::follow_editors() {
     editors_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
     if (!editors_bus) return;
     editors_watch = g_dbus_connection_signal_subscribe(editors_bus, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
-        "/org/freedesktop/DBus", kEditors.c_str(), G_DBUS_SIGNAL_FLAGS_MATCH_ARG0_NAMESPACE,
+        "/org/freedesktop/DBus", kAppId, G_DBUS_SIGNAL_FLAGS_MATCH_ARG0_NAMESPACE,
         [](GDBusConnection *, const gchar *, const gchar *, const gchar *, const gchar *, GVariant *args, gpointer data) {
             auto *w = static_cast<Window *>(data);
             const gchar *name = nullptr, *before = nullptr, *now = nullptr;
             g_variant_get(args, "(&s&s&s)", &name, &before, &now);
-            if (kEditors + ".settings" == name) return;
+            if (std::string(kAppId) + ".settings" == name) return;
             if (*now) w->editors.insert(name);
             else w->editors.erase(name);
             w->editors_changed();
@@ -336,7 +335,7 @@ void Window::follow_editors() {
     const gchar *name = nullptr;
     g_variant_get(reply, "(as)", &names);
     while (g_variant_iter_next(names, "&s", &name))
-        if (g_str_has_prefix(name, kEditors.c_str()) && kEditors + ".settings" != name) editors.insert(name);
+        if (g_str_has_prefix(name, kAppId) && std::string(kAppId) + ".settings" != name) editors.insert(name);
     g_variant_iter_free(names);
     g_variant_unref(reply);
 }

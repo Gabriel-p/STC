@@ -24,10 +24,11 @@ std::vector<uint64_t> line_hashes(std::string_view text) {
 
 namespace {
 // Sublime's marks are those of a plain `git diff`, so the steps and the order in
-// which equally good answers are taken follow git's: lines that cannot match or
-// that say little, such as blank ones between rewritten text, are left out;
-// Myers' algorithm runs from both ends; blocks that could sit in several places
-// are joined and moved. A different order gives other, equally short answers.
+// which equally good answers are taken follow git's xdiff, by Davide Libenzi and
+// others (see THIRD_PARTY.txt): lines that cannot match or that say little, such
+// as blank ones between rewritten text, are left out; Myers' algorithm runs from
+// both ends; blocks that could sit in several places are joined and moved. A
+// different order gives other, equally short answers.
 constexpr size_t kLeastFew = 1024;  // A line found more often than this always says little.
 constexpr int kNear = 100;          // Lines looked at around one that says little.
 constexpr int kLongRun = 20, kPatience = 256;  // When a search may settle for a good answer.

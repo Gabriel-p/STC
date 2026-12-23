@@ -6,6 +6,7 @@
 #   install.sh --rollback      Switch back to the previously installed version.
 #   install.sh --status        Show the installed versions.
 #   install.sh --uninstall     Remove the program. Settings and state stay.
+#   --keep N                   Keep the last N versions instead of 3.
 #
 # Each version goes to ~/.local/lib/stc/versions/<version>-<sha>/ with this
 # script and the documentation. ~/.local/lib/stc/current points at the active
@@ -21,7 +22,7 @@ binary=""
 keep=3
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -/{/^#/s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 
 while (($#)); do

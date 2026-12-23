@@ -767,6 +767,47 @@ def marks(v, home):
     print("marks: selection, find highlights and warnings drawn and cleared")
 
 
+def find_leftovers(v, home):
+    """Closing the find bar clears the tabs left while it searched, and a wrong pattern replaces nothing and says so."""
+    for name in ("a.py", "b.py"):
+        (home / name).write_text("\n".join(f"value_{i} = compute({i})" for i in range(60)) + "\n")
+    amber = (0xF9, 0xAE, 0x58)
+    with start(v, home, [home / "a.py", home / "b.py"], "b.py", fresh=True) as app:
+        app.wait("minimap group=0 b.py at")
+        x, y = map(int, re.findall(r"minimap group=0 b\.py at x=(\d+) y=(\d+)", app.text())[-1])
+        found = lambda: sum(near(c, amber) for c in overview_row(v, x + 6, y + 13 * 3)) >= 6  # noqa: E731
+        v.key(CTRL, "f")
+        sleep(0.3)
+        type_text(v, "compute(1")
+        wait_for(found, "no highlight in b.py")
+        v.key(ALT, "1")
+        display.wait_window(v, "a.py")
+        wait_for(lambda: not found(), "a.py has highlights")
+        v.key(CTRL, "f")
+        sleep(0.3)
+        v.key("Escape")
+        v.key(ALT, "2")
+        display.wait_window(v, "b.py")
+        sleep(0.4)
+        assert not found(), "b.py kept its highlights"
+        v.key(CTRL, "f")
+        sleep(0.3)
+        v.key(CTRL, "a")
+        type_text(v, "compute(")
+        for _ in range(2):  # To the button for regular expressions.
+            v.key(SHIFT, "Tab")
+        v.key("space")
+        sleep(0.2)
+        for _ in range(2):
+            v.key("Tab")
+        v.key(CTRL, ALT, "Return")
+        app.wait("message The pattern to find is not valid.")
+        v.key("Escape")
+        sleep(0.2)
+        assert app.clipboard().decode() == (home / "b.py").read_text()
+    print("find_leftovers: no highlights stay behind, and a wrong pattern changes nothing")
+
+
 def carry(v, points, start):
     """Drags with the first button along the points and drops at the last."""
     v.move(*start)
@@ -1688,7 +1729,7 @@ def themes(v, home):
     print("themes: light and dark from the palette, the file and after a restart")
 
 
-TESTS = [open_files, close_commands, themes, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [open_files, close_commands, themes, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

@@ -1,7 +1,6 @@
 #include <algorithm>
 #include "app/process.hpp"
 #include "app/window.hpp"
-#include "io/encoding.hpp"
 
 #include <cstdio>
 #include <set>
@@ -20,6 +19,12 @@ void Window::add_command(const std::string &id, const std::string &title, std::f
         };
     command_index[id] = commands.size();
     commands.push_back({id, title, text, std::move(run)});
+}
+
+std::string Window::way_to(const std::string &command) const {
+    if (std::string keys = keymap.label(command); !keys.empty()) return keys;
+    const auto it = command_index.find(command);
+    return it == command_index.end() ? command : commands[it->second].title;
 }
 
 bool Window::run_command(const std::string &id) {
@@ -105,7 +110,7 @@ void Window::register_commands() {
         while (!closed_files.empty()) {
             const auto path = closed_files.front();
             closed_files.pop_front();
-            if (fs::exists(path)) {
+            if (std::error_code ec; fs::exists(path, ec)) {
                 open_path(path);
                 return;
             }
@@ -125,8 +130,7 @@ void Window::register_commands() {
             palette_items.push_back({f.filename().string(), display_path(f.parent_path()), [this, f] { use_folder(f); }});
         }
         if (palette_items.empty()) return message("No recent folders.");
-        show_palette(PaletteMode::Items);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Open a recent folder");
+        show_items("Open a recent folder");
     });
     add_command("close_folder", "File: Close Folder", [this] { close_folder(); });
     // A window without a session. Save Project As makes a project of it.
@@ -340,7 +344,7 @@ void Window::register_commands() {
     add_command("goto_symbol", "Go to Symbol…", [this] { show_palette(PaletteMode::Goto, "@"); });
     add_command("find_in_files", "Find: Find in Files…", [this] { show_search(); });
     add_command("cancel_search", "Find: Cancel Find in Files", [this] {
-        if (file_search) cancel_search("cancelled");
+        if (file_search || search_waiting) cancel_search(true);
         else message("No search is running.");
     });
     add_command("next_result", "Find: Next Result", [this] { step_result(1); });
@@ -571,12 +575,10 @@ void Window::register_commands() {
     add_command("view_pdf", "LaTeX: Open PDF", [this] {
         latex_with_root(current().shown, true, [this](LatexRoot &r) {
             const fs::path pdf = r.output(".pdf");
-            if (!fs::exists(pdf)) {
-                message("No PDF yet. Ctrl+B builds " + r.main.filename().string() + ".");
-                return;
-            }
+            if (std::error_code ec; !fs::exists(pdf, ec))
+                return message("No PDF yet. " + way_to("build") + " builds " + r.main.filename().string() + ".");
             GError *error = nullptr;
-            const std::string uri = "file://" + pdf.string();
+            const std::string uri = file_uri(pdf.string());
             if (!g_app_info_launch_default_for_uri(uri.c_str(), nullptr, &error)) {
                 message(std::string("Could not open the PDF: ") + error->message);
                 g_clear_error(&error);
@@ -589,7 +591,7 @@ void Window::register_commands() {
     add_command("trust_latex_project", "LaTeX: Trust Project Build Configuration", [this] { latex_trust(); });
     add_command("open_build_log", "LaTeX: Open TeX Log", [this] {
         latex_with_root(current().shown, true, [this](LatexRoot &r) {
-            if (fs::exists(r.output(".log"))) open_path(r.output(".log"));
+            if (std::error_code ec; fs::exists(r.output(".log"), ec)) open_path(r.output(".log"));
             else message("No log yet.");
         });
     });

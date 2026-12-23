@@ -336,8 +336,7 @@ std::string Window::name_at(Editor &e, sptr_t pos) {
         style == SCE_P_NUMBER || style == ink_escape || (style >= SCE_P_STRING && style <= SCE_P_CHARACTER) ||
         style == SCE_P_TRIPLE || style == SCE_P_TRIPLEDOUBLE || (style >= SCE_P_FSTRING && style <= SCE_P_FTRIPLEDOUBLE))
         return {};
-    std::string out(static_cast<size_t>(z - a), '\0');
-    for (size_t i = 0; i < out.size(); ++i) out[i] = static_cast<char>(e.send(SCI_GETCHARAT, a + static_cast<sptr_t>(i)));
+    const std::string out = e.range(a, z);
     return !out.empty() && std::all_of(out.begin(), out.end(), python_name) && !g_ascii_isdigit(out[0]) ? out : "";
 }
 
@@ -349,8 +348,7 @@ bool Window::names_itself(Editor &e, sptr_t pos) {
     while (at > 0 && (before() == ' ' || before() == '\t')) --at;
     if (at == start) return false;
     const sptr_t word = e.send(SCI_WORDSTARTPOSITION, at, 1);
-    std::string text;
-    for (sptr_t i = word; i < at && text.size() < 8; ++i) text += static_cast<char>(e.send(SCI_GETCHARAT, i));
+    const std::string text = e.range(word, std::min(at, word + 8));
     return (text == "def" || text == "class") && e.send(SCI_GETSTYLEINDEXAT, word) == ink_storage;
 }
 

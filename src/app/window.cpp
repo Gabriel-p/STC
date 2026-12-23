@@ -7,7 +7,6 @@
 #include <cmath>
 #include <climits>
 #include <cstdio>
-#include <set>
 #include <utility>
 #include <ILoader.h>
 
@@ -70,10 +69,6 @@ const char *css = R"(
       box-shadow:0 8px 24px alpha(@shadow,0.45);}
   #palette entry {background:@field; color:@white; border:1px solid @strip; box-shadow:none;
       min-height:30px; caret-color:@orange;}
-  #palette list, #palette row {background:@chrome; color:@ink;}
-  #palette row:selected {background:@strip; color:@white;}
-  #palette .hint {color:@faint;}
-  #palette .match {color:@accent_bright;}
   paned > separator {background:@line; min-width:1px;}
   #sidebar, #sidebar .view {background:@sidebar; color:@soft;}
   #sidebar .view:selected {background:@row; color:@white;}
@@ -131,6 +126,7 @@ const char *css = R"(
   #assist-note {color:@faint;}
   #sidebar-empty {padding:10px 12px;}
   #open-files .stc-heading {color:@soft; padding:7px 4px 4px 12px;}
+  #sidebar.settled .stc-heading {font-weight:bold;}
   #open-file, #open-file-shown {color:@soft;}
   #open-file:hover {background:alpha(@white,0.07);}
   #open-file-shown {background:@row; color:@white;}
@@ -487,16 +483,24 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     refresh();
 }
 
-Window::~Window() {
-    for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
-                          &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &start_guard_timer,
-                          &search_timer, &search_idle, &menu_fill_idle, &slot_leave, &slant_timer, &hover_watch, &name_timer,
-                          &line_scan_timer, &word_idle, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &editors_timer, &message_timer, &marks_timer, &open_files_timer, &alert_timer, &signature_timer, &detail_timer})
+// Every source that runs later, for quitting: none may run once the widgets go.
+void Window::stop_timers() {
+    for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer, &signature_timer,
+                          &detail_timer, &name_timer, &hover_watch, &ruff_timer, &config_timer, &latex_idle, &inverse_timer,
+                          &latex_settle_timer, &search_timer, &search_idle, &highlight_timer, &word_idle, &occurrence_timer,
+                          &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
+                          &branch_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
+                          &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
+                          &message_timer, &menu_fill_idle, &start_guard_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
             for (guint *source : {&g->map->idle, &g->map->narrow_idle})
                 if (*source) g_source_remove(std::exchange(*source, 0));
+}
+
+Window::~Window() {
+    stop_timers();
     latex_roots.clear();  // Stops running builds.
     if (inverse_monitor) {
         g_file_monitor_cancel(inverse_monitor);
@@ -506,6 +510,7 @@ Window::~Window() {
         g_file_monitor_cancel(settings_monitor);
         g_object_unref(std::exchange(settings_monitor, nullptr));
     }
+    unwatch_configs();
     if (editors_watch) g_dbus_connection_signal_unsubscribe(editors_bus, std::exchange(editors_watch, 0));
     if (editors_bus) g_object_unref(std::exchange(editors_bus, nullptr));
     if (bus_name) g_bus_unown_name(std::exchange(bus_name, 0));
@@ -1462,7 +1467,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
                 schedule_python_status();  // The PDF is now stale.
             }
             // Keep frame scheduling alive through short pauses in typing,
-            // without queueing redraws (milestone 1 latency fix).
+            // without queueing redraws: the next key is then painted sooner.
             view.last_edit = g_get_monotonic_time();
             if (!view.tick) {
                 view.tick = gtk_widget_add_tick_callback(view.edit.widget,
@@ -1482,7 +1487,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             const int ch = n->ch;
             const bool word = g_ascii_isalnum(ch) || ch == '_' || ch >= 0x80;
             if (view.edit.send(SCI_AUTOCACTIVE) && word) {
-                completion_typed(g, n);  // Narrow the list already shown.
+                completion_typed(g);  // Narrow the list already shown.
             } else if (view.edit.send(SCI_AUTOCACTIVE) && ch != '.') {
                 view.edit.send(SCI_AUTOCCANCEL);  // The word is over.
             } else if (ch == '.' || word) {
@@ -1500,7 +1505,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         }
         break;
     case SCN_AUTOCSELECTION:
-        completion_selected(g, n);
+        completion_selected(g);
         break;
     case SCN_USERLISTSELECTION:
         spell_selected(g, n);
@@ -1548,6 +1553,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
                 if (g_get_monotonic_time() - w->last_key_us < 150000) return G_SOURCE_CONTINUE;
                 w->slant_timer = 0;
                 w->slanted = true;
+                gtk_style_context_add_class(gtk_widget_get_style_context(w->sidebar), "settled");  // Bold titles.
                 for (auto &g : w->groups)
                     for (auto &v : g->views)
                         if (v->styled && v->style_lang != Language::Plain) v->edit.italics();
@@ -1572,9 +1578,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         if (g.shown && g.shown->results) jump_to_result(n->line);
         if (g.shown && g.shown->repl && n->line >= 0) {
             const sptr_t start = view.edit.send(SCI_POSITIONFROMLINE, n->line);
-            std::string text(static_cast<size_t>(view.edit.send(SCI_LINELENGTH, n->line)), '\0');
-            for (size_t i = 0; i < text.size(); ++i) text[i] = static_cast<char>(view.edit.send(SCI_GETCHARAT, start + static_cast<sptr_t>(i)));
-            repl_open_location(g.shown, text, false);
+            repl_open_location(g.shown, view.edit.range(start, start + view.edit.send(SCI_LINELENGTH, n->line)), false);
         }
         break;
     case SCN_FOCUSIN:

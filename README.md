@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.7.7-alpha](https://img.shields.io/badge/version-0.7.7--alpha-3f9c8f)
+![Version 0.7.8-alpha](https://img.shields.io/badge/version-0.7.8--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -29,7 +29,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Types, completion and navigation** from [ty](https://docs.astral.sh/ty/) (or Pyright), and **linting and quick fixes** from [Ruff](https://docs.astral.sh/ruff/), offered where the pointer rests on a problem.
 - **Saving sorts the imports and formats the file**, or says why it could not.
 - **The arguments of a call** show as you type it, and the list of completions says what each name is.
-- **Rest the pointer on a name** to see its definition, arguments and documentation.
+- **Rest the pointer on a name** to see its definition, arguments and documentation, or put the caret on it to underline every use.
 - **F5 runs the file in a tab**, F4 opens a prompt, and tracebacks are clickable.
 - **Finds the right interpreter**: the project's `.venv`, conda, virtualenvs or uv.
 
@@ -156,13 +156,29 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is in alpha: the current release is 0.7.7-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
+STC is in alpha: the current release is 0.7.8-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
 Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 
 ## Credits
 
-STC builds on [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It includes the [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons), the light theme from [Solarized](https://ethanschoonover.com/solarized/) by Ethan Schoonover and Markdown colours from [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing). Their licenses are in [THIRD_PARTY.txt](THIRD_PARTY.txt).
+**Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
+
+**Included.** The [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons), the colours of [Solarized](https://ethanschoonover.com/solarized/) by Ethan Schoonover in the light theme, those of Sublime Text's Mariana in the dark one, and those of [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing) for Markdown.
+
+**Modelled on.** Much of STC does what these projects do, written anew:
+
+- [Sublime Text](https://www.sublimetext.com/): the interface, the keys and most of the editing.
+- [Rainbow CSV](https://github.com/mechatroner/sublime_rainbow_csv) by mechatroner: the tools for tables.
+- [Origami](https://github.com/SublimeText/Origami): the commands for panes.
+- [pythonREPL](https://github.com/Gabriel-p/pythonREPL): Python prompts in tabs, and how STC finds environments.
+- [LSP](https://github.com/sublimelsp/LSP) and [LSP-ruff](https://github.com/sublimelsp/LSP-ruff): links that fix a problem, and marks under the name at the caret.
+- [git](https://git-scm.com/): its line comparison, by Davide Libenzi and others, whose steps the marks on changed lines follow.
+- [fzf](https://github.com/junegunn/fzf) by Junegunn Choi: how Go to File ranks names.
+
+**Works with.** [ty](https://github.com/astral-sh/ty), [Ruff](https://github.com/astral-sh/ruff), [Pyright](https://github.com/microsoft/pyright), [uv](https://github.com/astral-sh/uv), [pipx](https://github.com/pypa/pipx), [latexmk](https://ctan.org/pkg/latexmk), [SyncTeX](https://github.com/jlaurens/synctex), [Okular](https://okular.kde.org/), [zathura](https://pwmt.org/projects/zathura/) and git, each installed on its own.
+
+The licenses are in [THIRD_PARTY.txt](THIRD_PARTY.txt).
 
 STC is an independent project. It is not affiliated with or endorsed by Sublime HQ, and contains none of Sublime Text's code. Sublime Text is a trademark of its owner.
 

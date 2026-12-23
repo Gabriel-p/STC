@@ -149,7 +149,6 @@ std::string uri_path(const std::string &uri) {
 LspClient::LspClient(Spec s) : spec(std::move(s)) {}
 
 LspClient::~LspClient() {
-    *alive = false;
     on_state = nullptr;
     if (restart_timer) g_source_remove(restart_timer);
     for (auto &[id, p] : replies)
@@ -234,7 +233,7 @@ void LspClient::launch() {
     folders.push(json::Value::object({{"uri", spec.root_uri}, {"name", spec.root_name}}));
     json::Value params = json::Value::object({
         {"processId", static_cast<int64_t>(getpid())},
-        {"clientInfo", json::Value::object({{"name", "STC"}, {"version", "0.4"}})},
+        {"clientInfo", json::Value::object({{"name", "STC"}, {"version", STC_VERSION}})},
         {"rootUri", spec.root_uri},
         {"workspaceFolders", folders},
         {"capabilities", client_capabilities()},

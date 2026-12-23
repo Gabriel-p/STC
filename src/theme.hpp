@@ -50,7 +50,7 @@ struct Palette {
     unsigned shadow;          // Of cards.
 
     Page page, markdown;
-    unsigned page_bar, page_bar_hover, page_edge;  // The scroll bar and edge of a light page.
+    unsigned page_bar, page_bar_hover, page_edge, page_bracket;  // The scroll bar, edge and marked brackets of a light page.
 };
 
 // Markdown has the light page of the MarkdownEditing package's MarkdownEditor scheme.
@@ -71,7 +71,7 @@ constexpr Palette mariana = [] {
     p.soft = 0xc0c5ce, p.faint = 0x8a919a, p.link = 0x7fb2e5, p.dim = 0x6c737c, p.problem = p.orange, p.shadow = 0x000000;
     p.page = {p.canvas, p.ink, p.orange, 0x37404a, 0x4d5b68, p.gutter, 0x434c56, p.gold, p.ink, 0x6f8aa3, 0xf2f5f9, false};
     p.markdown = {0xececec, 0x555555, 0x00bbff, 0xd3d3d3, 0xc2e8ff, 0x9a9a9a, 0xd6d6d6, 0xffd24d, 0x555555, 0x8fcdf0, 0x3c3c3c, true};
-    p.page_bar = 0xb8b8b8, p.page_bar_hover = 0x989898, p.page_edge = 0xd6d6d6;
+    p.page_bar = 0xb8b8b8, p.page_bar_hover = 0x989898, p.page_edge = 0xd6d6d6, p.page_bracket = 0xd08020;
     return p;
 }();
 
@@ -101,7 +101,7 @@ constexpr Palette solarized = [] {
     p.soft = base01, p.faint = 0x7b8c90, p.link = 0x1f78b8, p.dim = 0xa7aea6, p.problem = 0x8f6c00, p.shadow = 0x8a7f60;
     p.page = {base3, base01, base02, base2, 0xcfe0dd, base1, 0xe6dfcb, 0xf2c230, base01, 0x9cc4cc, base02, true};
     p.markdown = p.page;
-    p.page_bar = p.bar, p.page_bar_hover = p.bar_hover, p.page_edge = p.line_soft;
+    p.page_bar = p.bar, p.page_bar_hover = p.bar_hover, p.page_edge = p.line_soft, p.page_bracket = 0xd08020;
     return p;
 }();
 

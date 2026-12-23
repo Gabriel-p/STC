@@ -28,7 +28,7 @@ struct JsonPipe::State {
     std::mutex lock;
     std::condition_variable wake;
     std::deque<json::Value> outbox;
-    bool closing_input = false, stop = false;
+    bool stop = false;
     std::deque<json::Value> inbox;
     bool scheduled = false, reader_done = false;
     std::string tail;  // Last kTail bytes of stderr.
@@ -116,8 +116,8 @@ void writer(StatePtr st) {
         json::Value message;
         {
             std::unique_lock guard(st->lock);
-            st->wake.wait(guard, [&] { return st->stop || st->closing_input || !st->outbox.empty(); });
-            if (st->stop || st->outbox.empty()) break;
+            st->wake.wait(guard, [&] { return st->stop || !st->outbox.empty(); });
+            if (st->stop) break;
             message = std::move(st->outbox.front());
             st->outbox.pop_front();
         }
@@ -267,16 +267,8 @@ bool JsonPipe::start(const Options &options, std::string &error) {
 void JsonPipe::send(json::Value message) {
     {
         std::lock_guard guard(state->lock);
-        if (state->closing_input || state->stop) return;
+        if (state->stop) return;
         state->outbox.push_back(std::move(message));
-    }
-    state->wake.notify_one();
-}
-
-void JsonPipe::close_input() {
-    {
-        std::lock_guard guard(state->lock);
-        state->closing_input = true;
     }
     state->wake.notify_one();
 }

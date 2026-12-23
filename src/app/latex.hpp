@@ -49,7 +49,6 @@ struct LatexRoot {
     std::vector<fs::path> files;
     std::map<fs::path, size_t> revisions;
     bool pdf_from_failure = false;  // The PDF on disk was written by a failed build.
-    gint64 last_success_us = 0;
     gint64 started_wall_us = 0;     // For comparing with file times.
     uint64_t view_from = 0;         // Buffer whose Ctrl+B asked for the build, for showing the PDF.
     bool save_failed = false;

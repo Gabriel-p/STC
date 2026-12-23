@@ -31,7 +31,6 @@ public:
     void send(json::Value message);
     // Signals the child's process group.
     void kill(int signal);
-    void close_input();  // EOF on the child's stdin once queued messages are written.
     pid_t pid() const;
     bool running() const;
     std::string stderr_tail() const;  // The last 64 KiB of stderr.

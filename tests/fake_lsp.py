@@ -5,13 +5,15 @@ It speaks the protocol over stdio with UTF-16 positions unless FAKE_LSP_ENCODING
 says utf-8 and STC offers it. It applies STC's incremental changes to its own
 copy of each document, writes that copy to FAKE_LSP_DUMP after every change, and
 publishes one warning for each "TODO" with the document version. Organize imports
-renames the first TODO to DONE with a versioned edit. FAKE_LSP_DELAY_MS
+renames the first TODO to DONE with a versioned edit. The uses of a name are
+those of the same word, without lines that say "elsewhere". FAKE_LSP_DELAY_MS
 delays every reply and notification, as a slow server would.
 """
 
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -160,6 +162,7 @@ def main():
                     "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                     "documentFormattingProvider": True,
                     "definitionProvider": True,
+                    "documentHighlightProvider": True,
                     "codeActionProvider": True,
                 }}})
         elif method == "textDocument/didOpen":
@@ -214,6 +217,15 @@ def main():
                     a, b = starts[i] + len(stripped), starts[i] + len(line)
                     edits.append({"range": {"start": position(text, a), "end": position(text, b)}, "newText": ""})
             send({"jsonrpc": "2.0", "id": m["id"], "result": edits})
+        elif method == "textDocument/documentHighlight":
+            # The uses of the word, without those in lines that say "elsewhere".
+            text = docs[params["textDocument"]["uri"]][0]
+            at = offset(text, params["position"])
+            word = next(w[0] for w in re.finditer(r"\w+", text) if w.start() <= at <= w.end())
+            lines = text.splitlines()
+            uses = [(position(text, w.start()), position(text, w.end())) for w in re.finditer(rf"\b{word}\b", text)]
+            send({"jsonrpc": "2.0", "id": m["id"], "result": [
+                {"range": {"start": a, "end": b}} for a, b in uses if "elsewhere" not in lines[a["line"]]]})
         elif method == "textDocument/definition":
             send({"jsonrpc": "2.0", "id": m["id"], "result": None})
         elif method == "textDocument/codeAction":

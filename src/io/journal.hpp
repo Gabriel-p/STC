@@ -30,7 +30,7 @@ void record_delete(std::string &out, uint64_t pos, uint64_t length);
 
 // Rebuilds text from a base snapshot and an edit log. Stops at the first
 // damaged or incomplete record and reports how many log bytes were valid.
-bool replay(std::string base, std::string_view log, std::string &text, size_t &valid);
+void replay(std::string base, std::string_view log, std::string &text, size_t &valid);
 
 // Owns this process's private recovery folder. All disk work runs on one
 // ordered worker thread, so checkpoints, appends and removals never reorder.
@@ -86,7 +86,6 @@ private:
     struct Log {
         uint64_t gen = 0;
         int fd = -1;
-        uint64_t synced = 0;
     };
     std::map<std::string, Log> logs;  // Journal thread only.
     Serial worker;  // Declared last: joins before the members above are destroyed.

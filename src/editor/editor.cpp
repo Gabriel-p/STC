@@ -120,8 +120,10 @@ void Editor::configure(const Look &look, Language language) {
     send(SCI_INDICSETALPHA, word_indicator, 28);
     send(SCI_INDICSETOUTLINEALPHA, word_indicator, 150);
     send(SCI_INDICSETUNDER, word_indicator, 1);
+    send(SCI_INDICSETSTYLE, name_indicator, INDIC_PLAIN);
+    send(SCI_INDICSETFORE, name_indicator, rgb(page.text));
     send(SCI_INDICSETSTYLE, bracket_indicator, INDIC_COMPOSITIONTHICK);
-    send(SCI_INDICSETFORE, bracket_indicator, rgb(page.light ? 0xd08020 : theme::now.orange));
+    send(SCI_INDICSETFORE, bracket_indicator, rgb(page.light ? theme::now.page_bracket : theme::now.orange));
     send(SCI_INDICSETOUTLINEALPHA, bracket_indicator, 255);
     send(SCI_BRACEHIGHLIGHTINDICATOR, 1, bracket_indicator);
     send(SCI_INDICSETSTYLE, result_indicator, INDIC_ROUNDBOX);
@@ -391,11 +393,13 @@ std::string Editor::text_head(sptr_t limit) const {
     return out;
 }
 
+std::string Editor::range(sptr_t from, sptr_t to) const {
+    if (to <= from) return {};
+    return std::string(reinterpret_cast<const char *>(send(SCI_GETRANGEPOINTER, from, to - from)), static_cast<size_t>(to - from));
+}
+
 std::string Editor::selected() const {
-    const sptr_t start = send(SCI_GETSELECTIONSTART), end = send(SCI_GETSELECTIONEND);
-    if (end <= start) return {};
-    return std::string(reinterpret_cast<const char *>(send(SCI_GETRANGEPOINTER, start, end - start)),
-                       end - start);
+    return range(send(SCI_GETSELECTIONSTART), send(SCI_GETSELECTIONEND));
 }
 
 int Editor::indent_width() const {

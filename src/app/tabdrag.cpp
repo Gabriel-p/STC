@@ -269,7 +269,7 @@ void Window::place_tab(Group *from, Buffer *b, Group &to, int at) {
 
 // ── Files from other programs ───────────────────────────────────────────
 
-// The pane at a place in a widget, or the nearest one with the focus.
+// The pane at a place in a widget, or the one with the focus.
 Group &Window::group_at(GtkWidget *widget, int x, int y) {
     for (auto *g : shown_groups()) {
         int gx = 0, gy = 0;

@@ -89,6 +89,7 @@ std::filesystem::path find_on_path(const std::string &name) {
 }
 
 std::string run_captured(const SpawnOptions &options, int timeout_ms, std::string &error) {
+    error.clear();
     int out[2];
     if (pipe2(out, O_CLOEXEC) != 0) {
         error = std::strerror(errno);

@@ -393,7 +393,7 @@ void Window::schedule_menu_fill() {
             w->menu_fill_idle = 0;
             // The desktop entry gives most desktops the icon. Loading it for
             // the window too reads the icon theme, which is slow: do it last.
-            gtk_window_set_icon_name(GTK_WINDOW(w->window), "io.github.stc.Editor");
+            gtk_window_set_icon_name(GTK_WINDOW(w->window), kAppId);
             if (w->trace) std::fprintf(stderr, "menus filled\n");
         }
         return more ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
@@ -434,13 +434,13 @@ void Window::show_about() {
     gtk_about_dialog_set_program_name(about, "STC");
     gtk_about_dialog_set_version(about, p.version.c_str());
     // Its own picture, also when it is not installed in the icon theme.
-    const fs::path picture = process::data_file("io.github.stc.Editor.svg");
+    const fs::path picture = process::data_file(std::string(kAppId) + ".svg");
     GdkPixbuf *logo = picture.empty() ? nullptr : gdk_pixbuf_new_from_file_at_size(picture.c_str(), 96, 96, nullptr);
     if (logo) {
         gtk_about_dialog_set_logo(about, logo);
         g_object_unref(logo);
     } else {
-        gtk_about_dialog_set_logo_icon_name(about, "io.github.stc.Editor");
+        gtk_about_dialog_set_logo_icon_name(about, kAppId);
     }
     if (trace) std::fprintf(stderr, "about picture=%s\n", logo ? picture.c_str() : "theme");
     gtk_about_dialog_set_comments(about, ("A fast editor for Python and LaTeX.\n\n" + details).c_str());
@@ -457,7 +457,12 @@ void Window::show_about() {
         "The colours for Markdown are from MarkdownEditing (github.com/SublimeText-Markdown/MarkdownEditing), "
         "under the MIT License (see THIRD_PARTY.txt).\n\n"
         "The light theme is Solarized Light (ethanschoonover.com/solarized), Copyright 2011 Ethan Schoonover, "
-        "under the MIT License (see THIRD_PARTY.txt).");
+        "under the MIT License (see THIRD_PARTY.txt).\n\n"
+        "The dark theme has the colours of Mariana, by Sublime HQ Pty Ltd and Dmitri Voronianski.\n\n"
+        "Parts of STC are modelled on Sublime Text, Rainbow CSV (github.com/mechatroner/sublime_rainbow_csv), Origami "
+        "(github.com/SublimeText/Origami), pythonREPL (github.com/Gabriel-p/pythonREPL), LSP and LSP-ruff "
+        "(github.com/sublimelsp), fzf (github.com/junegunn/fzf) and the line comparison of git, by Davide Libenzi and "
+        "others. See THIRD_PARTY.txt.");
     gtk_about_dialog_set_wrap_license(about, true);
     g_signal_connect(dialog, "response", G_CALLBACK(gtk_widget_destroy), nullptr);
     gtk_widget_show(dialog);

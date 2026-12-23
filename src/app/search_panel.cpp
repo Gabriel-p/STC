@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <thread>
 
 namespace stc {
 namespace {
@@ -79,7 +80,7 @@ void Window::build_search_bar() {
     where_entry = field(1, "Where:", "The project  ·  ~/a/folder/, src/, *.py, -build/, <open files>");
     search_replace = field(2, "Replace:", "");
     search_go = press(0, "Find", "Search  ·  Enter", [](Window *w) {
-        if (w->file_search) w->cancel_search("cancelled");
+        if (w->file_search) w->cancel_search(true);
         else w->start_search(false);
     });
     press(1, "…", "Add folders and filters to Where", [](Window *w) { w->where_menu(); });
@@ -257,7 +258,7 @@ void Window::start_search(bool then_replace) {
         gtk_widget_grab_focus(search_entry);
         return;
     }
-    if (file_search) cancel_search(nullptr);
+    if (file_search) cancel_search(false);
     search_waiting = false;
     const WhereFilter filter_where(where, project_root);
     if (!filter_where.missing.empty()) {
@@ -550,11 +551,17 @@ void Window::finish_search() {
     search_replace_after = false;
 }
 
-void Window::cancel_search(const char *why) {
-    search_waiting = false;
-    if (!file_search) return;
+void Window::cancel_search(bool summary) {
+    const bool waited = std::exchange(search_waiting, false);
+    if (!file_search) {
+        if (waited && summary) {
+            gtk_label_set_text(GTK_LABEL(search_status), "");
+            message("Search cancelled.");
+        }
+        return;
+    }
     file_search->cancel();
-    if (why) {
+    if (summary) {
         poll_search();  // Writes what finished, then the summary once it is all written.
     } else {
         if (search_timer) {
@@ -577,7 +584,6 @@ void Window::jump_to_result(sptr_t line) {
     result_cursor = static_cast<size_t>(line);
     const std::string &where = result_files[ref.file];
     const fs::path path = where.starts_with("/") ? fs::path(where) : project_root / where;
-    // Prefer the other group when the results fill this one, like Sublime.
     open_path(path);
     if (ref.header) return;
     BufferPtr b = find_buffer(path);
@@ -652,11 +658,20 @@ void Window::replace_in_files() {
                            {{"_Cancel", 0}, {"_Replace", 1}}, 0);
     if (answer != 1) return;
     struct Progress {
-        size_t left = 0;
+        size_t files = 0;
         int done = 0, skipped = 0;
     };
-    auto progress = std::make_shared<Progress>();
-    progress->left = search_found.size();
+    // Reports once the last file lets go of it, loaded or not.
+    std::shared_ptr<Progress> progress(new Progress, [this, wanted = search_found.size()](Progress *p) {
+        if (!closed) {
+            std::string text = "Replaced " + plural(p->done, "match") + " in " + plural(p->files, "file");
+            if (p->skipped) text += " · " + count(p->skipped) + " skipped because the text changed";
+            if (p->files < wanted) text += " · " + plural(wanted - p->files, "file") + " could not be opened";
+            message(text + ". Review and save the changed files.");
+            if (trace) std::fprintf(stderr, "replaced %d skipped=%d\n", p->done, p->skipped);
+        }
+        delete p;
+    });
     auto found = std::make_shared<std::vector<SearchFile>>(std::move(search_found));
     search_found.clear();
     search_done = false;
@@ -666,13 +681,10 @@ void Window::replace_in_files() {
         BufferPtr b = open_hidden(path);
         std::weak_ptr<Buffer> weak = b;
         auto apply = [this, weak, found, i, progress] {
-            if (auto buf = weak.lock()) apply_replacements(buf, (*found)[i], progress->done, progress->skipped);
-            if (--progress->left == 0) {
-                std::string text = "Replaced " + plural(progress->done, "match") + " in " + plural(found->size(), "file");
-                if (progress->skipped) text += " · " + count(progress->skipped) + " skipped because the text changed";
-                message(text + ". Review and save the changed files.");
-                if (trace) std::fprintf(stderr, "replaced %d skipped=%d\n", progress->done, progress->skipped);
-            }
+            const auto buf = weak.lock();
+            if (!buf) return;
+            ++progress->files;
+            apply_replacements(buf, (*found)[i], progress->done, progress->skipped);
         };
         if (b->ready) apply();
         else b->when_ready.push_back(apply);
@@ -696,12 +708,7 @@ void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, int 
                     continue;
                 }
                 // Recheck: the text must still be what the search showed.
-                std::string now(m->length, '\0');
-                Sci_TextRangeFull range{{from, to}, now.data()};
-                std::string buffer(m->length + 1, '\0');
-                range.lpstrText = buffer.data();
-                e.send(SCI_GETTEXTRANGEFULL, 0, reinterpret_cast<sptr_t>(&range));
-                if (std::string_view(buffer.data(), m->length) != m->text) {
+                if (e.range(from, to) != m->text) {
                     ++skipped;
                     continue;
                 }
@@ -714,9 +721,6 @@ void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, int 
     });
     done += changed;
     if (changed) {
-        // Edits through a hidden view send no notifications of their own.
-        ++b->revision;
-        ++revision;
         b->need_base = true;
         set_dirty(b.get(), true);
         schedule_flush();

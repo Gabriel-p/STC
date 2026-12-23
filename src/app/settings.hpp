@@ -42,6 +42,7 @@ struct PythonPrefs {
     int format_timeout_ms = 1000;
     bool auto_complete = true;        // Ask for completions while typing.
     bool show_signatures = true;      // Show the arguments of the call at the caret.
+    bool underline_names = true;      // The other places of the name at the caret.
     // REPL tabs and interpreter discovery, as in the pythonREPL package.
     std::string python_venv_path;            // An environment to use instead of the nearest .venv.
     std::string open_repl_in_group = "true";  // true (the next pane), false (this one) or a pane, from 0.
@@ -74,8 +75,8 @@ struct CsvPrefs {
     bool operator==(const CsvPrefs &) const = default;
 };
 
-// User preferences from settings-user.ini. [editor] holds defaults and
-// [Python], [LaTeX], [BibTeX] or [Plain text] override them per language.
+// User preferences from settings-user.ini. [editor] holds defaults, and the
+// section of a language, such as [Python] or [Markdown], overrides them for it.
 struct Settings {
     std::string theme = "dark";  // Or light.
     Values base;

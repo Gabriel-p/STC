@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <chrono>
 #include <cinttypes>
 #include <cstring>
 #include <fcntl.h>
@@ -211,7 +210,7 @@ void record_delete(std::string &out, uint64_t pos, uint64_t length) {
     seal(out, start);
 }
 
-bool replay(std::string base, std::string_view log, std::string &text, size_t &valid) {
+void replay(std::string base, std::string_view log, std::string &text, size_t &valid) {
     Gap gap(std::move(base));
     valid = 0;
     if (log.size() >= header.size() && log.starts_with(header)) {
@@ -235,7 +234,6 @@ bool replay(std::string base, std::string_view log, std::string &text, size_t &v
         }
     }
     text = gap.str();
-    return true;
 }
 
 std::string Journal::new_id() {
@@ -380,7 +378,7 @@ void Journal::checkpoint(JournalMeta meta, std::string text) {
                 doomed.push_back(entry.path());
         }
         for (const auto &path : doomed) ::unlink(path.c_str());
-        logs[meta.id] = {meta.gen, fd, 0};
+        logs[meta.id] = {meta.gen, fd};
     });
 }
 
@@ -436,7 +434,7 @@ void Journal::recover(const JournalMeta &meta, Scintilla::ILoader *loader,
             } else if (valid < log.size()) {
                 if (::ftruncate(fd, valid)) {}
             }
-            logs[meta.id] = {meta.gen, fd, 0};
+            logs[meta.id] = {meta.gen, fd};
         }
         if (!text.empty() && loader->AddData(text.data(), text.size()) != SC_STATUS_OK)
             *error = "The editor could not allocate the recovered text.";

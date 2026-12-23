@@ -326,7 +326,7 @@ void Window::show_pending() {
 
 void Window::close_folder() {
     if (project_root.empty()) return;
-    if (file_search) cancel_search("folder closed");
+    if (file_search) cancel_search(true);
     search_waiting = false;
     if (rescan_timer) {
         g_source_remove(rescan_timer);
@@ -512,7 +512,7 @@ void Window::build_sidebar() {
     tree_up = button("go-up-symbolic", "Up to the Parent Folder", [](GtkButton *, Window *w) {
         if (!w->tree_root.empty()) w->browse_folder(w->tree_root.parent_path());
     });
-    tree_home = button("go-home-symbolic", "Home Folder", [](GtkButton *, Window *w) {
+    button("go-home-symbolic", "Home Folder", [](GtkButton *, Window *w) {
         if (const char *home = g_get_home_dir()) w->browse_folder(home);
     });
     auto *add = gtk_button_new();

@@ -85,7 +85,6 @@ private:
     std::deque<gint64> crashes;  // Recent unexpected exits.
     guint restart_timer = 0;
     std::string events;  // Client-side log lines.
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void set_state(State s);
     void note(const std::string &line);

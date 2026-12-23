@@ -3,7 +3,6 @@
 #include "app/process.hpp"
 #include "app/window.hpp"
 
-#include <glib/gstdio.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -49,7 +48,8 @@ void symbolize(fs::path report) {
     const std::string text = read_text(report);
     const std::string exe = field(text, "exe");
     gchar *tool = g_find_program_in_path("addr2line");
-    if (!tool || exe.empty() || !fs::exists(exe)) {
+    std::error_code ec;
+    if (!tool || exe.empty() || !fs::exists(exe, ec)) {
         g_free(tool);
         return;
     }

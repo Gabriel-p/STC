@@ -22,6 +22,7 @@ constexpr int info_indicator = 12, warning_indicator = 13, error_indicator = 14;
 constexpr int spell_indicator = 15;  // Misspelled words.
 constexpr int word_indicator = 16;   // Where the selected word appears.
 constexpr int bracket_indicator = 17;  // The brackets around the caret.
+constexpr int name_indicator = 18;     // Where the name at the caret is used.
 // Lines that differ from the saved or committed text.
 constexpr int added_marker = 16, modified_marker = 17, removed_marker = 18, removed_end_marker = 19;
 constexpr int change_margin = 0, number_margin = 1, symbol_margin = 2;
@@ -70,6 +71,7 @@ struct Editor {
 
     std::string text() const;
     std::string text_head(sptr_t limit) const;  // The first bytes, up to limit.
+    std::string range(sptr_t from, sptr_t to) const;
     std::string selected() const;
     sptr_t line_of(sptr_t pos) const { return send(SCI_LINEFROMPOSITION, pos); }
 

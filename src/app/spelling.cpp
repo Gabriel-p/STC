@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <utility>
@@ -47,12 +46,6 @@ bool is_text(const fs::path &path) {
                           "COMMIT_EDITMSG", "MERGE_MSG", "TAG_EDITMSG", "SQUASH_MSG"})
         if (name == n) return true;
     return false;
-}
-
-std::string range(const Editor &e, sptr_t from, sptr_t to) {
-    std::string out(static_cast<size_t>(std::max<sptr_t>(0, to - from)), '\0');
-    if (to > from) std::memcpy(out.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, from, to - from)), out.size());
-    return out;
 }
 }  // namespace
 
@@ -238,11 +231,12 @@ void Window::spell_suggest() {
     const auto word_at = b ? misspelled_at(e, e.send(SCI_GETCURRENTPOS)) : std::nullopt;
     if (!word_at || !spelling) return message(spell_problem.empty() ? "No misspelled word at the caret." : spell_problem);
     const auto [start, end] = *word_at;
-    const std::string word = range(e, start, end);
-    const std::string nearby = range(e, e.send(SCI_POSITIONBEFORE, std::max<sptr_t>(0, start - 1500)), e.send(SCI_POSITIONAFTER, std::min<sptr_t>(e.send(SCI_GETLENGTH), end + 1500)));
+    const std::string word = e.range(start, end);
+    const sptr_t from = e.send(SCI_POSITIONBEFORE, std::max<sptr_t>(0, start - 1500));
+    const sptr_t to = e.send(SCI_POSITIONAFTER, std::min<sptr_t>(e.send(SCI_GETLENGTH), end + 1500));
+    const std::string nearby = e.range(from, to);
     const sptr_t at = e.line_of(start);
-    const std::string line = range(e, std::max(e.send(SCI_POSITIONFROMLINE, at), e.send(SCI_POSITIONBEFORE, std::max<sptr_t>(0, start - 1500))),
-                                   std::min(e.send(SCI_GETLINEENDPOSITION, at), e.send(SCI_POSITIONAFTER, std::min<sptr_t>(e.send(SCI_GETLENGTH), end + 1500))));
+    const std::string line = e.range(std::max(e.send(SCI_POSITIONFROMLINE, at), from), std::min(e.send(SCI_GETLINEENDPOSITION, at), to));
     e.send(SCI_GOTOPOS, start);
     auto found = std::make_shared<std::vector<std::string>>();
     background([found, word, line, nearby, names = spell_names(b), spelling = spelling] { *found = spelling->suggest(word, line, nearby, names); },
@@ -286,7 +280,7 @@ void Window::spell_selected(Group &g, const SCNotification *n) {
         ++spell_generation;
     } else {
         // The word must still be where it was.
-        if (spell_target.end > e.send(SCI_GETLENGTH) || range(e, spell_target.start, spell_target.end) != word) return;
+        if (spell_target.end > e.send(SCI_GETLENGTH) || e.range(spell_target.start, spell_target.end) != word) return;
         e.send(SCI_SETTARGETRANGE, spell_target.start, spell_target.end);
         e.send(SCI_REPLACETARGET, choice.size(), reinterpret_cast<sptr_t>(choice.data()));
         e.send(SCI_GOTOPOS, spell_target.start + static_cast<sptr_t>(choice.size()));
@@ -330,8 +324,7 @@ void Window::choose_dictionaries() {
     std::move(off.begin(), off.end(), std::back_inserter(palette_items));
     palette_items.push_back({"Add a dictionary file…", "NAME.dic with NAME.aff", [this] { add_dictionary(); }});
     if (trace) std::fprintf(stderr, "dictionaries %zu in use %zu\n", all.size(), on.size());
-    show_palette(PaletteMode::Items);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Turn a spelling dictionary on or off");
+    show_items("Turn a spelling dictionary on or off");
 }
 
 void Window::use_dictionaries(const std::vector<std::string> &names) {

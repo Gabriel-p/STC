@@ -294,8 +294,7 @@ void Window::recent_projects() {
     }
     if (palette_items.empty())
         return message("No other projects yet. Project: Save Project As makes one of this window.");
-    show_palette(PaletteMode::Items);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Open a recent project");
+    show_items("Open a recent project");
 }
 
 void Window::use_folder(const fs::path &dir) {

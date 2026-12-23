@@ -3,7 +3,6 @@
 #include "io/disk.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -47,7 +46,7 @@ const std::pair<const char *, const char *> common[] = {
     {"zoom_reset", "ctrl+0"},
 };
 
-// Defaults follow Sublime Text on Linux plus the user's existing additions.
+// These follow Sublime Text on Linux, and its Origami package for panes.
 // Without a command, the text heads the lines after it in settings-user.ini.
 const std::pair<const char *, const char *> defaults[] = {
     {nullptr, "Files"},

@@ -159,8 +159,7 @@ bool may_hold_a_table(const fs::path &path) {
 
 std::string line_text(Editor &e, sptr_t line) {
     const sptr_t from = e.send(SCI_POSITIONFROMLINE, line), end = e.send(SCI_GETLINEENDPOSITION, line);
-    if (end <= from || end - from > kLongLine) return {};
-    return {reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, static_cast<uptr_t>(from), end - from)), static_cast<size_t>(end - from)};
+    return end - from > kLongLine ? std::string() : e.range(from, end);
 }
 
 std::string counted(size_t n, const char *what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
@@ -310,8 +309,7 @@ void Window::csv_choose() {
         palette_items.push_back({title, std::string(hint) + (in_use == separator ? " · in use" : ""),
                                  [use, separator = std::string(separator)] { use(separator); }});
     palette_items.push_back({"Detect", "from the text", [use] { use(""); }});
-    gtk_entry_set_placeholder_text(GTK_ENTRY((palette ? void() : build_palette(), palette_entry)), "What separates the fields?");
-    show_palette(PaletteMode::Items);
+    show_items("What separates the fields?");
 }
 
 void Window::csv_rewrite(bool align) {
@@ -494,7 +492,6 @@ void Window::csv_query() {
             return message("The query failed: " + run->error + ".");
         }
         csv::Dialect d = run->d;
-        if (!d.quoted && !d.blanks()) d = run->d;
         std::string out;
         for (size_t i = 2; i < rows.size(); ++i) {
             const auto fields = cut(rows[i], '\x1f');

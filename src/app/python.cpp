@@ -33,24 +33,7 @@ const char *severity_name(int severity) {
     return severity <= 1 ? "error" : severity == 2 ? "warning" : severity == 3 ? "info" : "hint";
 }
 
-bool executable(const fs::path &p) {
-    return !p.empty() && g_file_test(p.c_str(), G_FILE_TEST_IS_EXECUTABLE) &&
-           !g_file_test(p.c_str(), G_FILE_TEST_IS_DIR);
-}
-
-fs::path on_path(const std::string &name) {
-    char *found = g_find_program_in_path(name.c_str());
-    fs::path out = found ? found : "";
-    g_free(found);
-    return out;
-}
-
-std::string first_line(const std::string &s) {
-    const auto cut = s.find('\n');
-    return cut == std::string::npos ? s : s.substr(0, cut);
-}
-
-// Markdown from a server, reduced to readable plain text for a call tip.
+// Markdown from a server, reduced to readable plain text for a card.
 std::string plain_text(const std::string &markdown) {
     std::string out;
     std::string line;
@@ -238,7 +221,7 @@ fs::path Window::python_root(const fs::path &file) const {
         // A part of the project with its own environment is a root itself,
         // so the language servers use the interpreter that F5 does.
         for (fs::path dir = folder; dir != root && dir.has_relative_path(); dir = dir.parent_path())
-            if (executable(dir / ".venv/bin/python")) return dir;
+            if (is_executable(dir / ".venv/bin/python")) return dir;
         return root;
     }
     const char *home = g_get_home_dir();
@@ -293,14 +276,14 @@ PythonEnv Window::resolve_python(const fs::path &folder, const std::string &sear
     };
     if (!folder.empty()) {
         const std::string chosen = python_choice(python_root(folder / "x.py"), "interpreter");
-        if (!chosen.empty() && executable(chosen)) return make(chosen, "selected for this project");
+        if (!chosen.empty() && is_executable(chosen)) return make(chosen, "selected for this project");
     }
     if (const std::string &set = settings.python.python_venv_path; !set.empty()) {
         const fs::path venv = set[0] == '~' ? fs::path(g_get_home_dir()) / set.substr(std::min<size_t>(2, set.size()))
                                             : fs::path(set);
         // The environment's folder, or the Python in it.
         for (const fs::path &python : {venv / "bin/python", venv})
-            if (venv.is_absolute() && executable(python)) {
+            if (venv.is_absolute() && is_executable(python)) {
                 PythonEnv env = make(python, "python_venv_path setting");
                 env.named = true;
                 return env;
@@ -308,7 +291,7 @@ PythonEnv Window::resolve_python(const fs::path &folder, const std::string &sear
         problem = "python_venv_path: " + (venv / "bin/python").string() + " is not an executable file; it was ignored.";
     }
     for (fs::path dir = folder; !dir.empty(); dir = dir.parent_path()) {
-        if (executable(dir / ".venv/bin/python")) {
+        if (is_executable(dir / ".venv/bin/python")) {
             PythonEnv env = make(dir / ".venv/bin/python", "auto-detected");
             env.detected = true;
             return env;
@@ -320,10 +303,10 @@ PythonEnv Window::resolve_python(const fs::path &folder, const std::string &sear
         for (size_t start = 0; start < search_path.size() && found.empty();) {
             const size_t end = std::min(search_path.find(':', start), search_path.size());
             const fs::path dir = search_path.substr(start, end - start);
-            if (dir.is_absolute() && executable(dir / name)) found = dir / name;
+            if (dir.is_absolute() && is_executable(dir / name)) found = dir / name;
             start = end + 1;
         }
-        if (search_path.empty()) found = on_path(name);
+        if (search_path.empty()) found = find_on_path(name);
         if (!found.empty()) return make(found, "from PATH");
     }
     PythonEnv none;
@@ -338,9 +321,9 @@ bool Window::python_trusted(const fs::path &root) const {
 
 fs::path Window::find_tool(const std::string &name, PythonWorkspace &ws, const std::string &setting) const {
     if (!setting.empty()) {
-        const fs::path p = setting[0] == '~' ? fs::path(g_get_home_dir()) / setting.substr(2) : fs::path(setting);
-        if (p.is_absolute()) return executable(p) ? p : fs::path();
-        return on_path(setting);
+        const fs::path p = setting.starts_with("~/") ? fs::path(g_get_home_dir()) / setting.substr(2) : fs::path(setting);
+        if (p.is_absolute()) return is_executable(p) ? p : fs::path();
+        return find_on_path(setting);
     }
     std::vector<fs::path> candidates;
     if (ws.env.venv) candidates.push_back(ws.env.prefix / "bin" / name);
@@ -349,7 +332,7 @@ fs::path Window::find_tool(const std::string &name, PythonWorkspace &ws, const s
     // run only after the user picks an interpreter for it.
     const bool trusted = python_trusted(ws.root);
     for (const auto &c : candidates) {
-        if (!executable(c)) continue;
+        if (!is_executable(c)) continue;
         const bool detected = ws.env.detected && c.parent_path().parent_path() == ws.env.prefix;
         // Naming an environment in the settings allows what is in it.
         const bool named = ws.env.named && c.parent_path().parent_path() == ws.env.prefix;
@@ -357,10 +340,10 @@ fs::path Window::find_tool(const std::string &name, PythonWorkspace &ws, const s
         if (ws.untrusted.find(c.string()) == std::string::npos)
             ws.untrusted += (ws.untrusted.empty() ? "" : ", ") + display_path(c);
     }
-    if (auto found = on_path(name); !found.empty()) return found;
+    if (auto found = find_on_path(name); !found.empty()) return found;
     const fs::path home = g_get_home_dir();
     for (const auto &c : {home / ".local/bin" / name, home / ".cargo/bin" / name})
-        if (executable(c)) return c;
+        if (is_executable(c)) return c;
     return {};
 }
 
@@ -484,6 +467,11 @@ void Window::start_python_servers(PythonWorkspace &ws) {
                      ws.env.python.c_str(), ws.checker.c_str(), ws.tool_path[0].c_str(), ws.tool_path[1].c_str());
 }
 
+void Window::restart_python_servers(const fs::path &root) {
+    for (auto &w : workspaces)
+        if (w->root == root) restart_python_servers(*w);
+}
+
 void Window::restart_python_servers(PythonWorkspace &ws) {
     for (auto &b : buffers) {
         if (b->workspace != &ws) continue;
@@ -494,12 +482,12 @@ void Window::restart_python_servers(PythonWorkspace &ws) {
             draw_diagnostics(b.get());
         }
     }
-    if (completion_server) {
-        completion_server = nullptr;
-        completion_id = 0;
-    }
-    hover_server = nullptr;
-    hover_id = 0;
+    hide_signature();
+    signature_server = completion_server = hover_server = nullptr;
+    completion_id = hover_id = 0;
+    // Answers whoever still waits, such as a save that is being formatted.
+    for (auto &s : ws.servers)
+        if (s) s->stop();
     start_python_servers(ws);
     schedule_python_status();
 }
@@ -539,6 +527,7 @@ void Window::python_track_now(Buffer *b) {
     b->lsp_reset = false;
     for (int i = 0; i < 2; ++i)
         if (ws.servers[i] && ws.servers[i]->ready()) open_in_server(ws, i, b);
+    watch_configs_soon();
     schedule_python_status();
 }
 
@@ -551,6 +540,7 @@ void Window::python_untrack(Buffer *b) {
             ws.servers[i]->notify("textDocument/didClose", json::Value::object({
                 {"textDocument", json::Value::object({{"uri", file_uri(b->path.string())}})}}));
     b->workspace = nullptr;
+    watch_configs_soon();
     b->lsp_changes.clear();
     b->lsp_reset = false;
     if (!b->diagnostics.empty()) {
@@ -587,6 +577,8 @@ void Window::open_in_server(PythonWorkspace &ws, int which, Buffer *b) {
             {"text", std::move(text)},
         })}}));
     ws.opened[which].insert(b);
+    // It knows better than the text did which names are the same.
+    if (which == PythonWorkspace::types && word_marks.serial == b->serial && word_marks.indicator == name_indicator) mark_names();
 }
 
 void Window::lsp_record(Buffer *b, Editor &e, const SCNotification *n) {
@@ -676,9 +668,7 @@ void Window::lsp_flush(Buffer *b) {
                 with_doc(b, [&](Editor &e) { full = e.text(); });
                 have_full = true;
                 if (!g_utf8_validate(full.data(), static_cast<gssize>(full.size()), nullptr)) {
-                    PythonWorkspace *keep = b->workspace;
                     python_untrack(b);
-                    (void)keep;
                     if (!b->utf8_warned) message(b->name() + " is no longer valid UTF-8; Python language features are off for it.");
                     b->utf8_warned = true;
                     return;
@@ -976,8 +966,7 @@ void Window::show_diagnostic_list() {
         item.at = pos;
         palette_items.push_back(std::move(item));
     }
-    show_palette(PaletteMode::Items);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Problems in this file");
+    show_items("Problems in this file");
 }
 
 void Window::next_diagnostic(int direction) {
@@ -1081,11 +1070,10 @@ void Window::complete(bool asked) {
     completion_server = s;
     completion_native = false;
     completion_start = start;
-    const size_t revision = b->revision;
     const gint64 asked_at = g_get_monotonic_time();
     auto id = std::make_shared<int64_t>(0);
     *id = s->request("textDocument/completion", params,
-        [this, id, b, start, asked, revision, asked_at, s](const json::Value &result, const json::Value *error) {
+        [this, id, b, start, asked, asked_at, s](const json::Value &result, const json::Value *error) {
             if (*id != completion_id || completion_buffer != b || completion_server != s) return;
             completion_id = 0;
             if (error) {
@@ -1099,20 +1087,18 @@ void Window::complete(bool asked) {
             if (caret < start || e.send(SCI_GETSELECTIONS) > 1) return;
             for (sptr_t p = start; p < caret; ++p)
                 if (!word_char(static_cast<unsigned char>(e.send(SCI_GETCHARAT, p)))) return;
-            (void)revision;
             completion_items = result.is_array() ? result.a : result["items"].a;
             if (trace) std::fprintf(stderr, "completion items=%zu us=%ld\n", completion_items.size(),
                                     long(g_get_monotonic_time() - asked_at));
             completion_start = start;
-            SCNotification none{};
-            completion_typed(g, &none);
+            completion_typed(g);
             if (asked && completion_shown.empty()) message("No completions.");
         }, kRequestTimeoutMs);
     completion_id = *id;
 }
 
 // Shows or refilters the list for the word typed since completion_start.
-void Window::completion_typed(Group &g, const SCNotification *) {
+void Window::completion_typed(Group &g) {
     Buffer *b = g.shown;
     if (!b || b != completion_buffer || completion_items.empty()) return;
     Editor &e = g.view->edit;
@@ -1121,8 +1107,7 @@ void Window::completion_typed(Group &g, const SCNotification *) {
         e.send(SCI_AUTOCCANCEL);
         return;
     }
-    std::string typed;
-    for (sptr_t p = completion_start; p < caret; ++p) typed += static_cast<char>(e.send(SCI_GETCHARAT, p));
+    const std::string typed = e.range(completion_start, caret);
     std::vector<std::pair<int, size_t>> ranked;
     for (size_t i = 0; i < completion_items.size(); ++i) {
         const auto &item = completion_items[i];
@@ -1169,7 +1154,7 @@ void Window::completion_typed(Group &g, const SCNotification *) {
     detail_soon();
 }
 
-void Window::completion_selected(Group &g, const SCNotification *n) {
+void Window::completion_selected(Group &g) {
     if (completion_native) {
         latex_completion_selected(g);
         return;
@@ -1182,7 +1167,6 @@ void Window::completion_selected(Group &g, const SCNotification *n) {
     if (index < 0 || static_cast<size_t>(index) >= completion_shown.size()) return;
     const json::Value item = completion_items[completion_shown[index]];
     e.send(SCI_AUTOCCANCEL);  // STC inserts the text itself.
-    (void)n;
     std::string insert = item["textEdit"]["newText"].str();
     if (insert.empty()) insert = item["insertText"].str();
     if (insert.empty()) insert = item["label"].str();
@@ -1310,8 +1294,7 @@ void Window::goto_definition() {
                                              (f.path.empty() ? std::string("this file") : display_path(f.path)) + ":" +
                                                  std::to_string(f.at.line + 1),
                                              [this, f] { open_found(f); }});
-                show_palette(PaletteMode::Items);
-                gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Definitions");
+                show_items("Definitions");
             });
         }
     }
@@ -1333,7 +1316,6 @@ void Window::goto_definition() {
             if (path.empty()) return message("The definition is not in a local file: " + uri);
             const int64_t line = range["start"]["line"].integer();
             const json::Value start = range["start"];
-            BufferPtr existing = find_buffer(path);
             open_path(path, line + 1, 1);
             BufferPtr target = find_buffer(path);
             if (!target) return;
@@ -1349,7 +1331,6 @@ void Window::goto_definition() {
             };
             if (target->ready) place();
             else target->when_ready.push_back(place);
-            (void)existing;
         };
         if (targets.size() == 1) return open(targets[0]);
         palette_items.clear();
@@ -1361,8 +1342,7 @@ void Window::goto_definition() {
                                      display_path(path) + ":" + std::to_string(range["start"]["line"].integer() + 1),
                                      [open, t] { open(t); }});
         }
-        show_palette(PaletteMode::Items);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Definitions");
+        show_items("Definitions");
     }, kRequestTimeoutMs);
 }
 
@@ -1396,8 +1376,7 @@ void Window::find_references() {
                 with_doc(open.get(), [&](Editor &ed) {
                     if (line < ed.send(SCI_GETLINECOUNT)) {
                         const sptr_t a = ed.send(SCI_POSITIONFROMLINE, line), z = ed.send(SCI_GETLINEENDPOSITION, line);
-                        const char *p = reinterpret_cast<const char *>(ed.send(SCI_GETRANGEPOINTER, a, z - a));
-                        text.assign(p, static_cast<size_t>(std::min<sptr_t>(z - a, 200)));
+                        text = ed.range(a, std::min(z, a + 200));
                     }
                 });
             }
@@ -1417,8 +1396,7 @@ void Window::find_references() {
                 else if (t) t->when_ready.push_back(place);
             }});
         }
-        show_palette(PaletteMode::Items);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "References");
+        show_items("References");
     }, 30000);
 }
 
@@ -1683,7 +1661,7 @@ void Window::install_python_tools() {
     if (tool_install && tool_install->running()) return message("ty and Ruff are being installed…");
     auto present = [](const char *name) {
         const fs::path home = g_get_home_dir();
-        return !on_path(name).empty() || executable(home / ".local/bin" / name) || executable(home / ".cargo/bin" / name);
+        return !find_on_path(name).empty() || is_executable(home / ".local/bin" / name) || is_executable(home / ".cargo/bin" / name);
     };
     std::vector<std::string> wanted;
     if (!present("ruff")) wanted.push_back("ruff");
@@ -1692,8 +1670,8 @@ void Window::install_python_tools() {
     std::vector<std::string> base;
     for (const auto &[name, args] : std::vector<std::pair<std::string, std::vector<std::string>>>{
              {"uv", {"tool", "install"}}, {"pipx", {"install"}}}) {
-        fs::path tool = on_path(name);
-        if (const fs::path own = fs::path(g_get_home_dir()) / ".local/bin" / name; tool.empty() && executable(own)) tool = own;
+        fs::path tool = find_on_path(name);
+        if (const fs::path own = fs::path(g_get_home_dir()) / ".local/bin" / name; tool.empty() && is_executable(own)) tool = own;
         if (tool.empty()) continue;
         base = {tool.string()};
         base.insert(base.end(), args.begin(), args.end());
@@ -1855,8 +1833,7 @@ void Window::quick_fix() {
             const std::string title = fix.title, about = (s ? s->name() : "") + (fix.kind.empty() ? "" : " · " + fix.kind);
             palette_items.push_back({title, about, [this, fix = std::move(fix), serial, revision] { apply_fix(fix, serial, revision); }});
         }
-        show_palette(PaletteMode::Items);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Fixes and actions");
+        show_items("Fixes and actions");
     });
 }
 
@@ -1901,7 +1878,7 @@ void Window::choose_interpreter() {
     else return message("Open a Python file or a folder first.");
     std::vector<std::pair<fs::path, std::string>> found;
     auto add = [&](const fs::path &p, const std::string &why) {
-        if (!executable(p)) return;
+        if (!is_executable(p)) return;
         for (const auto &f : found)
             if (f.first == p) return;
         found.emplace_back(p, why);
@@ -1919,27 +1896,22 @@ void Window::choose_interpreter() {
             add(it->path() / "bin/python3", "in " + display_path(base));
         }
     for (const char *name : {"python3", "python3.14", "python3.13", "python3.12", "python3.11", "python3.10", "python3.9"})
-        if (auto p = on_path(name); !p.empty()) add(p, "on PATH");
+        if (auto p = find_on_path(name); !p.empty()) add(p, "on PATH");
     PythonWorkspace *ws = b ? b->workspace : nullptr;
     palette_items.clear();
     if (ws && !ws->untrusted.empty())
         palette_items.push_back({"Use this project's tools", "run " + ws->untrusted, [this, root] {
             save_python_choice(root, "trusted", "true");
-            for (auto &w : workspaces)
-                if (w->root == root) restart_python_servers(*w);
+            restart_python_servers(root);
             message("Using the tools in this project's environment.");
         }});
     palette_items.push_back({"Automatic", "python_venv_path, the nearest .venv, otherwise python3 on PATH", [this, root] {
         save_python_choice(root, "interpreter", "");
         save_python_choice(root, "trusted", "true");
-        for (auto &w : workspaces)
-            if (w->root == root) restart_python_servers(*w);
+        restart_python_servers(root);
         message("Using the automatic interpreter choice.");
     }});
     for (const auto &[path, why] : found) {
-        PythonEnv env;
-        env.python = path;
-        std::error_code e2;
         const fs::path cfg = path.parent_path().parent_path() / "pyvenv.cfg";
         const std::string version = version_of(path, cfg);
         const bool current_choice = ws && ws->env.python == path;
@@ -1947,8 +1919,7 @@ void Window::choose_interpreter() {
                                  "Python " + version + " · " + why, [this, root, path] {
             save_python_choice(root, "interpreter", path.string());
             save_python_choice(root, "trusted", "true");
-            for (auto &w : workspaces)
-                if (w->root == root) restart_python_servers(*w);
+            restart_python_servers(root);
             message("Python interpreter: " + path.string());
         }});
     }
@@ -1957,14 +1928,11 @@ void Window::choose_interpreter() {
                                  [this, root] {
             save_python_choice(root, "interpreter", "");
             save_python_choice(root, "trusted", "");
-            for (auto &w : workspaces)
-                if (w->root == root) restart_python_servers(*w);
+            restart_python_servers(root);
             message("Project tools are no longer run automatically.");
         }});
     }
-    show_palette(PaletteMode::Items);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry),
-                                   ("Interpreter for " + display_path(root) + " · choosing one trusts its tools").c_str());
+    show_items("Interpreter for " + display_path(root) + " · choosing one trusts its tools");
 }
 
 void Window::choose_checker() {
@@ -1980,12 +1948,10 @@ void Window::choose_checker() {
              {"none", "None", "Ruff only"}}) {
         palette_items.push_back({title + (id == now ? "  ✓" : ""), hint, [this, root, id] {
             save_python_choice(root, "checker", id);
-            for (auto &w : workspaces)
-                if (w->root == root) restart_python_servers(*w);
+            restart_python_servers(root);
         }});
     }
-    show_palette(PaletteMode::Items);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), ("Type checker for " + display_path(root)).c_str());
+    show_items("Type checker for " + display_path(root));
 }
 
 void Window::show_python_log() {

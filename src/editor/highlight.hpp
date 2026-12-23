@@ -55,12 +55,15 @@ enum Ink : unsigned char {
     ink_end
 };
 
-// For SCI_PRIVATELEXERCALL: the csv::State before a line, as csv_state packs it.
+// For SCI_PRIVATELEXERCALL: the csv::State before a line, as a number.
 constexpr int kCsvState = 1;
 
 // What a style stands for, as far as matching brackets and quotes goes.
 enum class TextKind : unsigned char { code, string, comment };
 TextKind kind_of(Language language, int style);
+// Whether a word of Python with this style is a name: not a keyword, a
+// constant, a number or part of a string or comment.
+bool names_something(std::string_view word, int style);
 
 // Styles one line, given with its end, and returns the state for the next one.
 // `next` is the text of the line below, `first` whether this is the file's

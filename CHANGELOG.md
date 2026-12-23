@@ -2,6 +2,21 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.7.8-alpha · 23 December 2026
+
+- Changes to `pyproject.toml`, `ruff.toml`, `ty.toml` and `pyrightconfig.json` reach the language servers by themselves, without a restart.
+- With the caret on a name in Python code, every place where that name is used is underlined, as in Sublime Text. ty tells apart equal names that mean different things. `underline_names=false` turns it off.
+- REPL tabs have a minimap.
+- The titles in the side bar are bold, with more space above FOLDERS.
+- The README, the About dialog and THIRD_PARTY.txt name all the projects STC uses or is modelled on, among them Rainbow CSV, Origami, pythonREPL, git's line comparison and fzf.
+- Fixed: text typed in the moment while a file was read again, after another program had changed it, could be lost.
+- Fixed: restarting the language servers while a save waited for Ruff left the file unable to save again.
+- Fixed: a regular expression that is not valid now says so, in the find bar and in Replace All.
+- Fixed: search highlights stayed in tabs left while the find bar was open.
+- Fixed: F6 did nothing after a build with warnings if its output had never been shown.
+- Fixed: "Find: Cancel Find in Files" did not cancel a search that waited for the list of files, and Replace in Files gave no summary if one of the files could not be opened.
+- Fixed: very large line numbers on the command line or in a TeX log, and `~` as the command of a tool in the settings, could close STC.
+
 ## 0.7.7-alpha · 23 December 2026
 
 - A light theme, Solarized Light, beside the dark one. Preferences > Theme switches between them in every open window at once; the setting is `theme`.

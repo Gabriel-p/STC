@@ -163,6 +163,7 @@ std::string spoken_language(const std::string &name) {
 }
 
 Spelling::Dictionary *Spelling::open(const std::string &name, std::string &problem) {
+    if (const auto near = nearest.find(name); near != nearest.end()) return open(near->second, problem);
     if (const auto it = opened.find(name); it != opened.end() && it->second) return it->second.get();
     const Hunspell *api = hunspell();
     if (!api) {
@@ -178,8 +179,7 @@ Spelling::Dictionary *Spelling::open(const std::string &name, std::string &probl
     const auto all = find_dictionaries(folders);
     const SpellDictionary *found = dictionary_named(all, name);
     if (!found) return missing();
-    if (found->name != name)
-        if (const auto it = opened.find(found->name); it != opened.end() && it->second) return it->second.get();
+    if (found->name != name) return open(nearest[name] = found->name, problem);
     auto made = std::make_unique<Dictionary>();
     if (!(made->handle = api->create(found->aff.c_str(), found->dic.c_str()))) return missing();
     const char *encoding = api->encoding(made->handle);
@@ -194,7 +194,10 @@ Spelling::Dictionary *Spelling::open(const std::string &name, std::string &probl
 }
 
 std::vector<Spelling::Dictionary *> Spelling::open_all(const std::vector<std::string> &names, std::string &problem) {
-    if (added.exchange(false)) std::erase_if(opened, [](const auto &entry) { return !entry.second; });
+    if (added.exchange(false)) {
+        std::erase_if(opened, [](const auto &entry) { return !entry.second; });
+        nearest.clear();
+    }
     std::vector<Dictionary *> out;
     for (const auto &name : names)
         if (Dictionary *d = open(name, problem); d && std::find(out.begin(), out.end(), d) == out.end()) out.push_back(d);

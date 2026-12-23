@@ -2,7 +2,6 @@
 #include "app/window.hpp"
 
 #include <cstdio>
-#include <set>
 
 namespace stc {
 namespace {
@@ -242,7 +241,6 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                         b = make_buffer();
                         b->path = where;
                         b->lang = language_for(where);
-                        b->wrap = settings.get(b->lang).wrap;
                     } else {
                         if (where.empty()) continue;
                         ++missing;

@@ -129,6 +129,7 @@ def prompt(v, home):
         assert (source, cwd, args) == ("from PATH", str(home), "-i"), app.text()
         display.wait_window(v, "REPL >>")
         head = shows(v, lambda t: t.endswith(PROMPT))
+        assert re.search(r"^minimap group=0 REPL.* at x=\d+", app.text(), re.M), app.text()  # As beside a file.
         type_text(v, "x = 41\n")
         shows(v, lambda t: t.endswith("41\n" + PROMPT))
         type_text(v, "print(x)\n")

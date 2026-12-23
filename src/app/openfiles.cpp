@@ -48,6 +48,7 @@ void Window::list_open_files() {
         }
         if (GtkWidget *old = gtk_bin_get_child(GTK_BIN(open_files))) gtk_widget_destroy(old);
         auto *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_margin_bottom(box, 10);  // Apart from the folders.
         open_rows = std::move(rows);
         int pane = -1;
         for (OpenRow &r : open_rows) {

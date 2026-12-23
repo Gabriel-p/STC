@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <ILoader.h>
 
 namespace stc {
@@ -15,9 +16,9 @@ struct Stamp {
     bool exists = false;
     uint64_t dev = 0, ino = 0, size = 0;
     int64_t mtime_ns = 0;
-    uint32_t mode = 0, nlink = 0, uid = 0, gid = 0;
 
     static Stamp of(const fs::path &path);
+    static Stamp of(const struct stat &st);
     bool same(const Stamp &other) const;
     std::string encode() const;
     static Stamp decode(std::string_view text);

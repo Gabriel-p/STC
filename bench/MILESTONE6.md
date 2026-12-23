@@ -587,3 +587,27 @@ The first measurement of the launch found 1.5 ms more to the first frame and 2 m
 Two tests that failed now and then on a busy computer failed on 0.7.6 as well. `tests/tables.py` typed the path of its private folder without the underscore that its random name sometimes has. `tests/python.py` clicked on a card in the moment before the card was on the screen.
 
 All suites and the Wayland tests passed on the final binary. An AddressSanitizer build of the sources before the change to the style sheet ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors. One test of speed and one of memory missed their limits there, which that build is too slow and too large for.
+
+## 0.7.8 Settings files of the servers, names at the caret and an audit of the code
+
+Six requests from daily use: language servers that notice a changed `pyproject.toml`, underlines under every use of the name at the caret, a minimap in REPL tabs, bold titles in the side bar, credit for all the projects STC is modelled on, and a review of the source for old comments, leftovers and easy improvements.
+
+The first came from the question about Ruff in 0.7.7: the user added `src = ["."]` and the warning stayed, because a running Ruff keeps the settings it started with. Ruff 0.17.8 and ty 1.5.0 were asked directly. Both read their settings again and publish new problems after `workspace/didChangeWatchedFiles`, for changed and for new files. Pyright was not installed, so only a stand-in server heard the notice in its place.
+
+The review found bugs as well as leftovers. The one that mattered most: a file that another program changes is read again, and text typed in the moment that takes was thrown away. With a file of 340 MB, 0.7.7 took the disk's text without a word and 0.7.8 keeps the typed text and says so. Others left a file that could not be saved after the servers restarted during a save, and search highlights in tabs left while searching. The changelog lists them. About 40 unused members, functions, parameters and includes went, about ten pieces of code written twice are now written once, and comments that described earlier versions were corrected.
+
+Measured on 23 December 2026 in alternation with the 0.7.7-alpha release `1e024f8f9ca0`, with the final binary `cfaaf47b8847`. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.7.8 p50 | 0.7.8 p95 | 0.7.7 p50 | 0.7.7 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.51–16.64 | 17.24–17.36 | 16.60 | 17.30–17.40 |
+| LaTeX edit | 1000 per run, 2 runs | 16.60–16.63 | 17.33–17.55 | 16.61 | 17.38 |
+| Tab switch, every 40 ms | 100 per run, 2 runs | 14.6–14.8 | 17.2–18.0 | 14.6–14.9 | 16.8–17.4 |
+| Tab switch, at random moments | 224 | 8.1 | 13.4 | 8.4 | 14.6 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 138.9–140.0 | 154.3–155.2 | 137.9–138.1 | 153.8–155.2 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 138.8–139.8 | 154.5–157.8 | 137.5–138.8 | 155.0–156.2 |
+| Launch to first edit, no folder | 40 pairs | 138.7 | | 139.2 | |
+
+For launch the median of the paired differences was -0.7 ms, and 0.6 ms for the first frame. The bold titles are applied with the italics, after the first frame, as another face of the font costs more than ten milliseconds there.
+
+All suites and the Wayland tests passed on the final binary. An AddressSanitizer build ran the settings, projects, branch, window, workflow, editor, project, assist, tables, brackets, encodings, LaTeX, Python, REPL and spelling suites without memory errors. Five tests with time limits missed them while the release was compiled beside it, and three of these passed when repeated alone. The other two, the search during indexing and the speed of long REPL output, and the spelling of a large file have limits which that build is too slow for.

@@ -50,7 +50,6 @@ struct Value {
     bool is_array() const { return type == Array; }
     bool is_string() const { return type == String; }
     bool is_number() const { return type == Number; }
-    bool is_bool() const { return type == Bool; }
 
     // Missing keys and indexes return a shared null value.
     const Value &operator[](std::string_view key) const;

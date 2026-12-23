@@ -418,7 +418,7 @@ def python_scenario(v, home):
         started(app, 3)
         shows(v, "RuntimeError: boom\n\n***Repl Closed***")
         # Rows: the banner, an empty one, "Traceback (most recent call last):", then the first frame.
-        y = int(re.findall(r"minimap group=0 \(none\) at x=\d+ y=(\d+)", app.text())[-1])
+        y = int(re.findall(r"minimap group=0 .* at x=\d+ y=(\d+)", app.text())[-1])
         row = int(re.findall(r"repl ended killed=0 row=(\d+)", app.text())[-1])
         v.click(400, y + int(3.5 * row))
         v.click(400, y + int(3.5 * row))
@@ -568,6 +568,88 @@ chmod +x {local}/$3
         v.env.pop("FAKE_LSP_DELAY_MS", None)
         for name in ("uv", "ruff"):
             (local / name).unlink(missing_ok=True)
+
+
+def restarted_while_formatting(v, home):
+    """A save that waits for Ruff ends when the servers restart, and later saves work."""
+    print("restarted while formatting", flush=True)
+    path = home / "again.py"
+    path.write_text("x = 1  \n")
+    python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", format_timeout_ms="30000")
+    v.env["FAKE_LSP_DELAY_MS"] = "1500"
+    try:
+        with start(v, home, [path], "again.py", fresh=True) as app:
+            app.wait("lsp Ruff ready", timeout=15)
+            v.key(CTRL, "End")
+            type_text(v, "y = 2")
+            v.key(CTRL, "s")
+            app.wait("message Formatting again.py")
+            command(v, "restart language servers")
+            wait_for(lambda: path.read_text() == "x = 1  \ny = 2", lambda: f"not saved: {path.read_text()}\n{app.text()[-1500:]}")
+            app.wait("lsp Ruff ready", count=2, timeout=15)
+            type_text(v, "3  ")
+            v.key(CTRL, "s")
+            wait_for(lambda: path.read_text() == "x = 1\ny = 23", lambda: f"not saved again: {path.read_text()}\n{app.text()[-1500:]}")
+    finally:
+        del v.env["FAKE_LSP_DELAY_MS"]
+
+
+def config_pickup(v, home):
+    """The servers hear of settings files that change, appear or go, in the folders above the open files."""
+    print("config pickup", flush=True)
+    proj = home / "configured"
+    (proj / "deep/er").mkdir(parents=True)
+    path = proj / "deep/er/a.py"
+    path.write_text("import os\nimport abc\n\nprint(os, abc)\n")
+    config = proj / "pyproject.toml"
+    config.write_text("[tool.ruff]\n")
+    log = home / "heard"
+    v.env["FAKE_LSP_LOG"] = str(log)
+    python_settings(home, type_checker="pyright", pyright_command=FAKE, ruff_command=FAKE, format_on_save="false")
+
+    def heard():
+        text = log.read_text() if log.exists() else ""
+        return [(m[1], int(m[2])) for m in re.finditer(r'didChangeWatchedFiles \{"changes": \[\{"uri": "file://([^"]+)", "type": (\d)\}\]', text)]
+
+    def tells(file, kind, count=2):
+        wait_for(lambda: heard().count((str(file), kind)) == count, lambda: f"not told of {file} {kind}: {heard()}\n{app.text()[-900:]}")
+        assert len(heard()) == count, heard()
+        log.unlink()
+
+    try:
+        with start(v, home, [path], "a.py", fresh=True) as app:
+            app.wait("lsp Pyright ready", timeout=10)
+            app.wait("lsp Ruff ready", timeout=10)
+            app.wait("config folders watched=")
+            log.unlink()
+            config.write_text("[tool.ruff]\nline-length = 100\n")
+            tells(config, 2)
+            # As editors save it: a new file in the place of the old one.
+            fresh = proj / "new"
+            fresh.write_text("[tool.ruff]\nline-length = 90\n")
+            fresh.replace(config)
+            tells(config, 2)
+            ty = proj / "deep/ty.toml"
+            ty.write_text("")
+            tells(ty, 1)
+            ty.unlink()
+            tells(ty, 3)
+            (proj / "notes.toml").write_text("")  # No settings.
+            sleep(0.6)
+            assert not heard(), heard()
+    finally:
+        del v.env["FAKE_LSP_LOG"]
+    if ruff := find_tool("ruff", "RUFF"):
+        # Its problems change with the file, without a restart.
+        config.write_text('[tool.ruff.lint]\nselect = ["F"]\n')
+        python_settings(home, type_checker="none", ruff_command=ruff, format_on_save="false")
+        with start(v, home, [path], "a.py", fresh=True) as app:
+            app.wait("lsp Ruff ready", timeout=10)
+            app.wait("diagnostics a.py server=1 count=0", timeout=10)
+            app.wait("config folders watched=")
+            config.write_text('[tool.ruff.lint]\nselect = ["F", "I"]\n')
+            app.wait("diagnostics a.py server=1 count=1", timeout=10)
+            assert app.text().count("lsp Ruff started") == 1, app.text()
 
 
 def server_crash(v, home):
@@ -818,7 +900,7 @@ def hover_fixes(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = [sync_and_offsets, slow_server, server_crash, tools_absent, format_on_save, project_trust, hover_paint, hover_card, hover_fixes, python_scenario]
+        tests = [sync_and_offsets, slow_server, restarted_while_formatting, config_pickup, server_crash, tools_absent, format_on_save, project_trust, hover_paint, hover_card, hover_fixes, python_scenario]
         only = sys.argv[1:]
         for test in tests:
             if not only or test.__name__ in only:

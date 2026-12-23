@@ -20,7 +20,6 @@ public:
     // with them; those commands keep their keys. exists: whether there is such a command.
     std::vector<IniProblem> load(const std::vector<IniLine> &lines, const std::function<bool(const std::string &)> &exists);
     Result feed(const GdkEventKey *event, std::string &command);
-    void reset() { pending.clear(); }
     bool waiting() const { return !pending.empty(); }  // Inside a chord such as ctrl+k.
     std::string label(const std::string &command) const;
     // The [keys] section of the defaults; with_common: also with the keys that every

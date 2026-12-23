@@ -43,7 +43,7 @@ void Window::python_run(bool interactive) {
     Buffer *b = active_buffer();
     const fs::path file = b ? b->path : fs::path();
     if (!interactive && !file.empty() && b->lang != Language::Python)
-        return message("F5 runs Python files; this is " + std::string(language_name(b->lang)) + ".");
+        return message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
     std::vector<BufferPtr> changed;
     for (auto &other : buffers)
         if (other->dirty && other->ready && !other->path.empty() && !other->preview) changed.push_back(other);
@@ -286,13 +286,7 @@ void Window::repl_ended(Buffer *b) {
 
 std::string Window::repl_input(Buffer *b) {
     std::string text;
-    with_doc(b, [&](Editor &e) {
-        const sptr_t length = e.send(SCI_GETLENGTH) - b->repl->output_end;
-        if (length <= 0) return;
-        text.resize(static_cast<size_t>(length));
-        std::memcpy(text.data(), reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, b->repl->output_end, length)),
-                    text.size());
-    });
+    with_doc(b, [&](Editor &e) { text = e.range(b->repl->output_end, e.send(SCI_GETLENGTH)); });
     return text;
 }
 

@@ -26,20 +26,6 @@ constexpr std::string_view signature = "\xef\xbb\xbf";
 constexpr off_t kMostBytes = off_t(2047) * MiB;
 mode_t creation_mask = 022;
 
-Stamp from_stat(const struct stat &st) {
-    Stamp s;
-    s.exists = true;
-    s.dev = st.st_dev;
-    s.ino = st.st_ino;
-    s.size = st.st_size;
-    s.mtime_ns = int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
-    s.mode = st.st_mode;
-    s.nlink = st.st_nlink;
-    s.uid = st.st_uid;
-    s.gid = st.st_gid;
-    return s;
-}
-
 // Removes temporary files left by saves that were killed before the rename.
 // A live save holds an exclusive lock on its temporary file, and the lock
 // disappears with the process, so a lockable file is abandoned. The age check
@@ -144,10 +130,20 @@ uint64_t fnv1a(std::string_view data, uint64_t hash) {
     return hash;
 }
 
+Stamp Stamp::of(const struct stat &st) {
+    Stamp s;
+    s.exists = true;
+    s.dev = st.st_dev;
+    s.ino = st.st_ino;
+    s.size = st.st_size;
+    s.mtime_ns = int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+    return s;
+}
+
 Stamp Stamp::of(const fs::path &path) {
     struct stat st;
     if (::stat(path.c_str(), &st)) return {};
-    return from_stat(st);
+    return Stamp::of(st);
 }
 
 bool Stamp::same(const Stamp &o) const {
@@ -270,7 +266,7 @@ void LoadJob::run() {
         return;
     }
     data.resize(done);
-    stamp = from_stat(after);
+    stamp = Stamp::of(after);
     auto found = to_utf8(data);
     if (!found) {
         error = "This is a binary file, not text.";
@@ -318,7 +314,7 @@ void SaveJob::run() {
         error = "Only regular files can be saved.";
         return;
     }
-    const Stamp now = exists ? from_stat(st) : Stamp{};
+    const Stamp now = exists ? Stamp::of(st) : Stamp{};
     result = now;
     if (!overwrite && now.exists) {
         if (!expected.exists) {

@@ -73,7 +73,7 @@ fs::path canonical(const fs::path &path) {
 std::string app_id(const fs::path &path) {
     char hash[24];
     std::snprintf(hash, sizeof hash, "%016" PRIx64, fnv1a(project_file::canonical(path).string()));
-    return std::string("io.github.stc.Editor.p") + hash;
+    return std::string(kAppId) + ".p" + hash;
 }
 
 std::string read(const fs::path &path) {

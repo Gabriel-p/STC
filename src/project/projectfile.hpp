@@ -11,6 +11,12 @@
 #include <string_view>
 #include <vector>
 
+namespace stc {
+// Of the program on the desktop, and of the plain window on the session bus;
+// the names of the other windows add to it.
+constexpr const char *kAppId = "io.github.stc.Editor";
+}  // namespace stc
+
 namespace stc::project_file {
 
 constexpr std::string_view extension = ".project.stc";

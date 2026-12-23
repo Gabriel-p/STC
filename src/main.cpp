@@ -3,7 +3,6 @@
 #include "project/projectfile.hpp"
 
 #include <cstdio>
-#include <cstring>
 #include <filesystem>
 #include <fontconfig/fontconfig.h>
 #include <gdk/gdkwayland.h>
@@ -66,7 +65,7 @@ namespace {
 void parse_location(std::string path, std::string &file, long &line, long &column) {
     file = path;
     line = column = 0;
-    static const std::regex suffix(R"(^(.*?):(\d+)(?::(\d+))?$)");
+    static const std::regex suffix(R"(^(.*?):(\d{1,9})(?::(\d{1,9}))?$)");
     std::smatch m;
     if (std::regex_match(path, m, suffix) && !g_file_test(path.c_str(), G_FILE_TEST_EXISTS)) {
         file = m[1];
@@ -122,7 +121,7 @@ GApplication *second_name(const std::string &id) {
 void serve(GApplication *app) {
     // GTK's start sets a class of its own.
     g_signal_connect(app, "startup", callback([](GApplication *, gpointer) {
-        gdk_set_program_class("io.github.stc.Editor");
+        gdk_set_program_class(stc::kAppId);
     }), nullptr);
     g_signal_connect(app, "activate", callback([](GApplication *a, gpointer) {
         gtk_window_present(GTK_WINDOW(instance(a, false)->window));
@@ -169,7 +168,6 @@ void serve(GApplication *app) {
 }  // namespace stc
 
 namespace {
-constexpr const char *kPlainId = "io.github.stc.Editor";
 
 // Whether another STC has the name on the session bus.
 bool running(const std::string &id) {
@@ -253,7 +251,7 @@ int main(int argc, char **argv) {
     std::string gone;
     if (const auto last = stc::project_file::last(stc::process::info().state_dir);
         last_project && !last.empty() && project.empty() && kind == WindowKind::Session && args.size() == 1 &&
-        stc::process::info().restarted_from.empty() && !running(kPlainId) && !running(stc::project_file::app_id(last))) {
+        stc::process::info().restarted_from.empty() && !running(stc::kAppId) && !running(stc::project_file::app_id(last))) {
         std::error_code ec;
         if (stc::project_file::problem(stc::project_file::read(last)).empty()) {
             project = last.string();
@@ -268,11 +266,11 @@ int main(int argc, char **argv) {
     stc::init_umask();
     // The desktop finds a window's menu entry, icon and dock place by this
     // name: Wayland's app_id is the program name, X11 has its window class.
-    g_set_prgname("io.github.stc.Editor");
+    g_set_prgname(stc::kAppId);
     const bool own = kind == WindowKind::Separate || kind == WindowKind::NewProject;
     auto flags = static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN
                                                 | (own ? G_APPLICATION_NON_UNIQUE : 0));
-    const std::string app_id = kind == WindowKind::Settings ? std::string(kPlainId) + ".settings" : project.empty() ? kPlainId : stc::project_file::app_id(project);
+    const std::string app_id = kind == WindowKind::Settings ? std::string(stc::kAppId) + ".settings" : project.empty() ? stc::kAppId : stc::project_file::app_id(project);
     auto *app = gtk_application_new(app_id.c_str(), flags);
     if (!project.empty()) g_object_set_data_full(G_OBJECT(app), "project", g_strdup(project.c_str()), g_free);
     if (!gone.empty()) g_object_set_data_full(G_OBJECT(app), "gone", g_strdup(gone.c_str()), g_free);

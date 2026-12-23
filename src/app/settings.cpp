@@ -262,6 +262,8 @@ format_timeout_ms=1000
 auto_complete=true
 # Show the arguments of a function while its call is typed.
 show_signatures=true
+# Underline the name at the caret wherever else it is used.
+underline_names=true
 # ty and Ruff installed in a project's .venv: ask runs them once you allow
 # that project (click the Python status), always runs them in every project.
 venv_tools=ask
@@ -471,6 +473,7 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.number("Python", "format_timeout_ms", python.format_timeout_ms, 50, 60000);
     in.flag("Python", "auto_complete", python.auto_complete);
     in.flag("Python", "show_signatures", python.show_signatures);
+    in.flag("Python", "underline_names", python.underline_names);
     in.choice("Python", "venv_tools", python.venv_tools, {"ask", "always"});
     in.text("Python", "ty_command", python.ty_command);
     in.text("Python", "ruff_command", python.ruff_command);

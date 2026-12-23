@@ -2,7 +2,7 @@
 #include "theme.hpp"
 
 #include <algorithm>
-#include <cstdlib>
+#include <cstdio>
 #include <utility>
 
 namespace stc {
@@ -44,13 +44,6 @@ std::string highlight(std::string_view text, const std::vector<uint16_t> &positi
         i += n;
     }
     if (open) out += "</span>";
-    return out;
-}
-
-std::string plain(std::string_view text) {
-    gchar *escaped = g_markup_escape_text(text.data(), static_cast<gssize>(text.size()));
-    std::string out = escaped;
-    g_free(escaped);
     return out;
 }
 
@@ -265,11 +258,15 @@ void Window::scroll_palette_to(int index) {
     palette_top = std::clamp(palette_top, 0, std::max(0, static_cast<int>(palette_markup.size()) - kVisible));
 }
 
+void Window::show_items(const std::string &hint) {
+    show_palette(PaletteMode::Items);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), hint.c_str());
+}
+
 void Window::show_palette(PaletteMode mode, const std::string &initial) {
     if (!palette) build_palette();
     if (gtk_widget_get_visible(palette)) hide_palette(false);
     palette_mode = mode;
-    palette_accepted = false;
     Group &g = current();
     palette_group = &g;
     palette_origin = g.active >= 0 ? g.tabs[g.active].buf.get() : nullptr;
@@ -286,8 +283,6 @@ void Window::show_palette(PaletteMode mode, const std::string &initial) {
             palette_items.push_back({c.title, keymap.label(c.id), [this, id] { run_command(id); }});
         }
         gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Run a command");
-    } else if (mode == PaletteMode::Items) {
-        // palette_items were filled by the caller.
     } else if (mode == PaletteMode::Goto) {
         collect_extras();
         goto_cache.clear();
@@ -297,7 +292,7 @@ void Window::show_palette(PaletteMode mode, const std::string &initial) {
         gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry),
             project_root.empty() ? "Go to an open or recent file  ·  name:line  ·  @symbol  ·  :line"
                                  : "Go to a file  ·  name:line  ·  @symbol  ·  :line");
-    } else {
+    } else if (mode == PaletteMode::Line) {
         gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Line number, or line:column");
     }
     gtk_widget_set_no_show_all(palette, false);
@@ -332,7 +327,6 @@ void Window::show_palette(PaletteMode mode, const std::string &initial) {
 
 void Window::hide_palette(bool accept) {
     if (!palette || !gtk_widget_get_visible(palette) || palette_hiding) return;
-    palette_accepted = accept;
     palette_hiding = true;
     gtk_widget_hide(palette);
     palette_hiding = false;
@@ -398,7 +392,7 @@ void Window::filter_palette() {
     set_rows(palette_shown.size(), [&](size_t i, std::string &title, std::string &hint) {
         const auto &item = palette_items[palette_shown[i]];
         title = highlight(item.title, fuzzy_positions(q, item.title), 0);
-        hint = plain(item.hint);
+        hint = escape_markup(item.hint);
     });
     show_item_place();
 }
@@ -502,7 +496,7 @@ void Window::filter_goto() {
         goto_pending.clear();
         auto r = rank_files(q, files.get(), goto_extras, kRows, base ? &base->matched : nullptr, nullptr, 0,
                             work > 8192 ? 4 : 1);
-        goto_cache.push_front({q.text, version, goto_extras.size(), std::move(r.top), std::move(r.matched)});
+        goto_cache.push_front({q.text, version, std::move(r.top), std::move(r.matched)});
         if (goto_cache.size() > kCached) goto_cache.pop_back();
         show_goto(goto_cache.front());
         return;
@@ -529,7 +523,7 @@ void Window::filter_goto() {
         if (closed || generation != *goto_generation || job->result.cancelled) return;
         goto_pending.clear();
         if (!palette || !gtk_widget_get_visible(palette) || palette_mode != PaletteMode::Goto) return;
-        goto_cache.push_front({job->q.text, version, job->extras.size(), std::move(job->result.top),
+        goto_cache.push_front({job->q.text, version, std::move(job->result.top),
                                std::move(job->result.matched)});
         if (goto_cache.size() > kCached) goto_cache.pop_back();
         show_goto(goto_cache.front());
@@ -652,7 +646,7 @@ void Window::filter_symbols(const std::string &query) {
     set_rows(palette_shown.size(), [&](size_t i, std::string &title, std::string &hint) {
         const auto &item = symbol_items[palette_shown[i]];
         title = highlight(item.title, fuzzy_positions(q, item.title), 0);
-        hint = plain(item.hint);
+        hint = escape_markup(item.hint);
     });
     move_palette(0);
 }

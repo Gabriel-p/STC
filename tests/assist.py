@@ -161,7 +161,60 @@ def with_ty(v, home):
     print("with_ty: arguments by place and by name, and a method's type")
 
 
-TESTS = [arguments, details, words, with_ty]
+def names(v, home):
+    """The name at the caret is underlined where it is used, as the server says or else in the code alone."""
+    code = home / "n.py"
+    text = "orbit = 1\nprint(orbit)\n# orbit\nword = 'orbit'\nonce = 2\norbit = 3  # elsewhere\n"
+    code.write_text(text)
+
+    def marks(app, since):
+        return re.findall(r"^name marks (.*)$", app.text()[since:], re.M)
+
+    for server in (True, False):
+        python_settings(home, type_checker="pyright" if server else "none", pyright_command=FAKE, ruff="false")
+        with start(v, home, [code], "n.py", fresh=True) as app:
+            if server:
+                app.wait("lsp Pyright ready", timeout=10)
+            app.wait("start guard cleared")
+            wanted = "orbit: 4 by type" if server else "orbit: 3"
+            v.key("Right")
+            app.wait(f"name marks {wanted}")
+            # Another use of the name has the same marks, which stay.
+            since = len(app.text())
+            v.key("Down")
+            v.key(CTRL, "Right")
+            v.key("Right")
+            sleep(0.4)
+            v.key("Right")
+            sleep(0.4)
+            assert marks(app, since)[-1:] in ([], [wanted]), app.text()[since:]
+            # A comment, a string and a keyword have no names.
+            v.key(CTRL, "Home")
+            v.key("Down")
+            v.key("Down")
+            v.key("End")
+            sleep(0.4)
+            since = len(app.text())
+            v.key("Down")
+            v.key("End")
+            v.key("Left")
+            v.key("Left")
+            sleep(0.4)
+            assert not marks(app, since), app.text()[since:]
+            # Typing takes the marks away, and they return once it stops.
+            v.key(CTRL, "End")
+            type_text(v, "orbit")
+            app.wait("name marks orbit: " + ("5 by type" if server else "4"))
+    python_settings(home, type_checker="none", ruff="false", underline_names="false")
+    with start(v, home, [code], "n.py", fresh=True) as app:
+        app.wait("start guard cleared")
+        v.key("Right")
+        sleep(0.5)
+        assert not marks(app, 0), app.text()
+    print("names: by the server and by the text, not in comments or strings, and not with the setting off")
+
+
+TESTS = [arguments, details, words, names, with_ty]
 
 
 def run():

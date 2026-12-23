@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <thread>
 #include <utility>
 
 namespace stc {
@@ -586,12 +587,21 @@ void Window::revert(const BufferPtr &b) {
     auto job = std::make_shared<LoadJob>();
     job->file = b->path;
     job->loader = make_loader(Stamp::of(b->path).size);
+    if (!job->loader) return message("The editor could not allocate a document.");
+    b->reloading = true;
     std::weak_ptr<Buffer> weak = b;
-    background([job] { job->run(); }, [this, job, weak] {
+    background([job] { job->run(); }, [this, job, weak, was = b->disk, revision = b->revision] {
         auto b = weak.lock();
         if (!b || closed) return;
+        b->reloading = false;
         if (!job->error.empty()) {
             message(b->name() + ": " + job->error);
+            return;
+        }
+        if (b->saving || !b->disk.same(was)) return;  // Saved meanwhile.
+        if (b->revision != revision) {
+            b->conflict = true;
+            message(b->name() + " was edited while it reloaded. Your edits are kept; saving will ask first.");
             return;
         }
         for (auto &g : groups)
@@ -648,14 +658,13 @@ void Window::check_disk() {
     if (closed || dialog_open) return;
     settings_changed_outside();
     for (auto b : std::vector<BufferPtr>(buffers)) {
-        if (!b->ready || b->path.empty() || b->saving || !b->disk.exists) continue;
+        if (!b->ready || b->path.empty() || b->saving || b->reloading || !b->disk.exists) continue;
         const Stamp now = Stamp::of(b->path);
         if (now.same(b->disk)) continue;
         if (!now.exists) {
             if (!b->conflict) message(b->name() + " was deleted or moved on disk. Save to recreate it.");
             b->conflict = true;
         } else if (!b->dirty && !b->preview) {
-            b->disk = now;  // Avoid repeating the reload while it runs.
             revert(b);
         } else if (!b->conflict) {
             b->conflict = true;
@@ -751,10 +760,7 @@ void Window::finish_quit() {
     if (dialog_open) std::_Exit(0);  // Everything is on disk; avoid tearing down a nested loop.
     closed = true;
     // Language servers and their callbacks go before the widgets they update.
-    for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer,
-                          &latex_idle, &inverse_timer, &spell_timer, &latex_settle_timer, &search_timer, &search_idle,
-                          &slot_leave, &slant_timer, &hover_watch, &line_scan_timer, &word_idle, &highlight_timer, &preview_timer, &changes_timer, &branch_timer, &monitor_timer, &ruff_timer, &tree_timer, &rescan_timer, &follow_timer, &settings_timer, &settings_watch_timer, &editors_timer, &message_timer, &marks_timer, &open_files_timer, &alert_timer, &signature_timer, &detail_timer})
-        if (*source) g_source_remove(std::exchange(*source, 0));
+    stop_timers();
     if (file_search) {
         // Results must not reach the widgets destroyed below.
         file_search->cancel();

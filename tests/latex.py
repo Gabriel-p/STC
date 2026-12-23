@@ -446,6 +446,22 @@ def snippets_and_navigation(v, home):
         v.key(CTRL, "q")
 
 
+def problems_without_panel(v, home):
+    """F6 goes to a warning of a good build, whose output was never shown."""
+    proj = home / "quiet"
+    proj.mkdir(exist_ok=True)
+    main = proj / "main.tex"
+    main.write_text("\\documentclass{article}\n\\begin{document}\nSee \\ref{nowhere}.\n\\end{document}\n")
+    latex_settings(home, "view_after_build=false\nbuild_panel=never\n")
+    with start(v, home, [proj, main], "main.tex", fresh=True) as app:
+        v.key(CTRL, "b")
+        app.wait("latex build done", timeout=60)
+        assert "latex panel shown" not in app.text()
+        v.key("F6")
+        app.wait(f"latex jump {main}:3")
+        v.key(CTRL, "q")
+
+
 def queued_build(v, home):
     """Ctrl+B during a build saves then; the rerun builds that text, not later typing."""
     proj = home / "queued"
@@ -487,6 +503,7 @@ def run():
             missing_tools,
             ambiguous_roots,
             failed_bibliography,
+            problems_without_panel,
             snippets_and_navigation,
             queued_build,
         ]

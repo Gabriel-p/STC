@@ -4,11 +4,10 @@
 //
 // It draws no text. Each run of characters that share a style becomes a
 // small bar in that style's colour, read from the editor's own style bytes,
-// over the selection and under the marks of the selected word, find
-// highlights and diagnostics,
-// so drawing the whole overview takes about a millisecond and needs no
-// second Scintilla view, font or layout. A new document is attached after the
-// frame that shows the editor's text, and large files get none.
+// over the selection and under the marks of the selected word, find highlights
+// and diagnostics. Drawing the whole overview takes about a millisecond and
+// needs no second Scintilla view, font or layout. A new document is attached
+// after the frame that shows the editor's text, and large files get none.
 #include "app/window.hpp"
 #include "theme.hpp"
 
@@ -280,7 +279,7 @@ void Window::build_minimap(Group &g) {
         if (!live(*gr)) return true;
         if (gr->index != w->focus) w->focus_group(gr->index);
         // Outside the shade, the clicked line moves to the middle first.
-        if (ev->y < mm.shade_y || ev->y > mm.shade_y + mm.shade_h) w->minimap_scroll_to(*gr, ev->y, true);
+        if (ev->y < mm.shade_y || ev->y > mm.shade_y + mm.shade_h) w->minimap_scroll_to(*gr, ev->y);
         const Span s = measure(*gr);
         mm.dragging = true;
         mm.drag_y = ev->y;
@@ -341,7 +340,7 @@ void Window::build_minimap(Group &g) {
 void Window::minimap_follow(Group &g) {
     if (!g.map || !minimap_visible || g.map->narrow) return;
     Minimap &m = *g.map;
-    Buffer *want = g.shown && !g.shown->reduced && !g.shown->repl ? g.shown : nullptr;
+    Buffer *want = g.shown && !g.shown->reduced ? g.shown : nullptr;
     const Language lang = want && !force_plain ? want->lang : Language::Plain;
     if (m.buf == want && m.lang == lang && m.look_version == look_version) {
         minimap_sync(g);
@@ -380,7 +379,7 @@ void Window::minimap_attach(Group &g) {
     Minimap &m = *g.map;
     if (!minimap_visible || m.narrow) return;
     const gint64 began = g_get_monotonic_time();
-    Buffer *want = g.shown && !g.shown->reduced && !g.shown->repl ? g.shown : nullptr;
+    Buffer *want = g.shown && !g.shown->reduced ? g.shown : nullptr;
     m.buf = want;
     m.top = -1;
     m.selected_first = m.selected_last = -1;  // The whole overview is drawn again.
@@ -483,12 +482,8 @@ void Window::minimap_selection(Group &g) {
     m.selected_last = hi;
 }
 
-void Window::minimap_scroll_to(Group &g, double y, bool center) {
-    Minimap &m = *g.map;
-    const Span s = measure(g);
-    double line = double(std::max<sptr_t>(0, m.top)) + y / kLine;
-    if (center) line -= double(s.lines) / 2;
-    scroll_main(g, line);
+void Window::minimap_scroll_to(Group &g, double y) {
+    scroll_main(g, double(std::max<sptr_t>(0, g.map->top)) + y / kLine - double(measure(g).lines) / 2);
 }
 
 void Window::show_minimaps(bool visible) {
