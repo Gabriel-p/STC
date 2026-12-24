@@ -149,6 +149,7 @@ With a project open, builds before 0.6.1 hide the side bar, so the compared pixe
 
 ```sh
 python3 tests/brackets.py                   # Or name tests: python3 tests/brackets.py python latex
+python3 tests/hardwrap.py
 python3 tests/encodings.py
 python3 tests/tables.py
 python3 tests/settings.py
@@ -158,7 +159,7 @@ python3 tests/spelling.py
 python3 tests/branch.py
 ```
 
-`tests/brackets.py` types brackets and quotes in Python, LaTeX, Markdown and plain text, with selections, two carets, undo, paste, Backspace and Enter, and compares what is saved. `highlight` checks which pair is underlined. `tests/encodings.py` edits files in Windows-1252, ISO-8859-2 and UTF-16 and compares their bytes, saves a character that the encoding lacks, recovers unsaved text after SIGKILL, searches a project of mixed encodings and edits a 165 MiB file. In `tests/python.py`, `hover_paint` keeps the definition card open while diagnostics arrive, which crashed 0.6.9.
+`tests/brackets.py` types brackets and quotes in Python, LaTeX, Markdown and plain text, with selections, two carets, undo, paste, Backspace and Enter, and compares what is saved. `highlight` checks which pair is underlined. `tests/hardwrap.py` turns Hard Wrap on with and without a selection, types past the ruler at the end and inside lines, with two carets, undo and after a restart, and compares what is saved. `tests/encodings.py` edits files in Windows-1252, ISO-8859-2 and UTF-16 and compares their bytes, saves a character that the encoding lacks, recovers unsaved text after SIGKILL, searches a project of mixed encodings and edits a 165 MiB file. In `tests/python.py`, `hover_paint` keeps the definition card open while diagnostics arrive, which crashed 0.6.9.
 
 `tests/tables.py` opens CSV and other tables, checks the colours of the columns on the screen and the names of the fields, lines columns up and back, runs SQL queries, and finds errors from the right-click menu. It needs `python3` with `sqlite3`.
 

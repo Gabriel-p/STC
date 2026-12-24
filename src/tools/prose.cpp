@@ -245,11 +245,11 @@ Mask rst(std::string_view text) {
 
 // Comments that tools read, and code that was commented out.
 bool is_code(std::string_view comment) {
+    if (for_tools(comment)) return true;
     comment.remove_prefix(std::min(comment.find_first_not_of('#'), comment.size()));
-    if (comment.starts_with("!") || comment.starts_with(":")) return true;
+    if (comment.starts_with(":")) return true;
     comment = trimmed(comment);
-    for (const char *tool : {"noqa", "type:", "pragma:", "fmt:", "ruff:", "pylint:", "isort:", "pyright:", "mypy:", "nosec", "-*-", "vim:",
-                             "%%", "In[", "import ", "from __", "def ", "class ", "return ", "print(", "elif ", "else:", "try:", "except:", "@", ">>>"})
+    for (const char *tool : {"import ", "from __", "def ", "class ", "return ", "print(", "elif ", "else:", "try:", "except:", "@", ">>>"})
         if (comment.starts_with(tool)) return true;
     if (comment.starts_with("from ") && comment.find(" import ") != std::string_view::npos) return true;
     for (const char *block : {"if ", "for ", "while ", "with ", "except "})
@@ -356,6 +356,15 @@ std::vector<Span> python(std::string_view text) {
 }
 
 }  // namespace
+
+bool for_tools(std::string_view comment) {
+    comment.remove_prefix(std::min(comment.find_first_not_of('#'), comment.size()));
+    if (comment.starts_with("!")) return true;
+    comment = trimmed(comment);
+    for (const char *tool : {"noqa", "type:", "pragma:", "fmt:", "ruff:", "pylint:", "isort:", "pyright:", "mypy:", "nosec", "-*-", "vim:", "%%", "In["})
+        if (comment.starts_with(tool)) return true;
+    return false;
+}
 
 void collect(std::string_view text, const std::vector<bool> &hidden, size_t base, std::vector<Span> &out) {
     const size_t n = text.size();

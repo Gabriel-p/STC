@@ -70,7 +70,15 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 Settings are in two files, as in Sublime Text. `settings-default.ini` holds every setting with its default value and explanation. `settings-user.ini` is yours and holds only what you want different: a line in it wins over the default for the same setting, and removing the line brings the default back. "Preferences: Settings", or `stc --settings`, opens both side by side in a window of their own, which all of STC shares; closing either file closes it, after asking about changes you have not saved. To change a setting, copy its line from the left to the right, under the same `[section]`, and save. Every open window follows at once. New versions can improve a default or add settings without touching your file.
 
-`[editor]` holds for every file. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[reStructuredText]`, `[CSV]` and `[Plain text]` can repeat any of the editor keys marked "per language" to override them for one language.
+**For one kind of file only.** `[editor]` holds for every file. The settings marked "per language" below can also be set for one kind of file, where they win over `[editor]`: write the same line under `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[reStructuredText]`, `[CSV]` or `[Plain text]`. This wraps long lines in LaTeX files only, and uses larger text in Markdown:
+
+```ini
+[LaTeX]
+word_wrap=true
+
+[Markdown]
+font_size=13
+```
 
 **Errors.** STC checks `settings-user.ini` as you type: a section or setting that does not exist, a value that is not allowed, an unknown command or key. It underlines the line, and F8 lists the errors. A file with errors cannot be saved. A window lists the lines and what is wrong with each, and the text stays in the tab for you to correct. If another program saved the file with errors, a window says so when STC starts, or when you come back to STC while it is running. Until you correct them, those lines have their defaults and the rest of the file is in force.
 
@@ -82,20 +90,20 @@ Settings are in two files, as in Sublime Text. `settings-default.ini` holds ever
 | `theme` | `Mariana` | Colours of the whole window: the name of a file in the [themes](#themes) folder, without `.ini`. "UI: Select Theme" and `toggle_theme` write it. |
 | `font_face` | `DejaVu Sans Mono` | Per language. Editor font. STC brings DejaVu Sans Mono with it, for its own windows only; any installed font name works. |
 | `font_size` | `11` | Per language. Points, 6–72. |
-| `ruler` | `88` | Per language. Column of the vertical guide, 0 for none. |
-| `tab_size` | `4` | Per language. 1–16. |
+| `ruler` | `88` | Per language. Column of the vertical guide, 0 for none. [Hard Wrap](GUIDE.md#long-lines) breaks lines there. |
+| `tab_size` | `4` | Per language. How many columns a tab and each level of indentation take, 1–16. |
 | `translate_tabs_to_spaces` | `true` | Per language. Tab inserts spaces. |
 | `detect_indentation` | `true` | Per language. Use the indentation the file already has. |
 | `auto_indent` | `true` | Per language. New lines keep the indentation. |
-| `word_wrap` | `false` | Per language. Soft wrap. Alt+Z toggles it for one tab. |
+| `word_wrap` | `false` | Per language. Show lines longer than the window in several rows, without changing the file. For files as they are opened; Alt+Z toggles it for one tab. |
 | `highlight_line` | `true` | Per language. Shade the caret's line. |
-| `indent_guides` | `true` | Per language. |
-| `line_numbers` | `true` | Per language. |
-| `scroll_past_end` | `true` | Per language. |
+| `indent_guides` | `true` | Per language. Thin vertical lines at each level of indentation. |
+| `line_numbers` | `true` | Per language. Number the lines at the left. |
+| `scroll_past_end` | `true` | Per language. Scroll on until the last line is at the top of the window. |
 | `auto_match_enabled` | `true` | Per language. Close brackets and quotes as they are typed, step over the closing one and put the pair around a selection. |
 | `match_brackets` | `true` | Per language. Underline the bracket beside the caret and its partner, or else the closest pair around the caret. |
-| `trim_trailing_white_space_on_save` | `false` | Per language. |
-| `ensure_newline_at_eof_on_save` | `false` | Per language. |
+| `trim_trailing_white_space_on_save` | `false` | Per language. Remove the blanks at the end of every line when saving. |
+| `ensure_newline_at_eof_on_save` | `false` | Per language. End the last line with a line end when saving, if it has none. |
 | `spell_check` | `true` | Per language. Underline misspelled words and count them at the bottom. See [Spelling](#spelling) for what is checked. |
 | `dictionaries` | `en_US;es_ES` | Per language. The dictionaries, separated by semicolons. A word is right if one of them has it. |
 | `added_words` | | Words that are right for every dictionary, separated by semicolons. "Add … to Dictionary" writes them. |
@@ -158,7 +166,7 @@ The gear button at the bottom left, or F10, opens the menu, with the commands by
 | Files of no folder | Listed above the folders, under the number of their pane, with a dot for unsaved changes. A click shows the tab, a middle click closes it and a right click has the tab's menu. They take at most two fifths of the side bar. | |
 | Project folders | "Project: Add Folder to Project…" or the + above the folders puts more of them in the side bar, as in Sublime Text; dropping a folder on the window does the same. Go to File and Find in Files cover all of them, and their files are listed under the folder's name. Right-click an added folder to take it out, which leaves the disk as it is. "File: Open Folder…" starts over with one folder. | `add_folder`, `open_folder`, `close_folder` |
 | Processor, memory and disk use | Shown at the foot of the side bar for the whole computer, read every two seconds. The disk is the one with the project, or the home folder without one: used and total space, read every half minute. The bars turn orange at 80% and red at 95%. | `toggle_monitor` |
-| Terminal | Hidden. Below the editors, in tabs, with the shell that `$SHELL` names and the last 10,000 lines of each. | `show_terminal` (Ctrl+\`), `new_terminal`, `open_terminal_here`; the button beside the gear |
+| Terminal | Hidden. Below the editors, in tabs, with the shell that `$SHELL` names and the last 10,000 lines of each. | `show_terminal` (Ctrl+T or Ctrl+\`), `new_terminal`, `open_terminal_here`; the button beside the gear |
 | Messages | Hidden. In the terminal's place: the last 1,000 messages of this window, until it closes. | `show_messages`, or a click on a message at the bottom |
 | Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
 | Minimap | Shown, beside the text of each pane at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results and REPL tabs have one too; large files have none. | `toggle_minimap` |
@@ -362,6 +370,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `lower_case` | Edit: Convert to Lower Case | `ctrl+k ctrl+l` |
 | `insert_breakpoint` | Python: Insert breakpoint() | `ctrl+shift+b` |
 | `trim_whitespace` | Edit: Trim Trailing White Space |  |
+| `toggle_hard_wrap` | Edit: Toggle Hard Wrap |  |
 | `find` | Find: Find… | `ctrl+f` |
 | `replace` | Find: Replace… | `ctrl+h` |
 | `find_next` | Find: Next | `f3` |
@@ -388,7 +397,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `select_theme` | UI: Select Theme |  |
 | `edit_theme` | UI: Edit Theme |  |
 | `toggle_theme` | UI: Switch between Dark and Light Theme |  |
-| `show_terminal` | View: Show Terminal | `ctrl+``, `ctrl+dead_grave` |
+| `show_terminal` | View: Show Terminal | `ctrl+t`, `ctrl+``, `ctrl+dead_grave` |
 | `new_terminal` | View: New Terminal |  |
 | `open_terminal_here` | File: Open Terminal Here |  |
 | `forget_terminal_commands` | Terminal: Forget Remembered Commands |  |

@@ -23,6 +23,7 @@
 #include "tools/json.hpp"
 #include "tools/lsp.hpp"
 #include "tools/pydef.hpp"
+#include "tools/hardwrap.hpp"
 #include "tools/prose.hpp"
 #include "tools/remember.hpp"
 #include "tools/repl_text.hpp"
@@ -1960,6 +1961,189 @@ void test_count() {
     }
 }
 
+void test_hard_wrap() {
+    using hardwrap::Kind;
+    // Every line of the text, at column 20 unless told otherwise.
+    auto check = [](std::string text, Kind kind, const std::string &want, int limit = 20) {
+        const std::string given = text;
+        const auto found = hardwrap::breaks(text, {{0, text.size()}}, kind, limit, 4);
+        for (auto it = found.rbegin(); it != found.rend(); ++it) text.replace(it->from, it->to - it->from, "\n" + it->prefix);
+        if (text == want) return;
+        std::fprintf(stderr, "hard wrap of:\n%s\ngave:\n%s\nnot:\n%s\n", given.c_str(), text.c_str(), want.c_str());
+        ++failures;
+    };
+    auto same = [&](const std::string &text, Kind kind, int limit = 20) { check(text, kind, text, limit); };
+    CHECK(hardwrap::columns("a\tb", 4) == 5 && hardwrap::columns("\xc3\xb1\xe4\xb8\xad", 4) == 3 && hardwrap::columns("e\xcc\x81\xff", 4) == 2);
+    CHECK(hardwrap::breaks("one two", {{0, 7}}, Kind::Plain, 0, 4).empty() && hardwrap::breaks("one two", {}, Kind::Plain, 3, 4).empty());
+
+    // Exactly at the ruler, one past it, and the short line below left alone.
+    same("aaaa bbbb cccc ddddd\nshort\n", Kind::Plain);
+    check("aaaa bbbb cccc dddddd\nshort\n", Kind::Plain, "aaaa bbbb cccc\ndddddd\nshort\n");
+    check("  aaaa bbbb cccc dddd  eeee ffff gggg hhhh", Kind::Plain, "  aaaa bbbb cccc\n  dddd  eeee ffff\n  gggg hhhh");
+    same("aaaa bbbb cccc ddddd   ", Kind::Plain);  // Blanks at the end do not count.
+    // Words longer than the limit stay whole.
+    same("http://example.org/a/very/long/address", Kind::Plain);
+    check("see http://example.org/a/very/long/address now", Kind::Plain, "see\nhttp://example.org/a/very/long/address\nnow");
+    check("ñandú ñandú ñandú ña ñandú", Kind::Plain, "ñandú ñandú ñandú ña\nñandú");
+    check("\taaaa bbbb cccc dddd", Kind::Plain, "\taaaa bbbb cccc\n\tdddd");
+    // Lists, quotations and comments. No line begins like an item by accident.
+    check("- aaaa bbbb cccc dddd eeee", Kind::Plain, "- aaaa bbbb cccc\n  dddd eeee");
+    check("aaaa bbbb cccc ddd - eeee", Kind::Plain, "aaaa bbbb cccc ddd -\neeee");
+    check("aaaa bbbb cccc dddd - eeee", Kind::Plain, "aaaa bbbb cccc\ndddd - eeee");
+    check("aaaa bbbb cccc in 12. Dddd", Kind::Plain, "aaaa bbbb cccc\nin 12. Dddd");
+    check("# aaaa bbbb cccc dddd eeee", Kind::Plain, "# aaaa bbbb cccc\n# dddd eeee");
+    check("aaaa bbbb cccc dddd eeee\r\nx y\r\n", Kind::Plain, "aaaa bbbb cccc dddd\neeee\r\nx y\r\n");
+    same("key = aaaa bbbb cccc dddd eeee", Kind::Ini);
+    check("; aaaa bbbb cccc dddd eeee", Kind::Ini, "; aaaa bbbb cccc\n; dddd eeee");
+
+    // Only the lines asked for.
+    {
+        const std::string text = "aaaa bbbb cccc\naaaa bbbb cccc\naaaa bbbb cccc";
+        const auto one = hardwrap::breaks(text, {{17, 18}}, Kind::Plain, 10, 4), two = hardwrap::breaks(text, {{0, 0}, {30, 44}}, Kind::Plain, 10, 4);
+        CHECK(one.size() == 1 && one[0].from == 24 && one[0].to == 25);
+        CHECK(two.size() == 2 && two[0].from == 9 && two[1].from == 39);
+    }
+
+    // Python: comments and docstrings, never code.
+    same("value = first + second + third + 'aa bb cc dd ee ff'\n", Kind::Python);
+    check("    # aaaa bbbb cccc dddd\n", Kind::Python, "    # aaaa bbbb cccc\n    # dddd\n");
+    check("#: aaaa bbbb cccc dddd\n", Kind::Python, "#: aaaa bbbb cccc\n#: dddd\n");
+    check("x = 1  # aaaa bbbb cccc\n", Kind::Python, "x = 1  # aaaa bbbb\n# cccc\n");
+    same("a_long_name = another_one  # aaaa bbbb\n", Kind::Python);
+    same("# type: ignore[one, two, three]\n#!/usr/bin/env python3 -s -u\n# aaaa bbbb cccc dddd  # noqa: E501\n", Kind::Python);
+    check(R"(def f():
+    """Aaaa bbbb cccc dddd.
+
+    Eeee ffff gggg hhhh
+    """
+    x = '''aaaa bbbb cccc dddd eeee'''
+)", Kind::Python, R"(def f():
+    """Aaaa bbbb
+    cccc dddd.
+
+    Eeee ffff gggg
+    hhhh
+    """
+    x = '''aaaa bbbb cccc dddd eeee'''
+)");
+    same("def f():\n    'aaaa bbbb cccc dddd eeee'\n", Kind::Python);  // One quote ends with its line.
+    same("x = \\\n    '''aaaa bbbb cccc dddd'''\nf(\n    '''aaaa bbbb cccc dddd''')\n", Kind::Python);
+    same("'''aaaa bbbb cccc dddd'''  # noqa\n", Kind::Python);
+    same("x = '''\n# aaaa bbbb cccc dddd\n'''\n", Kind::Python);
+    check(R"("""A.
+
+Args:
+    aaaa: bbbb cccc dddd
+        eeee ffff gggg hhhh
+    b: c
+
+Aaaa bbbb cccc: dddd
+""")", Kind::Python, R"("""A.
+
+Args:
+    aaaa: bbbb cccc
+        dddd
+        eeee ffff
+        gggg hhhh
+    b: c
+
+Aaaa bbbb cccc: dddd
+""")");
+    same(R"("""A.
+
+>>> aaaa(bbbb, cccc, dddd)
+[1, 2, 3, 4, 5, 6, 7, 8]
+
+B::
+
+    aaaa bbbb cccc dddd eeee
+""")", Kind::Python);
+    check("'''A.\n\n:param x: aaaa bbbb\n'''\n", Kind::Python, "'''A.\n\n:param x: aaaa\n    bbbb\n'''\n", 15);
+    // While the text is still being written.
+    check("# aaaa bbbb cccc dddd", Kind::Python, "# aaaa bbbb cccc\n# dddd");
+    check("'''aaaa bbbb cccc dddd", Kind::Python, "'''aaaa bbbb cccc\ndddd");
+
+    // LaTeX.
+    check("% aaaa bbbb cccc dddd\naaaa bbbb % cccc dddd\naaaa bbbb cccc dddd % ee\n", Kind::LaTeX,
+          "% aaaa bbbb cccc\n% dddd\naaaa bbbb % cccc\n% dddd\naaaa bbbb cccc dddd\n% ee\n");
+    check("aaaa 100\\% bbbb cccc dddd", Kind::LaTeX, "aaaa 100\\% bbbb cccc\ndddd");
+    check("aaaa bbbb \\verb|cc dd ee ff| gg", Kind::LaTeX, "aaaa bbbb\n\\verb|cc dd ee ff|\ngg");
+    check("aaaa bbbb cccc eee.\\ dddd", Kind::LaTeX, "aaaa bbbb cccc\neee.\\ dddd");
+    same("\\begin{verbatim}\naaaa bbbb cccc dddd eeee\n\\end{verbatim}\n% !TEX program = xelatex -x\n", Kind::LaTeX);
+    check("aaaa bbbb cccc dddd - eeee", Kind::LaTeX, "aaaa bbbb cccc dddd\n- eeee");
+    check("  title = {Aaaa bbbb cccc},", Kind::BibTeX, "  title = {Aaaa bbbb\n  cccc},");
+
+    // Markdown and reStructuredText.
+    same(R"(---
+title: aaaa bbbb cccc dddd
+---
+# Aaaa bbbb cccc dddd
+
+```
+aaaa bbbb cccc dddd eeee
+```
+
+    aaaa bbbb cccc dddd eeee
+
+a | b
+--|--
+aaaa bbbb cccc | dddd eeee
+
+[ref]: http://zz.yy "aaaa bbbb"
+)", Kind::Markdown);
+    check("> aaaa bbbb cccc dddd\n\n1. aaaa bbbb cccc dddd\n\n   aaaa bbbb cccc dddd\n", Kind::Markdown,
+          "> aaaa bbbb cccc\n> dddd\n\n1. aaaa bbbb cccc\n   dddd\n\n   aaaa bbbb cccc\n   dddd\n");
+    same(R"(Aaaa bbbb cccc dddd eeee
+========================
+
+.. image:: aaaa bbbb cccc dddd
+
+.. code-block:: python
+
+   aaaa bbbb cccc dddd eeee
+
+====  ====
+aaaa  bbbb cccc dddd eeee
+====  ====
+aaaa  bbbb cccc dddd eeee
+====  ====
+)", Kind::Rst);
+    check(R"(.. note:: aaaa bbbb cccc dddd
+
+Aaaa bbbb::
+
+   aaaa bbbb cccc dddd eeee
+
+aaaa bbbb cccc dddd eeee
+)", Kind::Rst, R"(.. note:: aaaa bbbb
+   cccc dddd
+
+Aaaa bbbb::
+
+   aaaa bbbb cccc dddd eeee
+
+aaaa bbbb cccc dddd
+eeee
+)");
+    same("-   \n", Kind::Rst);
+
+    // Any text: the breaks are blanks, in order and between words.
+    const char *const pieces[] = {" ", " ", "  ", "\n", "\r\n", "\t", "aaa", "bb", "#", "%", "\"\"\"", "'", "\\", "- ", "::", "|", "```", ">", "(", ")", "\xff", "ñ", "1. ", "=="};
+    for (unsigned seed = 1; seed < 400; ++seed) {
+        std::string text;
+        unsigned state = seed * 2654435761u;
+        for (int i = 0; i < 120; ++i) text += pieces[(state = state * 1103515245u + 12345u) / 65536 % std::size(pieces)];
+        for (Kind kind : {Kind::Plain, Kind::LaTeX, Kind::BibTeX, Kind::Ini, Kind::Markdown, Kind::Rst, Kind::Python}) {
+            size_t last = 0;
+            for (const auto &b : hardwrap::breaks(text, {{0, text.size() / 2}, {text.size() / 2 + 1, text.size()}}, kind, 12, 4)) {
+                CHECK(b.from >= last && b.to > b.from && b.to < text.size() &&
+                      text.substr(b.from, b.to - b.from).find_first_not_of(" \t") == std::string::npos);
+                last = b.to;
+            }
+        }
+    }
+}
+
 void test_remember(const fs::path &dir) {
     const auto keep = [](const char *c) { return CommandMemory::worth_keeping(c); };
     CHECK(keep("ls") && keep("git commit -m 'one; two'") && keep("echo \\\"x") && keep("find . -name '*.py' | wc -l"));
@@ -2005,6 +2189,7 @@ int main() {
     test_unselected();
     test_count();
     test_remember(dir);
+    test_hard_wrap();
     test_addresses();
     test_words();
     test_project_file(dir);

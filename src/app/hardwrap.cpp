@@ -1,0 +1,155 @@
+// Hard Wrap: breaking lines at the ruler, those selected when it is turned on
+// for a tab and then the one being typed.
+#include "app/window.hpp"
+#include "tools/hardwrap.hpp"
+
+#include <SciLexer.h>
+#include <algorithm>
+
+namespace stc {
+namespace {
+hardwrap::Kind kind_of(Language lang) {
+    using hardwrap::Kind;
+    switch (lang) {
+    case Language::Python: return Kind::Python;
+    case Language::LaTeX: return Kind::LaTeX;
+    case Language::BibTeX: return Kind::BibTeX;
+    case Language::Ini: return Kind::Ini;
+    case Language::Markdown: return Kind::Markdown;
+    case Language::Rst: return Kind::Rst;
+    default: return Kind::Plain;
+    }
+}
+
+std::string line_text(const Editor &e, sptr_t line) {
+    return e.range(e.send(SCI_POSITIONFROMLINE, line), e.send(SCI_GETLINEENDPOSITION, line));
+}
+
+// Whether a line of Python is code only, as its colours tell. Reading the whole
+// text for that would be felt in a large file, at every key.
+bool only_code(const Editor &e, sptr_t line, const std::string &text) {
+    const sptr_t start = e.send(SCI_POSITIONFROMLINE, line);
+    if (text.find_first_of("#\"'") != std::string::npos || e.send(SCI_GETENDSTYLED) <= start) return false;
+    const sptr_t style = e.send(SCI_GETSTYLEAT, start);
+    return style != SCE_P_TRIPLE && style != SCE_P_TRIPLEDOUBLE && style != SCE_P_FTRIPLE && style != SCE_P_FTRIPLEDOUBLE;
+}
+
+// Breaks the lines from the first to the last of each pair, which are in order
+// and apart. Gives the blanks that were at each break and the length of what
+// begins the new line. Blanks before a caret in `typed` stay, as what comes
+// next belongs after them.
+std::vector<Buffer::Rest> break_lines(Editor &e, Language lang, int limit, const std::vector<std::pair<sptr_t, sptr_t>> &lines,
+                                      const std::vector<sptr_t> &typed = {}) {
+    std::vector<hardwrap::Range> ranges;
+    for (const auto &[first, last] : lines)
+        ranges.push_back({static_cast<size_t>(e.send(SCI_POSITIONFROMLINE, first)), static_cast<size_t>(e.send(SCI_GETLINEENDPOSITION, last))});
+    // What a line is may depend on the one below it, such as the rule of a title.
+    const sptr_t below = std::min(lines.back().second + 1, e.send(SCI_GETLINECOUNT) - 1);
+    auto found = hardwrap::breaks(e.text_head(e.send(SCI_GETLINEENDPOSITION, below)), ranges, kind_of(lang), limit,
+                                        static_cast<int>(e.send(SCI_GETTABWIDTH)));
+    std::vector<Buffer::Rest> out;
+    if (found.empty()) return out;
+    for (auto &b : found)
+        for (const sptr_t caret : typed)
+            if (static_cast<size_t>(caret) > b.from && static_cast<size_t>(caret) <= b.to) b.from = static_cast<size_t>(caret);
+    const sptr_t eol = e.send(SCI_GETEOLMODE);
+    const std::string end = eol == SC_EOL_CRLF ? "\r\n" : eol == SC_EOL_CR ? "\r" : "\n";
+    e.send(SCI_BEGINUNDOACTION);
+    for (const auto &b : found) out.push_back({"", e.range(static_cast<sptr_t>(b.from), static_cast<sptr_t>(b.to)), b.prefix.size()});
+    for (auto it = found.rbegin(); it != found.rend(); ++it) {
+        const std::string text = end + it->prefix;
+        e.send(SCI_SETTARGETRANGE, it->from, static_cast<sptr_t>(it->to));
+        e.send(SCI_REPLACETARGET, text.size(), text);
+    }
+    e.send(SCI_ENDUNDOACTION);
+    return out;
+}
+}  // namespace
+
+void Window::toggle_hard_wrap() {
+    Group &g = current();
+    Buffer *b = g.shown;
+    if (!b || !b->ready) return;
+    if (b->hard_wrap) {
+        b->hard_wrap = false;
+        schedule_session();
+        return message("Hard wrap off");
+    }
+    Editor &e = g.view->edit;
+    const int limit = settings.get(b->lang).look.ruler;
+    if (b->repl || b->results || b->preview || e.send(SCI_GETREADONLY)) return message("Hard wrap is for files that can be edited.");
+    if (b->reduced) return message("Hard wrap is off for large files.");
+    if (b->lang == Language::Csv) return message("The lines of a table cannot be broken.");
+    if (limit <= 0) return message("Hard wrap breaks lines at the ruler, which is off for this file. The setting ruler gives its column.");
+    b->hard_wrap = true;
+    schedule_session();
+
+    std::vector<std::pair<sptr_t, sptr_t>> lines;
+    for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i) {
+        const sptr_t from = e.send(SCI_GETSELECTIONNSTART, i), to = e.send(SCI_GETSELECTIONNEND, i);
+        if (from == to) continue;
+        const sptr_t first = e.line_of(from);
+        sptr_t last = e.line_of(to);
+        if (last > first && e.send(SCI_POSITIONFROMLINE, last) == to) --last;  // It has nothing of that line.
+        lines.emplace_back(first, last);
+    }
+    std::sort(lines.begin(), lines.end());
+    const size_t more = lines.empty() ? 0 : break_lines(e, b->lang, limit, lines).size();
+    const std::string on = "Hard wrap on at column " + std::to_string(limit);
+    if (lines.empty()) message(on);
+    else message(on + (more ? " · " + std::to_string(more) + (more == 1 ? " line more" : " lines more") : " · No line to break"));
+}
+
+// After each character, also in a line that was too long before it.
+void Window::hard_wrap_typed(Buffer *b, Editor &e, int ch) {
+    if (ch == '\n' || ch == '\r' || b->reduced || b->repl || b->lang == Language::Csv) return;
+    const int limit = settings.get(b->lang).look.ruler;
+    // A list of completions would lose its place.
+    if (limit <= 0 || e.send(SCI_AUTOCACTIVE) || e.send(SCI_SELECTIONISRECTANGLE)) return;
+    const int tab = static_cast<int>(e.send(SCI_GETTABWIDTH));
+    const bool blank = ch == ' ' || ch == '\t';
+    std::vector<std::pair<sptr_t, sptr_t>> lines;
+    std::vector<sptr_t> carets;
+    for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i) {
+        const sptr_t caret = e.send(SCI_GETSELECTIONNCARET, i), line = e.line_of(caret);
+        if (blank) carets.push_back(caret);
+        const std::string text = line_text(e, line);
+        if (hardwrap::columns(text, tab) <= static_cast<size_t>(limit)) continue;
+        if (b->lang != Language::Python || force_plain || !only_code(e, line, text)) lines.emplace_back(line, line);
+    }
+    if (lines.empty()) return;
+    std::sort(lines.begin(), lines.end());
+    lines.erase(std::unique(lines.begin(), lines.end()), lines.end());
+
+    // Text typed inside a line pushes one word after the other to the next.
+    // They go to the same line and not to one each: what an earlier break
+    // made of this line is put together before it is broken again.
+    const sptr_t line = lines.front().first;
+    const auto count = static_cast<sptr_t>(b->hard_rest.size());
+    bool ours = lines.size() == 1 && line == b->hard_line && line + count < e.send(SCI_GETLINECOUNT);
+    for (sptr_t i = 0; ours && i < count; ++i) ours = line_text(e, line + 1 + i) == b->hard_rest[static_cast<size_t>(i)].text;
+    e.send(SCI_BEGINUNDOACTION);
+    if (ours)
+        for (sptr_t i = count; i-- > 0;) {
+            const Buffer::Rest &r = b->hard_rest[static_cast<size_t>(i)];
+            e.send(SCI_SETTARGETRANGE, e.send(SCI_GETLINEENDPOSITION, line + i), e.send(SCI_POSITIONFROMLINE, line + i + 1) + static_cast<sptr_t>(r.prefix));
+            e.send(SCI_REPLACETARGET, r.blanks.size(), r.blanks);
+        }
+    auto made = break_lines(e, b->lang, limit, lines, carets);
+    e.send(SCI_ENDUNDOACTION);
+    b->hard_line = -1;
+    b->hard_rest.clear();
+    if (made.empty()) return;
+    if (lines.size() == 1) {
+        // Only what is below the caret, which may have gone to a later line.
+        b->hard_line = e.line_of(e.send(SCI_GETCURRENTPOS));
+        const auto above = std::clamp<sptr_t>(b->hard_line - line, 0, static_cast<sptr_t>(made.size()));
+        made.erase(made.begin(), made.begin() + above);
+        for (size_t i = 0; i < made.size(); ++i) made[i].text = line_text(e, b->hard_line + 1 + static_cast<sptr_t>(i));
+        b->hard_rest = std::move(made);
+    }
+    e.send(SCI_CHOOSECARETX);
+    e.send(SCI_SCROLLCARET);
+}
+
+}  // namespace stc

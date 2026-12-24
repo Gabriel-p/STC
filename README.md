@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.8.1-alpha](https://img.shields.io/badge/version-0.8.1--alpha-3f9c8f)
+![Version 0.8.2-alpha](https://img.shields.io/badge/version-0.8.2--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -46,6 +46,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 
 - **Multiple cursors, Go to File and a command palette**, on the keys Sublime Text users know.
 - **Brackets and quotes close as you type**, and the pair around the cursor is underlined.
+- **Hard Wrap** breaks long lines at the ruler as you type, in Python only comments and docstrings.
 - **Projects in a file of their own**, saved where you like, that bring back folders, tabs and panes. The last one opens with STC, and several can be open at once, each in its window.
 - **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
 - **A minimap** that marks the selection, search matches and problems.
@@ -97,7 +98,7 @@ The figures compare 95th percentiles. Both ran with clean profiles on a virtual 
 STC is built from source. On Ubuntu 24.04 and its relatives:
 
 ```sh
-sudo apt install build-essential cmake ninja-build pkg-config libgtk-3-dev curl patch
+sudo apt install git build-essential cmake ninja-build pkg-config libgtk-3-dev curl patch
 git clone https://github.com/Gabriel-p/STC.git
 cd STC
 ./install.sh
@@ -109,14 +110,18 @@ This downloads Scintilla and Lexilla, checks their checksums, builds STC and ins
 ~/.local/lib/stc/current/install.sh --uninstall  # Remove it, keeping your settings
 ```
 
-STC works without any of these, and picks them up when they are there:
+**What comes with STC:** the editing engine (Scintilla and Lexilla), the DejaVu Sans Mono font, English and Spanish dictionaries, the file icons and the themes. GTK 3 is the only library it cannot run without, and the first line above installs it.
+
+**What does not:** the programs and libraries below. STC works without any of them, uses those it finds, and never installs one without asking. Without one, only its feature is missing.
 
 | For | Install |
 | --- | --- |
-| Python types, linting and formatting | ty and Ruff: run "Python: Install ty and Ruff…" in STC, or `uv tool install ty` and `uv tool install ruff` |
+| Python types, linting and formatting | ty and Ruff. They need [uv](https://docs.astral.sh/uv/) or pipx (`sudo apt install pipx`); then run "Python: Install ty and Ruff…" in STC |
+| Running Python files, and SQL queries on tables | Python 3, which Ubuntu already has |
+| Marks on changed lines against git, and the branch | git, from the first line above |
 | Building LaTeX | TeX Live with `latexmk` |
 | Jumping between source and PDF | Okular or zathura |
-| The terminal | The VTE library, `libvte-2.91-0`, which Ubuntu's desktop already has |
+| The terminal | The VTE library, `libvte-2.91-0`, which Ubuntu's desktop already has. It uses your own shell: bash, zsh or another |
 | Spell checking | The Hunspell library, `libhunspell-1.7-0`, which most desktops already have. English and Spanish dictionaries come with STC. |
 
 Other distributions with GTK 3, CMake 3.20 and a C++20 compiler should work, but only Ubuntu 24.04-based x86-64 systems have been tested.

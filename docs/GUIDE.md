@@ -26,7 +26,7 @@ The gear button at the bottom left, or F10, opens the menu, which lists the comm
 
 ## Terminal
 
-Ctrl+\`, the button beside the gear, "View: Show Terminal" or the View menu shows a terminal below the editors, with your own shell. The first one starts in the project's folder that has the file being edited; without a project it starts in the file's folder, and without a file in the home folder. "Open Terminal Here" starts one in the folder of a file: it is in the right-click menu of files and folders in the side bar, of tabs and of the text. If a terminal is already waiting in that folder, it is shown instead. The + opens another one beside it, and each tab names the folder its shell is in and the program it runs.
+Ctrl+T or Ctrl+\`, the button beside the gear, "View: Show Terminal" or the View menu shows a terminal below the editors, with your own shell. The first one starts in the project's folder that has the file being edited; without a project it starts in the file's folder, and without a file in the home folder. "Open Terminal Here" starts one in the folder of a file: it is in the right-click menu of files and folders in the side bar, of tabs and of the text. If a terminal is already waiting in that folder, it is shown instead. The + opens another one beside it, and each tab names the folder its shell is in and the program it runs.
 
 While you type in it, the terminal gets every key, also Ctrl+P, Ctrl+W and Escape, except the ones that lead out: Ctrl+\` hides it, Ctrl+1…3 go to a pane, Ctrl+Shift+P opens the palette, and the zoom keys work. Ctrl+Shift+C and Ctrl+Shift+V copy and paste. A hidden terminal keeps running. STC asks before it quits or closes a tab where a program runs, and terminals do not come back after a restart. The colours and the font are those of the editor.
 
@@ -95,11 +95,23 @@ In a git repository, the bottom of the window shows the branch of the file being
 
 ## Settings and keys
 
-Preferences in the gear button's menu has the settings and the key bindings, and so do "Preferences: Settings" and "Preferences: Key Bindings" in the palette. As in Sublime Text they open in a window with two files: every setting with its default and explanation on the left, which is for reference, and your own `~/.config/stc/settings-user.ini` on the right, which needs only the lines you want different. It is applied when saved. Errors are underlined as you type, and a file with errors is not saved: a window says which lines are wrong and why. Keys that another command has are underlined too, but are saved: a message says which command loses them. The settings window closes with the last window of the editor. When another program left errors in the file, STC says so when it starts. The `settings.ini` of earlier versions gets the new name at the first start. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[reStructuredText]`, `[CSV]` and `[Plain text]` sections override the `[editor]` defaults. `[Python]` also sets the type checker, Ruff, format on save and the tool paths. `[LaTeX]` also sets the engine, the latexmk path, the PDF viewer, when the build panel opens and completion. In `[files]`, `exclude_patterns` hides more paths, `binary_patterns` keeps more paths out of Go to File and Find in Files, and `gitignore=false` stops STC from reading ignore files. Pattern lists are separated by semicolons and use `.gitignore` syntax. A line in `[keys]` such as `save=ctrl+s, ctrl+k ctrl+s` replaces that command's keys, and `save=` takes them away. Indentation is detected from the file unless `detect_indentation=false`.
+Preferences in the gear button's menu has the settings and the key bindings, and so do "Preferences: Settings" and "Preferences: Key Bindings" in the palette. As in Sublime Text they open in a window with two files: every setting with its default and explanation on the left, which is for reference, and your own `~/.config/stc/settings-user.ini` on the right, which needs only the lines you want different. It is applied when saved. Errors are underlined as you type, and a file with errors is not saved: a window says which lines are wrong and why. Keys that another command has are underlined too, but are saved: a message says which command loses them. The settings window closes with the last window of the editor. When another program left errors in the file, STC says so when it starts. The `settings.ini` of earlier versions gets the new name at the first start. `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[reStructuredText]`, `[CSV]` and `[Plain text]` sections hold settings for one kind of file only, over those of `[editor]`: `word_wrap=true` under `[LaTeX]` wraps long lines in LaTeX files and no others. `[Python]` also sets the type checker, Ruff, format on save and the tool paths. `[LaTeX]` also sets the engine, the latexmk path, the PDF viewer, when the build panel opens and completion. In `[files]`, `exclude_patterns` hides more paths, `binary_patterns` keeps more paths out of Go to File and Find in Files, and `gitignore=false` stops STC from reading ignore files. Pattern lists are separated by semicolons and use `.gitignore` syntax. A line in `[keys]` such as `save=ctrl+s, ctrl+k ctrl+s` replaces that command's keys, and `save=` takes them away. Indentation is detected from the file unless `detect_indentation=false`.
 
 ## Brackets and quotes
 
 Typing `(`, `[`, `{` or a quote adds its closing half when a space, the end of the line or another closing bracket follows. Typing the closing half steps over the one already there, Backspace between the two deletes both, and Enter between brackets puts the closing one on a line of its own. With text selected, the pair goes around it. Python has `"`, `'` and `"""`, also after a prefix such as `f`; LaTeX has `$`, and leaves `\{` alone; Markdown and reStructuredText have `"` and `` ` ``. The bracket beside the caret and its partner are underlined, or else the closest pair around the caret. In Python and LaTeX, brackets in comments and strings only match each other. `auto_match_enabled=false` and `match_brackets=false` turn these off, for every file or in one language's section.
+
+## Long lines
+
+**Word wrap** only shows a long line in several rows; the file stays as it is. Alt+Z, or View > Word Wrap, turns it on or off for one tab. `word_wrap=true` in the settings is for all files, or for one kind of file only: write it under `[LaTeX]`, `[Markdown]` and so on instead of `[editor]`. [Most settings of the editor](CONFIGURATION.md#settings) can be set that way.
+
+**Hard wrap** breaks the lines in the file, at the [ruler](CONFIGURATION.md#settings). Edit > Hard Wrap turns it on for one tab, which keeps it until you turn it off, also when STC reopens it. If text is selected at that moment, its long lines are broken at once, and one undo brings them back. From then on, a line that you type past the ruler goes on in the next one.
+
+- Only lines past the ruler are broken, between two words. Every other line stays as it is, so a short one can remain below a broken one.
+- In Python only comments and docstrings are broken, never code. Comments that tools read, such as `# noqa`, and examples with `>>>` stay whole.
+- The new line keeps the indentation, and repeats the `#` or `%` of a comment and the `>` of a quotation. Below a list item it is indented to the item's text.
+- These stay whole: titles, code and tables in Markdown and reStructuredText, `verbatim` and the like in LaTeX, and anything but comments in INI files.
+- Pasted text, and lines that were too long before, are not broken until you type in them, be it a space. To break them at once, turn Hard Wrap off, select the text and turn it on again.
 
 ## Encodings and large files
 
@@ -138,7 +150,7 @@ A query is what SQLite takes, and `SELECT` and `FROM t` may be left out: `name, 
 | Ctrl+K Ctrl+Alt+arrow / Ctrl+K Ctrl+Shift+arrow | Move the file to a new pane on that side / remove the pane on that side |
 | Ctrl+1…3 / Ctrl+Shift+1…3 | Focus a pane / move the tab to it |
 | Ctrl+F, Ctrl+H, F3, Ctrl+F3 | Find, replace, next match, find the word under the caret |
-| Ctrl+D, Ctrl+K Ctrl+D, Alt+F3 | Add next match, skip it, select all matches |
+| Ctrl+D, Ctrl+K Ctrl+D, Alt+F3 | Add next match, skip it, select all matches. Copying several selections puts each on a line of its own; pasted at as many carets, each gets its own part. |
 | Ctrl+Shift+L, Ctrl+Alt+Up/Down | Split the selection into lines, add a caret above or below |
 | Ctrl+/ or Ctrl+4 | Toggle line comments (`#` or `%`) |
 | Ctrl+Shift+D, Ctrl+Shift+K, Ctrl+Shift+Up/Down | Duplicate, delete or move lines |
@@ -147,7 +159,7 @@ A query is what SQLite takes, and `SELECT` and `FROM t` may be left out: `name, 
 | F5 / F4 | Save all files and run the Python file / open a Python prompt, each in a new tab |
 | Up, Down / Escape / Ctrl+L in a REPL tab | History / clear the input / clear the output |
 | Escape | Close the build panel |
-| Ctrl+\` | Show the terminal, go to it, or hide it from inside |
+| Ctrl+T or Ctrl+\` | Show the terminal, go to it, or hide it from inside |
 | Ctrl+Space, Ctrl+K Ctrl+I | Complete, show the type and documentation |
 | F12 / Shift+F12 | Go to definition, or a `\ref`/`\cite` key's label or entry / find references |
 | F8 / Shift+F8 | List problems / go to the next one |

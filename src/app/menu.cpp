@@ -213,6 +213,8 @@ void Window::build_menu() {
         m.item(edit, "Convert to Lower Case", "lower_case");
         m.item(edit, "Trim Trailing White Space", "trim_whitespace");
         m.item(edit, "Complete", "complete");
+        m.separator(edit);
+        m.check(edit, "Hard Wrap", "toggle_hard_wrap", [w = m.w] { const Buffer *b = w->current().shown; return b && b->hard_wrap; });
 
     });
     top("Selection", [](MenuBuilder &m, GtkWidget *selection) {
@@ -252,7 +254,7 @@ void Window::build_menu() {
         m.separator(view);
         m.layouts(m.submenu(view, "Layout"));
         m.separator(view);
-        m.item(view, "Word Wrap", "toggle_wrap");
+        m.check(view, "Word Wrap", "toggle_wrap", [w = m.w] { const Buffer *b = w->current().shown; return b && b->wrap; });
         m.item(view, "Zoom In", "zoom_in");
         m.item(view, "Zoom Out", "zoom_out");
         m.item(view, "Reset Zoom", "zoom_reset");

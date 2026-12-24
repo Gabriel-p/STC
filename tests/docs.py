@@ -2,7 +2,8 @@
 """Checks that CONFIGURATION.md matches the code.
 
 Every settings key in the template, every command and its default keys, and
-every environment variable STC reads must be documented. The README and the
+every environment variable STC reads must be documented, and every setting
+also in the template itself. The README and the
 changelog must name the version being built. With --write the
 command table is regenerated from the sources.
 """
@@ -48,6 +49,13 @@ def settings_keys():
     return [m for m in re.findall(r"^([a-z_]+)=", template, re.M)]
 
 
+def undescribed():
+    """Settings without a comment of their own above them."""
+    text = (ROOT / "src/app/settings.cpp").read_text()
+    lines = text.split('R"(', 1)[1].split(')"', 1)[0].split("\n")
+    return [l for above, l in zip(lines, lines[1:]) if re.match(r"[a-z_]+=", l) and not above.startswith("# ")]
+
+
 def main():
     doc = DOC.read_text()
     block = re.compile(re.escape(START) + r".*?" + re.escape(END), re.S)
@@ -80,6 +88,7 @@ def main():
         problems.append(f"README.md does not say {version} on its badge")
     if re.search(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text(), re.M).group(1) != version:
         problems.append(f"CHANGELOG.md does not begin with {version}")
+    problems += [f"settings-default.ini does not describe {line}" for line in undescribed()]
     if problems:
         raise SystemExit("\n".join(problems))
     print(f"CONFIGURATION.md matches: {len(commands())} commands, {len(settings_keys())} settings")

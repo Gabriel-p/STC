@@ -1,0 +1,221 @@
+"""Hard Wrap: lines broken at the ruler, those selected at once and others while typing.
+
+Run with `python3 tests/hardwrap.py [test ...]`. What is broken where is in the
+unit tests; these drive the window.
+"""
+
+import sys
+
+from editor import CTRL, clock, desktop, sleep
+from project import command
+from workflow import ALT, SHIFT, configure, start, type_text
+
+WORDS = "aaaa bbbb cccc dddd eeee ffff gggg hhhh"
+WRAPPED = "aaaa bbbb cccc dddd\neeee ffff gggg hhhh"
+
+
+def toggle(v, app, said):
+    count = app.text().count(f"message {said}")
+    command(v, "toggle hard wrap")
+    app.wait(f"message {said}", count=count + 1)
+
+
+def quotes(v):
+    for _ in range(3):
+        v.key("apostrophe")
+
+
+def quit_stc(v, app):
+    v.key(CTRL, "q")
+    app.process.wait(timeout=10)
+
+
+def typing(v, home):
+    """While typing at the end and inside a line, with undo, several carets and after a restart."""
+    configure(home, "ruler=20\n")
+    f = home / "a.txt"
+    f.write_text("")
+
+    def becomes(want):
+        app.save()
+        assert f.read_text() == want, (f.read_text(), want)
+
+    def again(text):
+        v.key(CTRL, "a")
+        v.key("Delete")
+        type_text(v, text)
+
+    with start(v, home, [f], "a.txt", fresh=True) as app:
+        type_text(v, WORDS)
+        becomes(WORDS)
+        toggle(v, app, "Hard wrap on at column 20\n")
+        becomes(WORDS)  # Nothing was selected.
+        again(WORDS + " ")
+        becomes(WRAPPED + " ")
+        # An item's lines are below its text.
+        again("- " + WORDS)
+        becomes("- aaaa bbbb cccc\n  dddd eeee ffff\n  gggg hhhh")
+        # Inside a line: the rest goes to the next one, the line after stays, and typing goes on where it was.
+        again("aaaa dddd eeee ffff\ngggg")
+        v.key("Up")
+        v.key("Home")
+        for _ in range(4):
+            v.key("Right")
+        type_text(v, " bbbb cc")
+        becomes("aaaa bbbb cc dddd\neeee ffff\ngggg")
+        type_text(v, "cccc ii")
+        becomes("aaaa bbbb cccccc ii\ndddd eeee ffff\ngggg")
+        # A sentence inside one that was broken before leaves one short line, not one for each word it pushes.
+        again("aaaa ffff gggg hhhh\niiii")
+        v.key("Up")
+        v.key("Home")
+        for _ in range(4):
+            v.key("Right")
+        type_text(v, " bbbb cccc dddd eeee")
+        becomes("aaaa bbbb cccc dddd\neeee ffff gggg hhhh\niiii")
+        # A line that was too long before: a space is enough, which stays before the caret, and so is a bracket.
+        for keys, want in ((["BackSpace", "space"], "aaaa bbbb cccc dddd\neeee ffff gggg hhhh"),
+                           (["Left"] * 20 + ["space"], "aaaa bbbb cccc dddd \neeee ffff gggg hhhh"),
+                           (["Left"] * 20 + ["space", "i"], "aaaa bbbb cccc dddd\ni eeee ffff gggg\nhhhh"),
+                           (["Home", "bracketleft"], "[aaaa bbbb cccc dddd\neeee ffff gggg hhhh")):
+            toggle(v, app, "Hard wrap off\n")
+            again(WORDS + (" " if keys[0] == "BackSpace" else ""))
+            toggle(v, app, "Hard wrap on at column 20\n")
+            for key in keys:
+                v.key(key)
+            app.save()
+            assert f.read_text().rstrip(" ") == want, (keys, f.read_text(), want)
+        # The break is undone before the letter that brought it.
+        again("aaaa bbbb cccc dddd e")
+        becomes("aaaa bbbb cccc dddd\ne")
+        v.key(CTRL, "z")
+        becomes("aaaa bbbb cccc dddd e")
+        type_text(v, "e")
+        becomes("aaaa bbbb cccc dddd\nee")
+        # Two carets.
+        again("aaaa bbbb cccc dddd\naaaa bbbb cccc dddd")
+        command(v, "add caret above")
+        type_text(v, " ee")
+        becomes("aaaa bbbb cccc dddd\nee\naaaa bbbb cccc dddd\nee")
+        again("")
+        quit_stc(v, app)
+    # Another file does not have it, this one still does.
+    (home / "b.txt").write_text("")
+    with start(v, home, [home / "b.txt"], "b.txt", name="next") as app:
+        type_text(v, WORDS)
+        app.save()
+        assert (home / "b.txt").read_text() == WORDS
+        v.key(ALT, "1")
+        sleep(0.3)
+        type_text(v, WORDS)
+        becomes(WRAPPED)
+        toggle(v, app, "Hard wrap off\n")
+        again(WORDS)
+        becomes(WORDS)
+    print("typing: at the end, inside, items, undo, carets and after a restart")
+
+
+def selection(v, home):
+    """What is selected when it is turned on, as one undo step."""
+    configure(home, "ruler=20\n")
+    f = home / "a.md"
+    text = f"# Title of {WORDS}\n\n{WORDS}\nshort\n\n```\n{WORDS}\n```\n\n{WORDS}\n"
+    f.write_text(text)
+    with start(v, home, [f], "a.md", fresh=True) as app:
+        v.key(CTRL, "a")
+        toggle(v, app, "Hard wrap on at column 20 · 2 lines more\n")
+        app.save()
+        assert f.read_text() == text.replace(f"\n\n{WORDS}", f"\n\n{WRAPPED}"), f.read_text()
+        v.key(CTRL, "z")
+        app.save()
+        assert f.read_text() == text
+        toggle(v, app, "Hard wrap off\n")
+        # Only the first paragraph, up to the start of the line below it.
+        v.key(CTRL, "Home")
+        v.key("Down")
+        v.key("Down")
+        v.key(SHIFT, "Down")
+        toggle(v, app, "Hard wrap on at column 20 · 1 line more\n")
+        app.save()
+        assert f.read_text() == text.replace(WORDS, WRAPPED).replace(f"Title of {WRAPPED}", f"Title of {WORDS}").replace(
+            f"```\n{WRAPPED}", f"```\n{WORDS}").replace(f"\n\n{WRAPPED}\n", f"\n\n{WORDS}\n").replace(
+            f"\n\n{WORDS}\nshort", f"\n\n{WRAPPED}\nshort"), f.read_text()
+    print("selection: the whole text, one paragraph, and undone at once")
+
+
+def python(v, home):
+    """Comments and docstrings, with the completions of code left alone."""
+    (home / ".config/stc").mkdir(parents=True, exist_ok=True)
+    (home / ".config/stc/settings-user.ini").write_text("[Python]\nruler=20\ntype_checker=none\nruff=false\nauto_match_enabled=false\n")
+    f = home / "a.py"
+    f.write_text("")
+    with start(v, home, [f], "a.py", fresh=True) as app:
+        toggle(v, app, "Hard wrap on at column 20\n")
+        type_text(v, "value = aaaa + bbbb + cccc + dddd\n    # aaaa bbbb cccc dddd eeee\n")
+        quotes(v)
+        type_text(v, "aaaa bbbb cccc dddd")
+        quotes(v)
+        app.save()
+        assert f.read_text() == ("value = aaaa + bbbb + cccc + dddd\n    # aaaa bbbb cccc\n    # dddd eeee\n"
+                                 "    '''aaaa bbbb\n    cccc dddd'''"), f.read_text()
+        # Below the first line of a docstring, where only its colour tells what it is.
+        v.key("Return")
+        for _ in range(3):
+            v.key("apostrophe")
+        type_text(v, "aa\nbbbb cccc dddd eeee ffff")
+        app.save()
+        assert f.read_text().endswith("\n    '''aa\n    bbbb cccc dddd\n    eeee ffff"), f.read_text()
+    print("python: comments and docstrings, not code")
+
+
+def refused(v, home):
+    """Without a ruler and in tables it says why it stays off."""
+    configure(home, "ruler=0\n")
+    (home / "a.txt").write_text("")
+    (home / "b.csv").write_text("a,b\n1,2\n")
+    with start(v, home, [home / "a.txt", home / "b.csv"], "b.csv", fresh=True) as app:
+        toggle(v, app, "The lines of a table cannot be broken.")
+        v.key(ALT, "1")
+        sleep(0.2)
+        toggle(v, app, "Hard wrap breaks lines at the ruler, which is off")
+        type_text(v, WORDS * 3)
+        app.save()
+        assert (home / "a.txt").read_text() == WORDS * 3
+    print("refused: without a ruler and in a table")
+
+
+def large(v, home):
+    """A long LaTeX document, with one line per paragraph, at once."""
+    configure(home, "spell_check=false\n")
+    f = home / "a.tex"
+    f.write_text((" ".join(["word"] * 100) + "\n\n") * 2500)  # 1.2 MB, 12,500 breaks.
+    with start(v, home, [f], "a.tex", fresh=True) as app:
+        v.key(CTRL, "a")
+        begin = clock()
+        command(v, "toggle hard wrap")
+        app.wait("lines more", timeout=20)
+        took = clock() - begin
+        app.save()
+        lines = f.read_text().split("\n")
+        assert max(map(len, lines)) <= 88 and len(lines) > 15000, (len(lines), took)
+        assert took < 5, took
+    print(f"large: {len(lines)} lines in {took:.2f} s with the palette")
+
+
+TESTS = [typing, selection, python, refused, large]
+
+
+def run():
+    wanted = set(sys.argv[1:])
+    for test in TESTS:
+        if wanted and test.__name__ not in wanted:
+            continue
+        with desktop() as (v, home):
+            v.env.update(STC_TRACE="1")
+            print(test.__name__, flush=True)
+            test(v, home)
+    print("Hard wrap tests passed")
+
+
+if __name__ == "__main__":
+    run()

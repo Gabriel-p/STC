@@ -175,6 +175,7 @@ bool Window::type_bracket(guint32 typed) {
     e.send(SCI_ENDUNDOACTION);
     e.send(SCI_SCROLLCARET);
     e.send(SCI_CHOOSECARETX);
+    if (b->hard_wrap) hard_wrap_typed(b, e, c);
     if (b->lang == Language::LaTeX && settings.latex.auto_complete) latex_char_added(g, c);
     return true;
 }

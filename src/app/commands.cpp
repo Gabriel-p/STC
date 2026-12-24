@@ -333,6 +333,7 @@ void Window::register_commands() {
     add_command("trim_whitespace", "Edit: Trim Trailing White Space", [editor, editable] {
         if (editable()) editor().trim_trailing_whitespace();
     });
+    add_command("toggle_hard_wrap", "Edit: Toggle Hard Wrap", [this] { toggle_hard_wrap(); });
 
     // Find and navigation.
     add_command("find", "Find: Find…", [this] { show_find(false); });

@@ -133,7 +133,7 @@ const std::pair<const char *, const char *> defaults[] = {
     {nullptr, "The window"},
     {"toggle_sidebar", "ctrl+k ctrl+b"},
     {"command_palette", "ctrl+shift+p"},
-    {"show_terminal", "ctrl+`, ctrl+dead_grave"},
+    {"show_terminal", "ctrl+t, ctrl+`, ctrl+dead_grave"},
     {"toggle_wrap", "alt+z, super+shift+w"},
     {nullptr, "Python"},
     {"python_run", "f5, ctrl+f5"},

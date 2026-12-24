@@ -38,7 +38,7 @@ const char *css = R"(
       border-radius:5px 5px 0 0;}
   #tab:hover {background:@strip_hover; color:@white;}
   #tab-active {background:@accent; color:@on_accent; border-right-color:transparent;}
-  #tab-current {background:@strip_current; color:@white; box-shadow: inset 0 -2px @blue;}
+  #tab-current {background:@strip_current; color:@white; box-shadow: inset 0 -3px @blue;}
   /* A pane that is not the selected one. */
   #tabbar.aside, #tabbar.aside #tabs {background:@aside;}
   #tabbar.aside #tab {border-right-color:@aside_line;}
@@ -1627,6 +1627,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         }
         break;
     case SCN_CHARADDED:
+        if (g.shown && g.shown->hard_wrap && n->characterSource != SC_CHARACTERSOURCE_TENTATIVE_INPUT) hard_wrap_typed(g.shown, view.edit, n->ch);
         if (g.shown && g.shown->lang == Language::Python && !g.shown->repl && settings.python.auto_complete) {
             const int ch = n->ch;
             const bool word = g_ascii_isalnum(ch) || ch == '_' || ch >= 0x80;

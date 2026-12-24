@@ -136,7 +136,7 @@ def prompt(v, home):
         text = shows(v, lambda t: t.endswith("print(x)\n41\n" + PROMPT))
         assert text == head + "x = 41\n" + PROMPT + "print(x)\n41\n" + PROMPT, text
         # The start of the input stops Backspace, Ctrl+Backspace, Left and Home.
-        for keys in (["BackSpace"], [CTRL, "BackSpace"], ["Left"], [SHIFT, "Left"], ["Home"], [CTRL, "t"]):
+        for keys in (["BackSpace"], [CTRL, "BackSpace"], ["Left"], [SHIFT, "Left"], ["Home"]):
             v.key(*keys)
         type_text(v, "bc")
         v.key("Home")

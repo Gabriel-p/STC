@@ -97,6 +97,10 @@ void Editor::configure(const Look &look, bool paper) {
     // The same while the find bar has the focus: Scintilla's own grey hides the text.
     for (int part : {SC_ELEMENT_SELECTION_INACTIVE_BACK, SC_ELEMENT_SELECTION_INACTIVE_ADDITIONAL_BACK})
         send(SCI_SETELEMENTCOLOUR, part, 0xff000000 | rgb(page.selected));
+    // Scintilla has editing commands of its own on these keys, such as swapping
+    // two lines with Ctrl+T. Only the keys that [keys] shows do something.
+    for (const int key : std::initializer_list<int>{'T', 'U', 'L', 'D', '[', ']', '/', '\\', SCK_ADD, SCK_SUBTRACT, SCK_DIVIDE})
+        for (const int mods : {SCMOD_CTRL, SCMOD_CTRL | SCMOD_SHIFT}) send(SCI_CLEARCMDKEY, static_cast<uptr_t>(key | mods << 16));
     send(SCI_SETMULTIPLESELECTION, 1);
     send(SCI_SETADDITIONALSELECTIONTYPING, 1);
     send(SCI_SETMULTIPASTE, SC_MULTIPASTE_EACH);

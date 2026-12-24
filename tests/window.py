@@ -10,7 +10,7 @@ import subprocess as sp
 import sys
 from pathlib import Path
 
-from editor import APP, CTRL, desktop, sleep, wait_for
+from editor import APP, CTRL, desktop, selected, sleep, wait_for
 from project import command, latencies, p95
 from projects import focus
 from python import FAKE, python_settings
@@ -1877,7 +1877,109 @@ def theme_files(v, home):
     print("theme_files: written, shown while choosing, followed, corrected and kept")
 
 
-TESTS = [open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
+def unlisted_keys(v, home):
+    """Keys that the settings do not list leave the text alone: Scintilla has commands on some."""
+    configure(home, keymap="select_line=\nselect_next=\n")
+    f = home / "a.txt"
+    f.write_text("One two\nThree four\n")
+    with start(v, home, [f], "a.txt", fresh=True) as app:
+        v.key("Down")
+        v.key(SHIFT, "End")
+        for key in "u", "l", "d", "backslash", "KP_Divide":
+            v.key(CTRL, key)
+        type_text(v, "x")
+        app.save()
+        assert f.read_text() == "One two\nx\n", f.read_text()
+        v.key(CTRL, "t")
+        app.wait("terminal")
+        v.key(CTRL, "t")
+        type_text(v, "y")
+        app.save()
+        assert f.read_text() == "One two\nxy\n", f.read_text()
+    print("unlisted_keys: no swapping, cutting or changing case, and Ctrl+T is the terminal's")
+
+
+def copy_selections(v, home):
+    """Several selections are copied in the order of the file, each to a line of its own, and pasted in parts."""
+    configure(home)
+    f = home / "a.txt"
+    f.write_text("one\n\nword b\nword a\nword c\n")
+    crlf = home / "b.txt"
+    crlf.write_bytes(b"ab 1\r\nab 2\r\n")
+
+    def copied(want):
+        v.key(CTRL, "c")
+        sleep(0.15)
+        got = selected(v, "clipboard").decode()
+        assert got == want, (got, want)
+
+    with start(v, home, [crlf, f], "a.txt", fresh=True) as app:
+        # From the second match on, Ctrl+D goes round to the first one.
+        for _ in range(3):
+            v.key("Down")
+        for _ in range(3):
+            v.key(CTRL, "d")
+        copied("word\nword\nword")
+        v.key(SHIFT, "End")
+        copied("word b\nword a\nword c")
+        v.key(CTRL, "Home")
+        v.key("Down")
+        v.key(CTRL, "v")
+        app.save()
+        assert f.read_text() == "one\nword b\nword a\nword c\nword b\nword a\nword c\n", f.read_text()
+        # With Alt+F3, whole lines with their ends get no empty lines between them.
+        v.key(CTRL, "Home")
+        v.key("Down")
+        v.key(SHIFT, "Down")
+        v.key(ALT, "F3")
+        copied("word b\nword b\n")
+        # Cutting does the same, and one selection is as it was.
+        v.key(CTRL, "x")
+        app.save()
+        assert f.read_text() == "one\nword a\nword c\nword a\nword c\n", f.read_text()
+        v.key(CTRL, "v")
+        app.save()
+        # Each caret gets back its own part.
+        assert f.read_text() == "one\nword b\nword a\nword c\nword b\nword a\nword c\n", f.read_text()
+        # Three words at three carets, in the order of the file; their lines when they are not STC's copy.
+        words = home / "c.txt"
+        words.write_text("x1 y1\nx2 y2\nx3 y3\n\n\n\n")
+        sp.run([APP, words], env=v.env, check=True, timeout=10, stderr=sp.DEVNULL)
+        display.wait_window(v, "c.txt")
+        sleep(0.3)
+        v.key(ALT, SHIFT, "Down")
+        v.key(ALT, SHIFT, "Down")
+        v.key(CTRL, SHIFT, "Right")
+        v.key(CTRL, "c")
+        v.key("End")
+        v.key(CTRL, "v")
+        app.save()
+        assert words.read_text() == "x1 y1x1 \nx2 y2x2 \nx3 y3x3 \n\n\n\n", words.read_text()
+        for text, want in (("p\nq\nr\n", "x1 y1x1 p\nx2 y2x2 q\nx3 y3x3 r\n\n\n\n"),
+                           ("p\nq", "x1 y1x1 pp\nq\nx2 y2x2 qp\nq\nx3 y3x3 rp\nq\n\n\n\n")):
+            sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, check=True, timeout=5)
+            v.key(CTRL, "v")
+            sleep(0.3)
+            app.save()
+            assert words.read_text() == want, words.read_text()
+        v.key(CTRL, "z")
+        app.save()
+        assert words.read_text() == "x1 y1x1 p\nx2 y2x2 q\nx3 y3x3 r\n\n\n\n", words.read_text()
+        v.key(CTRL, "w")
+        display.wait_window(v, "a.txt")
+        v.key(CTRL, "Home")
+        v.key(SHIFT, "End")
+        copied("one")
+        v.key(ALT, "1")
+        display.wait_window(v, "b.txt")
+        v.key(CTRL, "d")
+        v.key(ALT, "F3")
+        v.key(SHIFT, "End")
+        copied("ab 1\r\nab 2")
+    print("copy_selections: from Ctrl+D and Alt+F3, whole lines, cut, pasted in parts, and with CRLF")
+
+
+TESTS = [copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

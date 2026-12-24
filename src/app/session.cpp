@@ -86,6 +86,7 @@ std::string Window::session_data(bool with_tabs) {
             g_key_file_set_string(key, bs.c_str(), "path", saved(b->path).c_str());
             g_key_file_set_integer(key, bs.c_str(), "untitled", b->untitled);
             g_key_file_set_boolean(key, bs.c_str(), "wrap", b->wrap);
+            if (b->hard_wrap) g_key_file_set_boolean(key, bs.c_str(), "hard_wrap", true);
             if (b->table_chosen) g_key_file_set_string(key, bs.c_str(), "separator", b->table.separator.c_str());
             if (unsaved) g_key_file_set_string(key, bs.c_str(), "journal", b->id.c_str());
         }
@@ -97,6 +98,7 @@ std::string Window::session_data(bool with_tabs) {
             states.push_back(t.state);
             g_key_file_set_string(key, bs.c_str(), "path", saved(t.path).c_str());
             g_key_file_set_boolean(key, bs.c_str(), "wrap", t.wrap);
+            if (t.hard_wrap) g_key_file_set_boolean(key, bs.c_str(), "hard_wrap", true);
         }
         set_list(key, section.c_str(), "tabs", names);
         set_list(key, section.c_str(), "states", states);
@@ -247,10 +249,12 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                         // Not deleted, but out of reach with its folder.
                         if (project && !fs::is_directory(where.parent_path(), ec))
                             absent_tabs.push_back({gi, where, i < states.size() ? states[i] : "",
-                                                   bool(g_key_file_get_boolean(key, bs, "wrap", nullptr))});
+                                                   bool(g_key_file_get_boolean(key, bs, "wrap", nullptr)),
+                                                   bool(g_key_file_get_boolean(key, bs, "hard_wrap", nullptr))});
                         continue;
                     }
                     b->wrap = g_key_file_get_boolean(key, bs, "wrap", nullptr);
+                    b->hard_wrap = g_key_file_get_boolean(key, bs, "hard_wrap", nullptr);
                     if (char *separator = g_key_file_get_string(key, bs, "separator", nullptr)) {
                         if (*separator) {
                             b->table = csv::dialect_for(separator);

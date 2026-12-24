@@ -174,27 +174,51 @@ std::string Settings::template_text(bool common_keys) {
     return std::string(R"(# STC's settings and their default values. This file is for reference, and STC
 # writes it anew: your own values go in settings-user.ini, where they win over these.
 #
-# The settings from font_face to ensure_newline_at_eof_on_save can also have a
-# value for one language, under [Python], [LaTeX], [BibTeX], [INI], [Markdown],
-# [reStructuredText], [CSV] or [Plain text]. The keys are at the end, under [keys].
+# FOR ONE KIND OF FILE ONLY: a setting under [editor] holds for every file.
+# Those from font_face to ensure_newline_at_eof_on_save can also be set for one
+# kind of file, which wins over [editor]. Write the same line under [Python],
+# [LaTeX], [BibTeX], [INI], [Markdown], [reStructuredText], [CSV] or
+# [Plain text]. For example, to wrap long lines only in LaTeX files:
+#
+#   [LaTeX]
+#   word_wrap=true
+#
+# The keys are at the end, under [keys].
 
 [editor]
 # The colours of the whole window: Mariana, those of Sublime Text, or the name
 # of another file in the folder themes, beside this one, such as Monokai.
 # "UI: Select Theme" lists them and shows each one.
 theme=Mariana
+
+# From here to ensure_newline_at_eof_on_save: also for one kind of file only.
+#
 # DejaVu Sans Mono comes with STC. Any installed font name works.
 font_face=DejaVu Sans Mono
+# Size of the text in points, 6 to 72. Ctrl++ and Ctrl+- zoom from there.
 font_size=11
+# The column of the vertical line, 0 for none. It is only a guide, except that
+# Edit > Hard Wrap breaks lines there.
 ruler=88
+# How many columns a tab takes, and each level of indentation, 1 to 16.
 tab_size=4
+# The Tab key writes spaces. false: it writes a tab.
 translate_tabs_to_spaces=true
+# Indent as the file already does, when it does so clearly. false: always as the
+# two settings above say.
 detect_indentation=true
+# Start a new line with the indentation that the code before it asks for.
 auto_indent=true
+# Show lines longer than the window in several rows. The file does not change.
+# This is for files as they are opened; Alt+Z turns it on or off for one tab.
 word_wrap=false
+# Shade the line of the caret.
 highlight_line=true
+# Thin vertical lines at each level of indentation.
 indent_guides=true
+# Number the lines at the left.
 line_numbers=true
+# Scroll on until the last line is at the top of the window.
 scroll_past_end=true
 # Close brackets and quotes as they are typed.
 auto_match_enabled=true
@@ -208,12 +232,18 @@ spell_check=true
 # Dictionary" takes others. "% !TEX spellcheck = de_DE" in the first lines of a
 # LaTeX file sets its own.
 dictionaries=en_US;es_ES
-# Words that are right whatever the dictionaries say, separated by semicolons.
-# "Add to Dictionary" and "Ignore" in the menu of a misspelled word write them.
-added_words=
-ignored_words=
+# Remove the blanks at the end of every line when a file is saved.
 trim_trailing_white_space_on_save=false
+# End the last line of a file with a line end when it is saved, if it has none.
 ensure_newline_at_eof_on_save=false
+
+# From here on: for all files, only under [editor].
+#
+# Words that are right whatever the dictionaries say, separated by semicolons.
+# "Add to Dictionary" in the menu of a misspelled word writes them here.
+added_words=
+# The same for the words that "Ignore" in that menu was chosen for.
+ignored_words=
 # How to read files that are not UTF-8 or UTF-16, such as ISO-8859-2 or
 # Windows-1251. They are saved the same way.
 fallback_encoding=Windows-1252
@@ -265,11 +295,14 @@ suggest_commands=true
 type_checker=ty
 # Ruff for lint, quick fixes, import sorting and formatting.
 ruff=true
+# Format Python files with Ruff when they are saved.
 format_on_save=true
 # With format_on_save, also put the import statements in order.
 sort_imports_on_save=true
 # Save unformatted text if Ruff takes longer than this.
+# In milliseconds, 50 to 60000.
 format_timeout_ms=1000
+# Offer names while typing. false: only when Ctrl+Space asks for them.
 auto_complete=true
 # Show the arguments of a function while its call is typed.
 show_signatures=true
@@ -279,8 +312,11 @@ underline_names=true
 # that project (click the Python status), always runs them in every project.
 venv_tools=ask
 # Full paths, when the tools are not in the environment or on PATH.
+# That of ty:
 ty_command=
+# That of Ruff:
 ruff_command=
+# That of pyright, whose program is pyright-langserver:
 pyright_command=
 # A virtual environment folder, such as ~/work/.venv, for every file. Empty:
 # the nearest .venv in the file's folder or above it, then python3 on PATH.
@@ -332,10 +368,15 @@ std::string Settings::user_text() {
     return R"(# Your settings. A line here wins over the default for the same setting.
 # "Preferences: Settings" shows the defaults, with what each one does, beside
 # this file. Copy a line from there, under the same [section], change it and
-# save. For example:
+# save. Most settings of [editor] can also be set for one kind of file only,
+# under its name: [Python], [LaTeX], [BibTeX], [INI], [Markdown],
+# [reStructuredText], [CSV] or [Plain text]. For example:
 #
 #   [editor]
 #   font_size=12
+#
+#   [LaTeX]
+#   word_wrap=true
 #
 #   [keys]
 #   duplicate=ctrl+shift+d, alt+d

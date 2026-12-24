@@ -373,8 +373,6 @@ bool Window::repl_key(guint key, unsigned mods) {
         if (!control) return false;
         repl_clear();
         return true;
-    case GDK_KEY_t:
-        return control;  // Scintilla would swap this line with the one above.
     }
     return false;
 }

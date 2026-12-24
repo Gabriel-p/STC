@@ -2,6 +2,17 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.2-alpha · 24 December 2026
+
+- Edit > Hard Wrap breaks long lines at the ruler as you type, for the tab where you turn it on. If text is selected at that moment, its long lines are broken at once. Only lines past the ruler change. In Python that is comments and docstrings, never code; titles, tables, code blocks and `verbatim` stay whole. See [Long lines](docs/GUIDE.md#long-lines).
+- `settings-default.ini` describes every setting, and says at its top, with an example, that most settings of the editor can be set for one kind of file only. New `settings-user.ini` files say so too.
+- View > Word Wrap shows whether the tab has it.
+- Ctrl+T shows and hides the terminal, as Ctrl+\` does. Until now it swapped two lines in the editor.
+- Keys that the settings do not list no longer edit the text. Besides Ctrl+T, Ctrl+U made text lower case, for which there is Ctrl+K Ctrl+L.
+- Text copied from several selections, such as those of Ctrl+D or Alt+F3, is pasted with each on a line of its own, in the order they have in the file. Before, they were joined in a single line. Pasted at as many carets, each gets its own part, as in Sublime Text; so do the lines of any text when there are as many carets as lines.
+- The blue line below the tab in front is as thick as the orange one of a tab with unsaved changes.
+- The README says what comes with STC and what needs installing.
+
 ## 0.8.1-alpha · 24 December 2026
 
 - The terminal suggests the rest of a command as you type it, from those typed before in STC's terminals and in your shell's history, first those from the same folder. Right or End takes it, and Ctrl+Right takes one word. Lines that begin with a space, passwords and what is typed into programs are not remembered. "Terminal: Forget Remembered Commands" deletes STC's list, and `suggest_commands=false` under `[terminal]` turns it off.

@@ -67,6 +67,15 @@ struct Buffer {
     int widest_px = 1;  // As last measured in a view.
     bool crashed = false, close_when_saved = false;
     bool bom = false, reduced = false, preview = false, wrap = false;
+    bool hard_wrap = false;  // Break its long lines at the ruler while typing.
+    // What the line being typed was broken into, below it: each line with the
+    // blanks that were there and the length of what the break added.
+    struct Rest {
+        std::string text, blanks;
+        size_t prefix = 0;
+    };
+    std::vector<Rest> hard_rest;
+    sptr_t hard_line = -1;
     std::string charset;  // What its file is written as; empty for UTF-8.
     int eol = SC_EOL_LF;
     Indentation indent;
@@ -523,7 +532,7 @@ struct Window {
         int group;
         fs::path path;
         std::string state;
-        bool wrap;
+        bool wrap, hard_wrap;
     };
     std::vector<AbsentTab> absent_tabs;
     std::string abandoned_projects;  // Names of those whose unsaved text came here.
@@ -644,6 +653,9 @@ struct Window {
     void mark_names();
     // Brackets and quotes (brackets.cpp).
     bool type_bracket(guint32 typed);
+    // Breaking lines at the ruler (hardwrap.cpp).
+    void toggle_hard_wrap();
+    void hard_wrap_typed(Buffer *b, Editor &e, int ch);
     bool erase_pair();
     void match_brackets(View &v);
 

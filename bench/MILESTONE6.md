@@ -699,3 +699,29 @@ Measured on 24 December 2026 in alternation with the 0.8.0-alpha release `21b898
 For launch, over 40 pairs, the median of the paired differences was 0.9 ms to the first frame and 0.8 ms to the first edit, within the noise of that measurement. A series before it, while the computer was busy, gave -4.7 and -3.9 ms.
 
 All suites and the Wayland tests passed. Two suites and the Wayland tests first failed on places to click that the new button had moved and on a line of the trace; those parts were corrected and run again on the final binary, which differs from the one of the other suites only in the words of that line. An AddressSanitizer build ran the terminal tests, the LaTeX, settings and projects suites, and the window and Python tests that touch what changed without memory errors; one Python test has a limit of time which that build is too slow for.
+
+## 0.8.2 Hard Wrap, and a description for every setting
+
+Requests from daily use: breaking long lines at the ruler while typing, a settings file that describes each of its settings, and saying there that most can be set for one kind of file only. `tests/docs.py` now fails if a setting has no description.
+
+Two faults were found and corrected on the way. Text typed inside a line pushed each word that no longer fitted to a line of its own; they now share one. And in a 6 MB Python file, typing in a line of code past the ruler read the whole file at each key; it no longer does, and there Hard Wrap on and off were 11.4–11.8 and 10.7–11.0 ms at the median of 120 keys.
+
+Measured on 24 December 2026 in alternation with the 0.8.1-alpha release `0b043fb089cf`, with the final binary `5ee84d5b2a39`. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.8.2 p50 | 0.8.2 p95 | 0.8.1 p50 | 0.8.1 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.45–16.47 | 18.53–19.15 | 16.41–16.44 | 18.39–18.86 |
+| LaTeX edit | 1000 per run, 2 runs | 16.46–16.52 | 18.21–18.27 | 16.49–16.50 | 18.29–18.49 |
+| Tab switch, every 40 ms | 480, 4 runs | 13.8 | 17.8 | 13.7 | 18.4 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 135.6–136.2 | 145.9–146.2 | 127.0–139.6 | 146.0–231.1 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 132.7–137.9 | 146.1–165.0 | 131.0–134.6 | 148.5–221.2 |
+
+For launch, over 40 pairs, the median of the paired differences was -0.1 ms to the first frame and 0.9 ms to the first edit. Earlier series of launching and opening, while other programs used the processor, were discarded: both versions took up to three times as long in them.
+
+All suites passed on the final binary. An AddressSanitizer build ran the unit and Hard Wrap tests on the final code, and the settings, projects and spelling suites shortly before it, without memory errors; the spelling suite stopped at a time limit that the build is too slow for.
+
+After a first day of use, three more changes: a space, a bracket or a quote typed in a line that was already too long breaks it too, Ctrl+T shows the terminal instead of Scintilla's command on it, and the lines below tabs are equally thick. All suites and the Wayland tests passed on that binary, `0cbf44f2485f`, the REPL suite after removing its check that Ctrl+T does nothing there. The speed was not measured again.
+
+Then text copied from several selections was changed to have each on a line of its own, with a patch to Scintilla (`patches/scintilla-copy-lines.patch`). All suites and the Wayland tests passed on that binary, `59af71a4617b`.
+
+Pasting at several carets then gave each its own part, in the same patch. All suites and the Wayland tests passed on that binary, `fa198903ff5a`, and an AddressSanitizer build ran the copy, bracket and Hard Wrap typing tests without memory errors.
