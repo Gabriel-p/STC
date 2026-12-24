@@ -251,6 +251,7 @@ void Window::register_commands() {
     // themselves; these serve the menu and the palette.
     auto clipboard = [this, editor](const char *signal, unsigned message) {
         GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
+        if (terminal_edit(message == SCI_COPY ? "copy" : message == SCI_PASTE ? "paste" : "")) return;
         if (focused && GTK_IS_ENTRY(focused)) {
             if (g_signal_lookup(signal, G_OBJECT_TYPE(focused))) g_signal_emit_by_name(focused, signal);
             return;
@@ -260,11 +261,12 @@ void Window::register_commands() {
     add_command("cut", "Edit: Cut", [clipboard] { clipboard("cut-clipboard", SCI_CUT); });
     add_command("copy", "Edit: Copy", [clipboard] { clipboard("copy-clipboard", SCI_COPY); });
     add_command("paste", "Edit: Paste", [this, clipboard] {
-        if (current().tabs.empty()) new_file();  // As when typing into an empty group.
+        if (current().tabs.empty() && !terminal_focused()) new_file();  // As when typing into an empty group.
         clipboard("paste-clipboard", SCI_PASTE);
     });
     add_command("select_all", "Selection: Select All", [this, editor] {
         GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
+        if (terminal_edit("select_all")) return;
         if (focused && GTK_IS_ENTRY(focused)) gtk_editable_select_region(GTK_EDITABLE(focused), 0, -1);
         else editor().send(SCI_SELECTALL);
     });
@@ -397,6 +399,13 @@ void Window::register_commands() {
     add_command("toggle_theme", "UI: Switch between Dark and Light Theme", [this] {
         set_theme(theme::counterpart(settings.theme, theme::now.light()).name);
     });
+    add_command("show_terminal", "View: Show Terminal", [this] { show_terminal(); });
+    add_command("new_terminal", "View: New Terminal", [this] { new_terminal(terminal_folder()); });
+    add_command("open_terminal_here", "File: Open Terminal Here", [this] {
+        // In the folder of the file. One without a file has no folder of its own.
+        const Buffer *b = active_buffer();
+        open_terminal(b && !b->path.empty() ? b->path.parent_path() : terminal_folder());
+    });
     add_command("open_menu", "View: Open Menu", [this] { popup_gear(); });
     add_command("reveal_in_sidebar", "File: Reveal in Side Bar", [this, active] {
         if (auto b = active(); b && !b->path.empty()) reveal(b->path);
@@ -429,6 +438,7 @@ void Window::register_commands() {
                 v->edit.send(SCI_SETZOOM, zoom);
                 if (v->edit.removal_shape) v->edit.shape_removals();
             }
+        style_terminals();
     };
     add_command("zoom_in", "View: Zoom In", [this, set_zoom] { set_zoom(zoom + 1); });
     add_command("zoom_out", "View: Zoom Out", [this, set_zoom] { set_zoom(zoom - 1); });

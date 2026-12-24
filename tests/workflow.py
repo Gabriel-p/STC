@@ -34,6 +34,7 @@ SHIFTED = {
     "#": "numbersign",
     '"': "quotedbl",
     "+": "plus",
+    "$": "dollar",
 }
 PLAIN = {" ": "space", "/": "slash", "-": "minus", "=": "equal", ".": "period", ",": "comma", "\n": "Return", "[": "bracketleft", "]": "bracketright"}
 

@@ -1346,6 +1346,7 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
         }
         g_free(uri);
     });
+    action(menu, "Open Terminal Here", [this, folder] { open_terminal(folder); });
     action(menu, "Find in Folder…", [this, folder] {
         show_search();
         gtk_entry_set_text(GTK_ENTRY(where_entry), folder == project_root ? "" : where_text(folder).c_str());

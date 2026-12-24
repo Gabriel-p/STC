@@ -275,11 +275,12 @@ void Window::load(const BufferPtr &b) {
         b->indent = job->indent;
         b->disk = job->stamp;
         loaded(b);
-        if (active_buffer() == b.get() && std::exchange(startup_text, "").empty())
-            message(b->path == defaults_path() ? "The defaults, for reference. Your own values go in settings-user.ini."
-                    : b->preview ? "Read-only preview · Long lines clipped to 4 KiB"
-                    : b->reduced ? "Large file · Highlighting and wrap off"
-                                 : kHint);
+        if (active_buffer() == b.get() && std::exchange(startup_text, "").empty()) {
+            if (b->path == defaults_path()) message("The defaults, for reference. Your own values go in settings-user.ini.");
+            else if (b->preview) message("Read-only preview · Long lines clipped to 4 KiB");
+            else if (b->reduced) message("Large file · Highlighting and wrap off");
+            else clear_message();
+        }
     });
 }
 
@@ -675,9 +676,14 @@ void Window::check_disk() {
 }
 
 void Window::request_quit(bool signal) {
+    const bool again = quit_requested;  // From a save that had to finish first.
     quit_signal = quit_signal || signal;
     quit_requested = true;
     if (quitting) return;
+    if (!again && !quit_signal && !leave_terminals()) {
+        quit_requested = false;
+        return;
+    }
     for (auto &b : buffers)
         if (b->saving) {
             message("Waiting for saves to finish…");
@@ -756,6 +762,7 @@ void Window::finish_quit() {
     if (!(quit_signal && !settings.hot_exit)) journal->mark_closed();
     journal->drain();
     for (auto &b : buffers) b->repl.reset();  // Stops what runs in REPL tabs.
+    terminals.clear();
     if (project_app) g_object_unref(std::exchange(project_app, nullptr));
     if (own_app) g_object_unref(std::exchange(own_app, nullptr));
     if (trace) std::fprintf(stderr, "quit\n");

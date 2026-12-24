@@ -655,3 +655,27 @@ Measured on 23 December 2026 in alternation with the 0.7.9-alpha release `adc234
 For launch, over 40 pairs, the median of the paired differences was -1.6 ms to the first frame and -1.8 ms to the first edit, which is within the noise of that measurement.
 
 All suites and the Wayland tests passed on `3f3aeb97a7da`. An AddressSanitizer build ran the window, projects, tables, workflow and settings suites without memory errors.
+
+## 0.8.0 A terminal, and counts in the bottom bar
+
+Requests from daily use: a terminal below the editor and one in the folder of a file, the numbers of lines, words and characters in the bottom bar with the caret's place after them, no line ending there, new tabs that look like text files, and a lighter page for text and Markdown in Mariana.
+
+The terminal is VTE, the one of GNOME's own terminal. It is loaded when a terminal is first opened, as the spelling library is, so a launch without one does not pay for it, and STC starts where it is not installed.
+
+The words and characters of a file up to 256 KiB are counted at once, which takes 0.06 ms at that size. Larger files are counted in parts while nobody types, and show the last numbers until then.
+
+Measured on 24 December 2026 in alternation with the 0.7.10-alpha release `3f3aeb97a7da`, with the final binary `21b8985c1ac3`. Times are in milliseconds; ranges span the runs. The computer was in use meanwhile, which shows in the 95th percentiles.
+
+| Operation | n | 0.8.0 p50 | 0.8.0 p95 | 0.7.10 p50 | 0.7.10 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.43–16.55 | 20.10–21.55 | 16.38–16.41 | 18.02–21.53 |
+| LaTeX edit | 1000 per run, 2 runs | 16.50–16.54 | 18.31–19.91 | 16.43–16.45 | 17.88–19.72 |
+| Tab switch, every 40 ms | 960, 8 runs | 11.0 | 18.2 | 11.1 | 17.0 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 134.3 | 147.5–148.3 | 126.3–136.3 | 137.5–157.3 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 133.6–135.1 | 148.7–149.6 | 129.4–134.2 | 145.4–153.2 |
+
+Two earlier runs of 100 tab switches each had shown 0.8.0 slower, 17.5–18.7 against 10.7–14.4 at the median. The eight alternated runs in the table did not repeat that.
+
+For launch, two series of 40 pairs gave medians of the paired differences of -1.6 and 0.4 ms to the first frame, and -1.2 and -1.7 ms to the first edit. Two copies of 0.7.10 gave -5.0 and -3.8 ms, so the two versions cannot be told apart. An earlier series, with a browser using a processor, had given 9.0 and 9.9 ms and was discarded for that reason.
+
+All suites and the Wayland tests passed on `21b8985c1ac3`. Seven suites had failures in the first run, beside a busy browser, and passed when repeated with less at a time. An AddressSanitizer build ran the terminal, tables, settings and projects suites and the window tests that touch the bottom bar, the panel, themes and quitting without memory errors. The LaTeX suite, one workflow test and the REPL output test stopped at time limits which that build is too slow for, also without memory errors.

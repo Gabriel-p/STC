@@ -246,6 +246,9 @@ void Window::build_menu() {
     top("View", [](MenuBuilder &m, GtkWidget *view) {
         m.view_toggles(view);
         m.separator(view);
+        m.item(view, "Show Terminal", "show_terminal");
+        m.item(view, "New Terminal", "new_terminal");
+        m.separator(view);
         m.layouts(m.submenu(view, "Layout"));
         m.separator(view);
         m.item(view, "Word Wrap", "toggle_wrap");
@@ -260,8 +263,9 @@ void Window::build_menu() {
         m.item(indentation, "Tab Width: 4", "tab_width_4");
         m.item(indentation, "Tab Width: 8", "tab_width_8");
         GtkWidget *endings = m.submenu(view, "Line Endings");
-        m.item(endings, "Unix (LF)", "line_endings_lf");
-        m.item(endings, "Windows (CRLF)", "line_endings_crlf");
+        const auto ends = [win = m.w](int eol) { return [win, eol] { const Buffer *b = win->current().shown; return b && b->eol == eol; }; };
+        m.check(endings, "Unix (LF)", "line_endings_lf", ends(SC_EOL_LF), true);
+        m.check(endings, "Windows (CRLF)", "line_endings_crlf", ends(SC_EOL_CRLF), true);
 
     });
     top("Goto", [](MenuBuilder &m, GtkWidget *go) {
@@ -579,6 +583,8 @@ void Window::show_editor_menu(View &v, const GdkEvent *event, const std::string 
         m.item(menu, "Paste", "paste", "Ctrl+V");
         m.separator(menu);
         m.item(menu, "Select All", "select_all", "Ctrl+A");
+        m.separator(menu);
+        m.item(menu, "Open Terminal Here", "open_terminal_here");
         gtk_widget_show_all(menu);
         tables = gtk_separator_menu_item_new();
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), tables);
@@ -675,6 +681,7 @@ void Window::tab_menu(Group &g, int index, GdkEventButton *event) {
         m.item(menu, "Close Tabs with Deleted Files", "close_deleted_files");
         m.separator(menu);
         m.item(menu, "Split View", "clone_file_to_pane_right");
+        m.item(menu, "Open Terminal Here", "open_terminal_here");
         m.separator(menu);
         m.item(menu, "New File", "new_file");
         m.item(menu, "Open File…", "open_file");

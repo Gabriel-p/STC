@@ -155,6 +155,7 @@ The gear button at the bottom left, or F10, opens the menu, with the commands by
 | Files of no folder | Listed above the folders, under the number of their pane, with a dot for unsaved changes. A click shows the tab, a middle click closes it and a right click has the tab's menu. They take at most two fifths of the side bar. | |
 | Project folders | "Project: Add Folder to Project…" or the + above the folders puts more of them in the side bar, as in Sublime Text; dropping a folder on the window does the same. Go to File and Find in Files cover all of them, and their files are listed under the folder's name. Right-click an added folder to take it out, which leaves the disk as it is. "File: Open Folder…" starts over with one folder. | `add_folder`, `open_folder`, `close_folder` |
 | Processor and memory use | Shown at the foot of the side bar for the whole computer, read every two seconds. The bars turn orange at 80% and red at 95%. | `toggle_monitor` |
+| Terminal | Hidden. Below the editors, in tabs, with the shell that `$SHELL` names and the last 10,000 lines of each. | `show_terminal` (Ctrl+\`), `new_terminal`, `open_terminal_here` |
 | Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
 | Minimap | Shown, beside the text of each pane at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results and REPL tabs have one too; large files have none. | `toggle_minimap` |
 | Panes | One. Up to eight, as in Sublime's Origami package: a new pane splits the focused one in half on the chosen side and starts with an empty tab, and the focus stays. Going to, moving or cloning a file to a side with no pane makes one. Closing a pane moves its tabs into its neighbour. A pane left without tabs is still empty after a restart. The dividers' positions are remembered. | `create_pane_left`/`right`/`up`/`down` (Ctrl+K Ctrl+arrow), `travel_to_pane_*` (Ctrl+K arrow), `carry_file_to_pane_*` (Ctrl+K Shift+arrow), `clone_file_to_pane_*` (Ctrl+K Alt+arrow), `create_pane_with_file_*` (Ctrl+K Ctrl+Alt+arrow), `destroy_pane_*` (Ctrl+K Ctrl+Shift+arrow), `close_group`, `zoom_pane`, `unzoom_pane`. The presets `layout_single` … `layout_grid` remain on Alt+Shift+1–5, 8 and 9 and in the palette. |
@@ -163,7 +164,7 @@ Typing or pasting into a pane that has no tabs starts a new untitled file there,
 
 Drop files from a file manager on a pane's text or tab bar to open them there, even when another pane already shows them. On a tab bar they go where the tabs slide apart. A folder joins the project. The files are never moved or changed by the drop.
 
-The bottom of the window shows, from the right of the syntax: what the language tools and the last command say, which goes after some seconds, the number of misspelled words, the git branch with the number of files that have changes, the indentation, the caret's place, the encoding and the line endings. A click on the misspelled words goes to the next one, and a click on the branch runs `click_command`. The branch is that of the repository of the file being edited; it is read again after a save, when files in the side bar change and when you come back to the window.
+The bottom of the window shows, from the right of the syntax: what the language tools say, the lines, words and characters of the file, the caret's line and column, the git branch with the number of files that have changes, the number of misspelled words, the indentation and the encoding. What the last command says takes the place of the counts for some seconds. A word is what has white space around it, and characters include spaces and the ends of lines. Files over 256 KiB are counted when typing pauses. A click on the misspelled words goes to the next one, and a click on the branch runs `click_command`. The branch is that of the repository of the file being edited; it is read again after a save, when files in the side bar change and when you come back to the window.
 
 ## Themes
 
@@ -383,6 +384,9 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `select_theme` | UI: Select Theme |  |
 | `edit_theme` | UI: Edit Theme |  |
 | `toggle_theme` | UI: Switch between Dark and Light Theme |  |
+| `show_terminal` | View: Show Terminal | `ctrl+``, `ctrl+dead_grave` |
+| `new_terminal` | View: New Terminal |  |
+| `open_terminal_here` | File: Open Terminal Here |  |
 | `open_menu` | View: Open Menu | `f10` |
 | `reveal_in_sidebar` | File: Reveal in Side Bar |  |
 | `refresh_folders` | Project: Refresh Folders |  |

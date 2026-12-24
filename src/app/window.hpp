@@ -5,6 +5,7 @@
 #include "app/python.hpp"
 #include "app/repl.hpp"
 #include "app/settings.hpp"
+#include "editor/count.hpp"
 #include "editor/editor.hpp"
 #include "io/disk.hpp"
 #include "io/journal.hpp"
@@ -73,6 +74,9 @@ struct Buffer {
     bool reloading = false;    // Its text is being read again from the disk.
     bool highlighted = false;  // The find bar has marked matches in it.
     size_t revision = 0;
+    // Its words and characters, and the text they are of.
+    size_t words = 0, chars = 0, counted = SIZE_MAX;
+    sptr_t counted_doc = 0;
     // Lines of the version its change marks compare with, or null (changes.cpp).
     std::shared_ptr<const std::vector<uint64_t>> base;
     bool base_stale = true, diff_busy = false;
@@ -266,7 +270,7 @@ struct Window {
     bool layout_building = false;
     gint64 layout_settle_us = 0;  // Until then panes may be at passing sizes.
     GtkWidget *mode = nullptr, *mode_button = nullptr, *status = nullptr, *indent_label = nullptr, *position = nullptr,
-              *encoding = nullptr, *eol_label = nullptr;
+              *encoding = nullptr, *place_rule = nullptr;
     Settings settings;
     Keymap keymap;
     std::vector<Command> commands;
@@ -384,6 +388,19 @@ struct Window {
     void refresh();
     void message(const std::string &text);  // At the bottom, for some seconds.
     guint message_timer = 0;
+    bool message_shown = false;  // Else the bottom has the counts of the file there.
+    void clear_message();
+    // Lines, words and characters of the file shown (count.cpp).
+    struct Counting {
+        uint64_t serial = 0;  // Of the buffer.
+        size_t revision = 0;
+        sptr_t doc = 0, at = 0;
+        TextCount so_far;
+    } counting;
+    guint count_timer = 0;
+    void show_counts();
+    void count_text(Buffer *b);
+    bool count_part();
     int message_ms = 0;          // For how long, when it waits for the window to be looked at.
     gint64 last_active_us = 0;   // When the window lost the focus.
     void time_message();
@@ -1100,6 +1117,29 @@ struct Window {
     bool panel_showing(GtkWidget *child) const;
     void show_panel(GtkWidget *child, bool visible);
     void ensure_build_panel();
+    // Terminals, in the same place (terminal.cpp).
+    struct Terminal;
+    struct TerminalDelete {
+        void operator()(Terminal *t) const;
+    };
+    std::vector<std::unique_ptr<Terminal, TerminalDelete>> terminals;
+    size_t terminal_at = 0;  // The one in front.
+    GtkWidget *terminal_box = nullptr, *terminal_tabs = nullptr, *terminal_pages = nullptr;
+    Terminal *terminal_shown() const;
+    Terminal *terminal_focused() const;
+    fs::path terminal_folder();  // For one that is not asked for a folder.
+    void ensure_terminal_panel();
+    void style_terminal(Terminal &t);
+    void style_terminals();
+    void new_terminal(const fs::path &folder);
+    void select_terminal(Terminal *t);
+    void close_terminal(Terminal *t, bool ask_first);
+    void show_terminal();
+    void open_terminal(const fs::path &folder);
+    bool leave_terminals();  // Asks when programs still run in them.
+    bool terminal_key(Terminal &t, GdkEventKey *event);
+    bool terminal_edit(const char *what);  // copy, paste or select_all. False when none has the focus.
+    void terminal_menu(Terminal &t, GdkEventButton *event);
     void show_build_panel(bool visible, bool focus);
     void toggle_build_panel();
     void build_set_text(const std::string &text);
@@ -1262,7 +1302,6 @@ struct Window {
     void repl_menu(View &v, GdkEventButton *event);  // Right click in the text (menu.cpp).
 };
 
-constexpr const char *kHint = "Ctrl+Shift+P  Commands     Ctrl+P  Go to file";  // At the bottom, without a message.
 GtkWidget *plus_icon();  // The + of the tab bars and the side bar, drawn.
 
 Window *instance(GApplication *app, bool with_files);

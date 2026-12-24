@@ -49,12 +49,15 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Projects in a file of their own**, saved where you like, that bring back folders, tabs and panes. The last one opens with STC, and several can be open at once, each in its window.
 - **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
 - **A minimap** that marks the selection, search matches and problems.
+- **A terminal** below the editors, which opens in your project or in the folder of any file you right-click.
 - **Git at a glance**: marks beside changed lines and on changed files in the side bar, and the branch with its count of them at the bottom. A click there can open the program you choose, such as Sublime Merge.
 - **Spell checking in English and Spanish**, both at once, in text, LaTeX, Markdown, reStructuredText and the comments of Python. Any Hunspell dictionary can be added.
 - **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
 - **CSV and other tables** with a colour for each column, which you can line up, search for errors and query with SQL.
 - **Markdown and text files** on a light page of their own, and **reStructuredText**, with highlighted code blocks.
 - **Sixteen themes**, among them Mariana, Catppuccin, Dracula, Gruvbox, Monokai, Nord, One Dark, Solarized and Tokyo Night, in plain files that you can change or add to. The window shows each one while you choose.
+
+![A terminal below a Python file, with the output of git and of the program](docs/images/terminal.png)
 
 ### Your work is safe
 
@@ -113,6 +116,7 @@ STC works without any of these, and picks them up when they are there:
 | Python types, linting and formatting | ty and Ruff: run "Python: Install ty and Ruff…" in STC, or `uv tool install ty` and `uv tool install ruff` |
 | Building LaTeX | TeX Live with `latexmk` |
 | Jumping between source and PDF | Okular or zathura |
+| The terminal | The VTE library, `libvte-2.91-0`, which Ubuntu's desktop already has |
 | Spell checking | The Hunspell library, `libhunspell-1.7-0`, which most desktops already have. English and Spanish dictionaries come with STC. |
 
 Other distributions with GTK 3, CMake 3.20 and a C++20 compiler should work, but only Ubuntu 24.04-based x86-64 systems have been tested.
@@ -162,7 +166,7 @@ Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but n
 
 ## Credits
 
-**Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
+**Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, shows terminals with [VTE](https://gitlab.gnome.org/GNOME/vte), likewise, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
 
 **Included.** The [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons), the colours of [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing) for Markdown, and in the themes those of Sublime Text's Mariana, [Solarized](https://ethanschoonover.com/solarized/) by Ethan Schoonover, [Catppuccin](https://catppuccin.com), [Dracula](https://draculatheme.com), [Gruvbox](https://github.com/morhetz/gruvbox) by Pavel Pertsev, Monokai by Wimer Hazenberg, [Nord](https://www.nordtheme.com) by Sven Greb, One Dark and One Light from [Atom](https://github.com/atom/atom), and [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) by Enkia.
 

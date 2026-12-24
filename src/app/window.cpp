@@ -54,6 +54,7 @@ const char *css = R"(
   #tab-active #close {color:@on_accent_soft;}
   #tab-active #close:hover {background:alpha(@on_accent,0.18); color:@on_accent;}
   #bottom {background:@chrome; color:@soft; padding:5px 12px; border-top:1px solid @line;}
+  #place-rule {color:@dim;}
   #mode {color:@accent_bright;}
   #modebox:hover #mode {color:@white;}
   #findbar {background:@chrome; color:@ink; padding:6px 10px; border-top:1px solid @line;}
@@ -85,6 +86,15 @@ const char *css = R"(
   #pylabel:hover label {color:@white;}
   #panel-bar {background:@chrome; color:@soft; padding:3px 12px; border-top:1px solid @line;}
   #panel-hint {color:@faint;}
+  #terminal-bar {background:@chrome; color:@soft; padding:3px 8px; border-top:1px solid @line;}
+  #terminal-tab {border-radius:4px;}
+  #terminal-tab.on {background:@row;}
+  #terminal-name {color:@soft; background:none; border:none; box-shadow:none; text-shadow:none; padding:1px 2px 1px 9px; min-height:22px;}
+  #terminal-tab.on #terminal-name, #terminal-name:hover {color:@white;}
+  #terminal-button {color:@faint; background:none; border:none; box-shadow:none; text-shadow:none; -gtk-icon-shadow:none;
+      padding:0 5px; margin:0 1px; min-height:20px; min-width:12px; border-radius:4px;}
+  #terminal-button:hover {background:alpha(@white,0.14); color:@white;}
+  #terminal-page {background:@canvas;}
   #completion frame {border:1px solid @strip;}
   #completion treeview {background:@chrome; color:@ink;}
   #completion treeview:selected {background:@strip; color:@white;}
@@ -250,7 +260,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     gtk_container_add(GTK_CONTAINER(overlay), body);
     // The side bar sits left or right of the editor groups.
     side_paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-    // The build panel, created on demand, goes below the editors.
+    // The panel for builds and terminals, made on demand, goes below the editors.
     body_paned = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
     gtk_paned_pack1(GTK_PANED(body_paned), side_paned, true, false);
     gtk_box_pack_start(GTK_BOX(body), body_paned, true, true, 0);
@@ -378,7 +388,14 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         w->toggle_build_panel();
         return true;
     }), this);
-    status = label(bottom, "status", kHint, true);
+    // The counts of the file or a message, and the caret's place after it.
+    auto *where = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(bottom), where, true, true, 0);
+    status = label(where, "status", "");
+    gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
+    place_rule = label(where, "place-rule", "|");
+    gtk_widget_set_no_show_all(place_rule, true);
+    position = label(where, "position", "");
     build_branch(bottom);
     spell_label = gtk_event_box_new();
     gtk_widget_set_name(spell_label, "pylabel");
@@ -392,9 +409,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         return true;
     }), this);
     indent_label = label(bottom, "indent", "");
-    position = label(bottom, "position", "");
     encoding = label(bottom, "encoding", "UTF-8");
-    eol_label = label(bottom, "eol", "LF");
 
     g_signal_connect(window, "delete-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
         w->request_quit(false);
@@ -502,7 +517,7 @@ void Window::stop_timers() {
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
-                          &message_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
+                          &message_timer, &count_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -688,7 +703,9 @@ void Window::focus_group(int index) {
 
 void Window::apply_look(Group &g, bool force) {
     const Language lang = g.shown && !g.shown->reduced && !force_plain ? g.shown->lang : Language::Plain;
-    const bool paper = g.shown && !g.shown->results && !g.shown->repl && on_paper(g.shown->path, lang);
+    // A new tab is a text file that has no name yet.
+    const bool fresh = g.shown && g.shown->untitled && g.shown->path.empty() && g.shown->lang == Language::Plain;
+    const bool paper = g.shown && !g.shown->results && !g.shown->repl && (fresh || on_paper(g.shown->path, lang));
     View &v = *g.view;
     // The scroll bar and the frame of the minimap belong to the group, whose
     // tabs may have different pages, and go with the one shown.
@@ -753,6 +770,7 @@ void Window::restyle() {
         if (g->shown && g->shown->base) g->view->edit.shape_removals();
         minimap_follow(*g);
     }
+    style_terminals();
 }
 
 void Window::apply_settings() {
@@ -1388,6 +1406,7 @@ void Window::refresh() {
         set_text(mode, pending ? language_name(pending->lang) : "");
         set_text(indent_label, "");
         set_text(position, "");
+        show_counts();
         return;
     }
     note_place();
@@ -1411,7 +1430,7 @@ void Window::refresh() {
         : (field.empty() ? "" : field + "   ") + "Ln " + std::to_string(1 + g.view->edit.send(SCI_LINEFROMPOSITION, pos))
             + ", Col " + std::to_string(1 + g.view->edit.send(SCI_GETCOLUMN, pos)));
     set_text(encoding, charset_label(b->charset, b->bom));
-    set_text(eol_label, b->eol == SC_EOL_CRLF ? "CRLF" : b->eol == SC_EOL_CR ? "CR" : "LF");
+    show_counts();
 }
 
 void set_shrinking(GtkWidget *label, const std::string &text, int least) {
@@ -1421,14 +1440,24 @@ void set_shrinking(GtkWidget *label, const std::string &text, int least) {
 }
 
 void Window::message(const std::string &text) {
-    gtk_label_set_text(GTK_LABEL(status), text.c_str());
+    set_shrinking(status, text, 16);
     gtk_widget_set_tooltip_text(status, text.c_str());
+    message_shown = true;
+    show_counts();
     if (trace) std::fprintf(stderr, "message %s\n", text.c_str());
     if (message_timer) g_source_remove(std::exchange(message_timer, 0));
-    message_ms = text == kHint ? 0 : 5000 + 60 * static_cast<int>(text.size());
+    message_ms = 5000 + 60 * static_cast<int>(text.size());
     // One that comes while you are in another window waits until you are back.
     // A menu or a dialog has the focus for a moment only.
     if (gtk_window_is_active(GTK_WINDOW(window)) || g_get_monotonic_time() - last_active_us < 2 * G_USEC_PER_SEC) time_message();
+}
+
+void Window::clear_message() {
+    if (message_timer) g_source_remove(std::exchange(message_timer, 0));
+    message_ms = 0;
+    if (!std::exchange(message_shown, false)) return;
+    gtk_widget_set_tooltip_text(status, nullptr);
+    show_counts();
 }
 
 // Takes the message away once there was time to read it.
@@ -1443,8 +1472,7 @@ void Window::time_message() {
             return G_SOURCE_REMOVE;
         }
         w->message_timer = w->message_ms = 0;
-        gtk_label_set_text(GTK_LABEL(w->status), kHint);
-        gtk_widget_set_tooltip_text(w->status, nullptr);
+        w->clear_message();
         if (w->trace) std::fputs("message gone\n", stderr);
         return G_SOURCE_REMOVE;
     }, this, nullptr);
@@ -1706,6 +1734,7 @@ bool Window::key(GdkEventKey *event) {
     GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
     const bool in_entry = focused && GTK_IS_ENTRY(focused);
     const unsigned mods = event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK);
+    if (Terminal *t = terminal_focused()) return !event->is_modifier && terminal_key(*t, event);
     if (focused && IS_SCINTILLA(focused) && !mods) {
         // Lists and tips belong to Scintilla while they are open.
         auto *sci = SCINTILLA_OBJECT(focused);

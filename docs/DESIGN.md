@@ -241,6 +241,10 @@ Since 0.7.9 a theme is a file of names and colours. Those of STC are `data/theme
 
 `src/app/openfiles.cpp` lists the tabs whose file no folder has at the top of the side bar. The list is compared 40 ms after a change of tabs, at low priority and between keys, and only made anew when it differs.
 
+Since 0.8.0 `src/app/terminal.cpp` puts terminals in the panel of the build output. VTE, the library of GNOME's terminal, does the work. It is loaded with `dlopen` when the first terminal opens, as Hunspell is, so a start does not pay for it, building STC does not need it, and STC works where it is missing. VTE runs on the main thread and draws with the window's frames. The window sees each key first and hands it on unless it is one of the few commands that lead out of the terminal. The names on the tabs come from `/proc`: the folder of the shell, and the program whose process group has the terminal's foreground, which is also what STC asks about before it quits. VTE says that the shell ended while its widget is destroyed, so its signals are disconnected before that.
+
+The counts at the bottom (`src/app/count.cpp`) are made anew after each change up to 256 KiB of text, which takes less than 0.1 ms, and in parts of 4 MiB while nobody types for larger files. The gap in Scintilla's buffer is not moved for it.
+
 Not yet: signed or system-wide packages, automatic update checks, a restart that keeps undo history, and restart from a `--new-instance` window. A launch that arrives while the old process is exiting and the new one is starting may start a second window instead of reaching the restarted one.
 
 ## Defaults from the existing setup

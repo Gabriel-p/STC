@@ -49,6 +49,7 @@ with session() as v:
             GDK_BACKEND="wayland",
             WAYLAND_DISPLAY=socket,
             STC_TRACE="1",
+            SHELL="/bin/bash",
             STC_CONFIG_DIR=str(home / "config"),
             STC_STATE_DIR=str(home / "state"),
         )
@@ -141,6 +142,22 @@ with session() as v:
             assert "syntax menu" in trace.read_text() and any(now[i] > 200 for i in range(0, len(now), 4)), "no menu"
             v.key("Escape")
             print("Wayland completion card and syntax menu in place")
+            # A terminal below the text takes the keys.
+            sleep(0.4)  # The menu closes first.
+            v.key("Control_L", "grave")
+            for _ in range(60):
+                if "terminal started" in trace.read_text():
+                    break
+                sleep(0.05)
+            sleep(0.4)
+            for key in ("m", "k", "d", "i", "r", "space", "m", "a", "d", "e", "Return"):
+                v.key(key)
+                sleep(0.03)
+            sleep(0.4)
+            if len(sys.argv) > 1:
+                v.shot(sys.argv[1] + "/terminal.png")
+            assert (home / "made").is_dir(), trace.read_text()[-800:]
+            print("Wayland terminal passed")
         finally:
             p.terminate()
             p.wait()

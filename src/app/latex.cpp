@@ -1072,7 +1072,8 @@ void Window::show_build_panel(bool visible, bool focus) {
     GtkWidget *had = gtk_window_get_focus(GTK_WINDOW(window));
     show_panel(build_box, true);
     if (focus) gtk_widget_grab_focus(build_view->widget);
-    else if (had) gtk_widget_grab_focus(had);
+    else if (had && gtk_widget_get_mapped(had)) gtk_widget_grab_focus(had);
+    else gtk_widget_grab_focus(current().view->edit.widget);  // It was in a terminal, which went behind.
     if (trace) std::fprintf(stderr, "latex panel shown focus=%d\n", focus ? 1 : 0);
 }
 

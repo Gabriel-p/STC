@@ -5,6 +5,7 @@
 #include "app/keymap.hpp"
 #include "app/settings.hpp"
 #include "editor/highlight.hpp"
+#include "editor/count.hpp"
 #include "theme.hpp"
 #include "io/disk.hpp"
 #include "io/encoding.hpp"
@@ -40,6 +41,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <csignal>
 #include <cstring>
 #include <cstdio>
@@ -1927,6 +1929,36 @@ void test_project_file(const fs::path &root) {
     for (int fd : {ready[0], ready[1], finish[0], finish[1]}) ::close(fd);
 }
 
+void test_count() {
+    const auto count = [](std::string_view text) {
+        TextCount c;
+        c.add(text);
+        return std::pair(c.words, c.chars);
+    };
+    CHECK(count("") == std::pair(size_t(0), size_t(0)));
+    CHECK(count("one") == std::pair(size_t(1), size_t(3)));
+    CHECK(count("  two\twords \n") == std::pair(size_t(2), size_t(13)));
+    CHECK(count("caf\xc3\xa9 \xe6\xbc\xa2\xe5\xad\x97\r\nx\r\r\n") == std::pair(size_t(3), size_t(11)));
+    // The same however the text is cut, against a plain count.
+    std::string text;
+    unsigned seed = 7;
+    for (int i = 0; i < 3000; ++i) {
+        seed = seed * 1103515245 + 12345;
+        text += std::array{"a", " ", "\r\n", "\r", "\n", "\xc3\xa9", "word", "\t"}[seed >> 16 & 7];
+    }
+    size_t words = 0, chars = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+        words += !space(text[i]) && (!i || space(text[i - 1]));
+        chars += (text[i] & 0xC0) != 0x80 && !(i && text[i] == '\n' && text[i - 1] == '\r');
+    }
+    for (const size_t part : {text.size(), size_t(1), size_t(7), size_t(255), size_t(256), size_t(1000)}) {
+        TextCount c;
+        for (size_t at = 0; at < text.size(); at += part) c.add(std::string_view(text).substr(at, part));
+        CHECK(c.words == words && c.chars == chars);
+    }
+}
+
 int main() {
     char *made = g_dir_make_tmp("stc-unit-XXXXXX", nullptr);
     if (!made) return 2;
@@ -1936,6 +1968,7 @@ int main() {
     test_settings();
     test_themes();
     test_unselected();
+    test_count();
     test_addresses();
     test_words();
     test_project_file(dir);

@@ -133,6 +133,7 @@ const std::pair<const char *, const char *> defaults[] = {
     {nullptr, "The window"},
     {"toggle_sidebar", "ctrl+k ctrl+b"},
     {"command_palette", "ctrl+shift+p"},
+    {"show_terminal", "ctrl+`, ctrl+dead_grave"},
     {"toggle_wrap", "alt+z, super+shift+w"},
     {nullptr, "Python"},
     {"python_run", "f5, ctrl+f5"},
@@ -469,6 +470,14 @@ Keymap::Result Keymap::feed(const GdkEventKey *event, std::string &command) {
     }
     pending.clear();
     return waiting ? Prefix : None;  // Swallow an unmatched second chord.
+}
+
+std::string Keymap::alone(const GdkEventKey *event) {
+    pending.clear();
+    std::string command;
+    const Result result = feed(event, command);
+    pending.clear();
+    return result == Run ? command : std::string();
 }
 
 std::string Keymap::label(const std::string &command) const {

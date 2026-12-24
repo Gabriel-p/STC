@@ -169,13 +169,13 @@ def panes(v, home):
             row = overview_row(v, 0, 300, width)
             return row[(width + side) // 2 - 100], row[width - 200]
 
-        # A light page is darker too, and a dark one is a trace lighter: here both are dark.
-        wait_for(lambda: near(pages()[0], (0x30, 0x38, 0x41), 1) and near(pages()[1], (0x35, 0x3C, 0x45), 1), pages, 5)
+        # The light page of a new tab is darker too, and a dark one is a trace lighter.
+        wait_for(lambda: near(pages()[0], (0x30, 0x38, 0x41), 1) and near(pages()[1], (0xDC, 0xDE, 0xDF), 1), pages, 5)
         v.key(CTRL, "k")
         v.key("Right")  # Go to the pane on the right, which exists.
         display.wait_window(v, "untitled")
         wait_for(lambda: near(bars()[0], aside, 4) and near(bars()[1], full, 2), bars, 5)
-        wait_for(lambda: near(pages()[0], (0x35, 0x3C, 0x45), 1) and near(pages()[1], (0x30, 0x38, 0x41), 1), pages, 5)
+        wait_for(lambda: near(pages()[0], (0x35, 0x3C, 0x45), 1) and near(pages()[1], (0xFC, 0xFD, 0xFD), 1), pages, 5)
         v.key(CTRL, "k")
         v.key("Left")
         display.wait_window(v, "a.py")
@@ -254,17 +254,17 @@ def unselected_page(v, home):
         def are(left, right):
             wait_for(lambda: near(pages()[0], left, 1) and near(pages()[1], right, 1), pages, 5)
 
-        are((0xCE, 0xCF, 0xD0), (0x30, 0x38, 0x41))
+        are((0xDC, 0xDE, 0xDF), (0x30, 0x38, 0x41))
         for _ in range(5):  # Painted again and again it stays the same.
             type_text(v, "abc")
             v.key("Page_Down")
             v.move(400, 300)
             v.scroll(400, 300, 1) if hasattr(v, "scroll") else v.click(400, 300, 5)
             sleep(0.1)
-        are((0xCE, 0xCF, 0xD0), (0x30, 0x38, 0x41))
+        are((0xDC, 0xDE, 0xDF), (0x30, 0x38, 0x41))
         v.key(CTRL, "k")
         v.key("Left")
-        are((0xEC, 0xEC, 0xEC), (0x35, 0x3C, 0x45))
+        are((0xFC, 0xFD, 0xFD), (0x35, 0x3C, 0x45))
         ini = home / ".config/stc/settings-user.ini"
         ini.write_text(ini.read_text().replace("theme=Mariana", "theme=Solarized Light"))
         are((0xFD, 0xF6, 0xE3), (0xF5, 0xEF, 0xDC))
@@ -1514,21 +1514,21 @@ def markdown_page(v, home):
 
     with start(v, home, [home / "a.py", home / "n.md"], "n.md", fresh=True) as app:
         app.wait("minimap group=0 n.md at")
-        wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+        wait_for(lambda: page() == (0xFC, 0xFD, 0xFD), page)
         v.key(ALT, "1")
         wait_for(lambda: luminance(page()) < 70, page)
         v.key(ALT, "2")
-        wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+        wait_for(lambda: page() == (0xFC, 0xFD, 0xFD), page)
         v.key(CTRL, "q")
         app.process.wait(timeout=10)
     with start(v, home, title="n.md") as app:
-        wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+        wait_for(lambda: page() == (0xFC, 0xFD, 0xFD), page)
     # Back on Python, a view shown before, no light edge stays beside the minimap.
     with start(v, home, [home / "n.md", home / "a.py"], "a.py", fresh=True) as app:
         app.wait("minimap group=0 a.py at")
         sleep(0.3)
         v.key(ALT, "1")
-        wait_for(lambda: page() == (0xEC, 0xEC, 0xEC), page)
+        wait_for(lambda: page() == (0xFC, 0xFD, 0xFD), page)
         v.key(ALT, "2")
         wait_for(lambda: luminance(page()) < 70, page)
         sleep(0.2)
@@ -1785,7 +1785,7 @@ def themes(v, home):
         app.wait("theme Mariana", count=2)
         sleep(0.2)
         assert near(look()["side"], dark["side"], 3), look()
-        assert near(look()["text"], (0xEC, 0xEC, 0xEC), 3), look()  # Markdown's own page.
+        assert near(look()["text"], (0xFC, 0xFD, 0xFD), 3), look()  # Markdown's own page.
         command(v, "switch between dark and light")
         app.wait("theme Solarized Light", count=2)
         is_(light)
@@ -1857,7 +1857,7 @@ def theme_files(v, home):
         app.wait("settings marks 1")
         # A .txt file has the light page, also under a dark theme.
         v.key(ALT, "1")
-        is_((0xEC, 0xEC, 0xEC))
+        is_((0xFC, 0xFD, 0xFD))
         v.key(CTRL, "q")
         app.process.wait(timeout=10)
     # A file of STC that you changed stays, one that is gone comes back, and one of an older STC is brought up to date.

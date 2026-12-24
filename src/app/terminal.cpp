@@ -1,0 +1,463 @@
+// Terminals below the editors. VTE, the library of GNOME's terminal, does the
+// work. It is loaded when the first terminal opens, so a start does not pay for
+// it and STC works without it.
+#include "app/window.hpp"
+#include "tools/spawn.hpp"
+
+#include <dlfcn.h>
+#include <gdk/gdkkeysyms.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <type_traits>
+
+namespace stc {
+namespace {
+constexpr long kKeptLines = 10000;
+
+// The few entry points of VTE 0.52 and later that STC uses, from vte/vte.h.
+struct Vte {
+    using Spawned = void (*)(GtkWidget *, GPid, GError *, gpointer);
+    GtkWidget *(*create)();
+    void (*spawn)(GtkWidget *, int pty_flags, const char *folder, char **argv, char **envv, GSpawnFlags, GSpawnChildSetupFunc,
+                  gpointer, GDestroyNotify, int timeout, GCancellable *, Spawned, gpointer);
+    void (*colours)(GtkWidget *, const GdkRGBA *text, const GdkRGBA *back, const GdkRGBA *palette, gsize count);
+    void (*cursor)(GtkWidget *, const GdkRGBA *);
+    void (*selection)(GtkWidget *, const GdkRGBA *);
+    void (*font)(GtkWidget *, const PangoFontDescription *);
+    void (*keep_lines)(GtkWidget *, glong);
+    void (*bell)(GtkWidget *, gboolean);
+    void (*copy)(GtkWidget *, int format);
+    void (*paste)(GtkWidget *);
+    void (*select_all)(GtkWidget *);
+    gboolean (*has_selection)(GtkWidget *);
+    gpointer (*pty)(GtkWidget *);
+    int (*pty_fd)(gpointer);
+    char *(*shell)();
+};
+
+const Vte *vte() {
+    static const Vte *const api = []() -> const Vte * {
+        static Vte v;
+        void *lib = dlopen("libvte-2.91.so.0", RTLD_NOW | RTLD_LOCAL);
+        if (!lib) return nullptr;
+        bool ok = true;
+        auto get = [&](auto &fn, const char *name) {
+            fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(dlsym(lib, name));
+            ok &= fn != nullptr;
+        };
+        get(v.create, "vte_terminal_new");
+        get(v.spawn, "vte_terminal_spawn_async");
+        get(v.colours, "vte_terminal_set_colors");
+        get(v.cursor, "vte_terminal_set_color_cursor");
+        get(v.selection, "vte_terminal_set_color_highlight");
+        get(v.font, "vte_terminal_set_font");
+        get(v.keep_lines, "vte_terminal_set_scrollback_lines");
+        get(v.bell, "vte_terminal_set_audible_bell");
+        get(v.copy, "vte_terminal_copy_clipboard_format");
+        get(v.paste, "vte_terminal_paste_clipboard");
+        get(v.select_all, "vte_terminal_select_all");
+        get(v.has_selection, "vte_terminal_get_has_selection");
+        get(v.pty, "vte_terminal_get_pty");
+        get(v.pty_fd, "vte_pty_get_fd");
+        get(v.shell, "vte_get_user_shell");
+        return ok ? &v : nullptr;
+    }();
+    return api;
+}
+
+GdkRGBA rgba(unsigned c) { return {(c >> 16 & 255) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0, 1}; }
+
+unsigned mix(unsigned a, unsigned b, double part) {
+    unsigned out = 0;
+    for (const int shift : {16, 8, 0}) {
+        const double x = a >> shift & 255, y = b >> shift & 255;
+        out |= static_cast<unsigned>(std::lround(x + (y - x) * part)) << shift;
+    }
+    return out;
+}
+
+GtkWidget *small_button(const char *tip, GtkWidget *content) {
+    auto *button = gtk_button_new();
+    gtk_container_add(GTK_CONTAINER(button), content);
+    gtk_widget_set_name(button, "terminal-button");
+    gtk_widget_set_tooltip_text(button, tip);
+    gtk_widget_set_focus_on_click(button, false);
+    gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+    return button;
+}
+}  // namespace
+
+struct Window::Terminal {
+    Window *win = nullptr;
+    GtkWidget *view = nullptr, *page = nullptr, *tab = nullptr, *label = nullptr;
+    GPid pid = 0;
+    fs::path folder;  // Where it started, and then where its shell is.
+    std::string name;
+    guint look = 0;
+
+    ~Terminal() {
+        if (look) g_source_remove(look);
+        // Closing the terminal hangs up on what runs in it. VTE then says that
+        // the shell ended, which must not close this one a second time.
+        if (view) g_signal_handlers_disconnect_by_data(view, this);
+        if (tab) gtk_widget_destroy(tab);
+        if (page) gtk_widget_destroy(page);
+    }
+
+    // The program in the foreground, unless that is the shell.
+    std::string running() const {
+        gpointer pty = pid ? vte()->pty(view) : nullptr;
+        const pid_t front = pty ? tcgetpgrp(vte()->pty_fd(pty)) : -1;
+        if (front <= 0 || front == pid) return {};
+        std::string program;
+        std::getline(std::ifstream("/proc/" + std::to_string(front) + "/comm"), program);
+        return program.empty() ? "a program" : program;
+    }
+
+    // Shows where the shell is and what it runs.
+    void rename() {
+        std::error_code ec;
+        if (pid)
+            if (const fs::path now = fs::read_symlink("/proc/" + std::to_string(pid) + "/cwd", ec); !ec) folder = now;
+        std::string text = folder == fs::path(g_get_home_dir()) ? "~" : folder.filename().empty() ? folder.string() : folder.filename().string();
+        if (const std::string program = running(); !program.empty()) text += " · " + program;
+        gtk_widget_set_tooltip_text(tab, home_path(folder).c_str());
+        if (text == name) return;
+        name = text;
+        gtk_label_set_text(GTK_LABEL(label), text.c_str());
+        if (win->trace) std::fprintf(stderr, "terminal name %s\n", text.c_str());
+    }
+};
+
+// Out of line, where Terminal is known.
+void Window::TerminalDelete::operator()(Terminal *t) const { delete t; }
+
+Window::Terminal *Window::terminal_shown() const {
+    return panel_showing(terminal_box) && terminal_at < terminals.size() ? terminals[terminal_at].get() : nullptr;
+}
+
+Window::Terminal *Window::terminal_focused() const {
+    Terminal *t = terminal_shown();
+    return t && gtk_window_get_focus(GTK_WINDOW(window)) == t->view ? t : nullptr;
+}
+
+// The project's folder that has the file being edited, or else the file's own.
+fs::path Window::terminal_folder() {
+    std::error_code ec;
+    if (const Buffer *b = active_buffer()) {
+        const fs::path at = b->repl ? b->repl->cwd : b->path.empty() ? b->origin.parent_path() : b->path.parent_path();
+        const fs::path project = project_folder(at);
+        for (const fs::path &dir : {project, at})
+            if (!dir.empty() && fs::is_directory(dir, ec)) return dir;
+    }
+    if (!project_root.empty() && fs::is_directory(project_root, ec)) return project_root;
+    return g_get_home_dir();
+}
+
+void Window::ensure_terminal_panel() {
+    if (terminal_box) return;
+    ensure_panel();
+    terminal_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(terminal_box, "terminal-panel");
+    auto *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_name(header, "terminal-bar");
+    // Many of them scroll out of sight instead of making the window wider.
+    auto *scroller = gtk_scrolled_window_new(nullptr, nullptr);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroller), true);
+    terminal_tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_container_add(GTK_CONTAINER(scroller), terminal_tabs);
+    gtk_box_pack_start(GTK_BOX(header), scroller, false, true, 0);
+    auto *more = small_button("New Terminal", plus_icon());
+    g_signal_connect(more, "clicked", callback([](GtkButton *, Window *w) { w->new_terminal(w->terminal_folder()); }), this);
+    gtk_box_pack_start(GTK_BOX(header), more, false, false, 0);
+    auto *hide = small_button("Hide the terminals. What runs in them goes on.", gtk_label_new("×"));
+    g_signal_connect(hide, "clicked", callback([](GtkButton *, Window *w) { w->show_panel(w->terminal_box, false); }), this);
+    gtk_box_pack_end(GTK_BOX(header), hide, false, false, 0);
+    gtk_box_pack_start(GTK_BOX(terminal_box), header, false, false, 0);
+    terminal_pages = gtk_stack_new();
+    gtk_box_pack_start(GTK_BOX(terminal_box), terminal_pages, true, true, 0);
+    gtk_stack_add_named(GTK_STACK(panel_stack), terminal_box, "terminal");
+}
+
+// The look of the page of code, and sixteen colours out of the theme.
+void Window::style_terminal(Terminal &t) {
+    const theme::Palette &c = theme::now;
+    const bool light = c.light();
+    // No theme names a magenta: the colour of code nearest to it.
+    unsigned magenta = c.columns[3];
+    double best = -1;
+    for (const unsigned one : {c.keyword, c.constant, c.number, c.name, c.definition, c.columns[0], c.columns[1], c.columns[2], c.columns[3],
+                               c.columns[4], c.columns[5], c.columns[6], c.columns[7], c.columns[8], c.columns[9]}) {
+        const double r = one >> 16 & 255, g = one >> 8 & 255, b = one & 255;
+        if (const double score = std::min(r, b) - g; score > best) {
+            best = score;
+            magenta = one;
+        }
+    }
+    const unsigned text = c.page.text, back = c.page.back;
+    const unsigned hues[] = {c.red, c.green, c.gold, c.blue, magenta, c.teal};
+    unsigned all[16];
+    // Black is the darkest and white the brightest, but on a light page white must be seen too.
+    all[0] = light ? c.white : mix(back, 0, 0.35);
+    all[7] = light ? mix(text, back, 0.25) : mix(text, back, 0.15);
+    all[8] = mix(text, back, light ? 0.35 : 0.45);
+    all[15] = light ? text : c.white;
+    for (int i = 0; i < 6; ++i) {
+        all[1 + i] = hues[i];
+        all[9 + i] = mix(hues[i], light ? 0 : 0xffffff, 0.18);
+    }
+    GdkRGBA palette[16];
+    for (int i = 0; i < 16; ++i) palette[i] = rgba(all[i]);
+    const GdkRGBA front = rgba(text), behind = rgba(back), cursor = rgba(c.page.caret), selected = rgba(c.page.selected);
+    vte()->colours(t.view, &front, &behind, palette, 16);
+    vte()->cursor(t.view, &cursor);
+    vte()->selection(t.view, &selected);
+    const Look &look = settings.base.look;
+    PangoFontDescription *font = pango_font_description_from_string(look.font.c_str());
+    pango_font_description_set_size(font, std::max(2, look.size + zoom) * PANGO_SCALE);
+    vte()->font(t.view, font);
+    pango_font_description_free(font);
+}
+
+void Window::style_terminals() {
+    for (auto &t : terminals) style_terminal(*t);
+}
+
+void Window::new_terminal(const fs::path &folder) {
+    if (!vte()) return message("The terminal needs the library VTE: sudo apt install libvte-2.91-0");
+    const gint64 began = g_get_monotonic_time();
+    ensure_terminal_panel();
+    terminals.push_back(std::unique_ptr<Terminal, TerminalDelete>(new Terminal));
+    Terminal &t = *terminals.back();
+    t.win = this;
+    t.folder = folder;
+    t.view = vte()->create();
+    vte()->keep_lines(t.view, kKeptLines);
+    vte()->bell(t.view, false);
+    style_terminal(t);
+    t.page = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_name(t.page, "terminal-page");
+    gtk_widget_set_margin_start(t.view, 9);
+    gtk_widget_set_margin_top(t.view, 4);
+    gtk_box_pack_start(GTK_BOX(t.page), t.view, true, true, 0);
+    auto *bar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(t.view)));
+    gtk_widget_set_name(bar, "vbar");
+    gtk_box_pack_start(GTK_BOX(t.page), bar, false, false, 0);
+    gtk_container_add(GTK_CONTAINER(terminal_pages), t.page);
+
+    t.tab = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_name(t.tab, "terminal-tab");
+    auto *choose = gtk_button_new();
+    gtk_widget_set_name(choose, "terminal-name");
+    gtk_widget_set_focus_on_click(choose, false);
+    t.label = gtk_label_new("");
+    gtk_label_set_ellipsize(GTK_LABEL(t.label), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_max_width_chars(GTK_LABEL(t.label), 32);
+    gtk_container_add(GTK_CONTAINER(choose), t.label);
+    g_signal_connect(choose, "clicked", callback([](GtkButton *, Terminal *t) { t->win->select_terminal(t); }), &t);
+    gtk_box_pack_start(GTK_BOX(t.tab), choose, false, false, 0);
+    auto *close = small_button("Close this terminal", gtk_label_new("×"));
+    g_signal_connect(close, "clicked", callback([](GtkButton *, Terminal *t) { t->win->close_terminal(t, true); }), &t);
+    gtk_box_pack_start(GTK_BOX(t.tab), close, false, false, 0);
+    gtk_box_pack_start(GTK_BOX(terminal_tabs), t.tab, false, false, 0);
+    t.rename();
+    gtk_widget_show_all(t.tab);
+    gtk_widget_show_all(t.page);
+
+    g_signal_connect(t.view, "child-exited", callback([](GtkWidget *, int status, Terminal *t) {
+        if (t->win->trace) std::fprintf(stderr, "terminal ended status=%d\n", status);
+        if (!t->win->closed) t->win->close_terminal(t, false);
+    }), &t);
+    // Output comes after a change of folder or program: then the name is looked at, a few times a second.
+    g_signal_connect(t.view, "contents-changed", callback([](GtkWidget *, Terminal *t) {
+        if (t->look) return;
+        t->look = g_timeout_add_full(G_PRIORITY_LOW, 250, [](gpointer data) -> gboolean {
+            auto *t = static_cast<Terminal *>(data);
+            t->look = 0;
+            t->rename();
+            return G_SOURCE_REMOVE;
+        }, t, nullptr);
+    }), &t);
+    g_signal_connect(t.view, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Terminal *t) -> gboolean {
+        if (ev->type != GDK_BUTTON_PRESS || ev->button != 3) return false;
+        t->win->terminal_menu(*t, ev);
+        return true;
+    }), &t);
+
+    // $SHELL, or that of the account.
+    std::string program = g_getenv("SHELL") ? g_getenv("SHELL") : "";
+    if (!is_executable(program)) {
+        char *shell = vte()->shell();
+        program = shell && *shell ? shell : "/bin/sh";
+        g_free(shell);
+    }
+    char *argv[] = {program.data(), nullptr};
+    // The answer may come after the terminal was closed, and then without a widget.
+    vte()->spawn(t.view, 0, folder.c_str(), argv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, -1, nullptr,
+                 [](GtkWidget *view, GPid pid, GError *error, gpointer data) {
+                     if (!view) return;
+                     auto *w = static_cast<Window *>(data);
+                     for (auto &t : w->terminals) {
+                         if (t->view != view) continue;
+                         if (error) {
+                             const std::string why = error->message;
+                             w->close_terminal(t.get(), false);
+                             return w->message("The terminal could not start: " + why);
+                         }
+                         t->pid = pid;
+                         t->rename();
+                         if (w->trace) std::fprintf(stderr, "terminal started pid=%d folder=%s\n", int(pid), t->folder.c_str());
+                         return;
+                     }
+                 }, this);
+    show_panel(terminal_box, true);
+    select_terminal(&t);
+    if (trace) std::fprintf(stderr, "terminal opened count=%zu us=%ld\n", terminals.size(), long(g_get_monotonic_time() - began));
+}
+
+void Window::select_terminal(Terminal *t) {
+    for (size_t i = 0; i < terminals.size(); ++i) {
+        auto *context = gtk_widget_get_style_context(terminals[i]->tab);
+        if (terminals[i].get() != t) {
+            gtk_style_context_remove_class(context, "on");
+            continue;
+        }
+        terminal_at = i;
+        gtk_style_context_add_class(context, "on");
+    }
+    gtk_stack_set_visible_child(GTK_STACK(terminal_pages), t->page);
+    gtk_widget_grab_focus(t->view);
+}
+
+void Window::close_terminal(Terminal *t, bool ask_first) {
+    if (ask_first)
+        if (const std::string program = t->running();
+            !program.empty() && !confirm("Close the terminal?", "“" + program + "” is still running in it and will be stopped.", "Close"))
+            return;
+    // It may have ended by itself while the question was there.
+    const auto it = std::find_if(terminals.begin(), terminals.end(), [t](const auto &each) { return each.get() == t; });
+    if (it == terminals.end()) return;
+    const bool front = terminal_shown() == t, had = terminal_focused() == t;
+    const auto gone = std::move(*it);
+    const size_t at = static_cast<size_t>(it - terminals.begin());
+    terminals.erase(it);
+    if (trace) std::fprintf(stderr, "terminal closed count=%zu\n", terminals.size());
+    if (terminals.empty()) {
+        terminal_at = 0;
+        // Its own focus goes to the text. One that is elsewhere stays.
+        GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
+        show_panel(terminal_box, false);
+        if (focused && !had) gtk_widget_grab_focus(focused);
+        return;
+    }
+    if (terminal_at > at || terminal_at >= terminals.size()) --terminal_at;
+    if (!front) return;
+    GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
+    select_terminal(terminals[terminal_at].get());
+    if (focused && !had) gtk_widget_grab_focus(focused);
+}
+
+// Shows them and goes there; from there, hides them.
+void Window::show_terminal() {
+    if (terminal_focused()) return show_panel(terminal_box, false);
+    if (terminals.empty()) return new_terminal(terminal_folder());
+    show_panel(terminal_box, true);
+    select_terminal(terminals[terminal_at].get());
+}
+
+// A terminal that waits there already will do.
+void Window::open_terminal(const fs::path &folder) {
+    std::error_code ec;
+    if (!fs::is_directory(folder, ec)) return message(home_path(folder) + " is not there.");
+    for (auto &t : terminals) {
+        if (!t->pid || !t->running().empty()) continue;
+        t->rename();
+        if (!fs::equivalent(t->folder, folder, ec)) continue;
+        show_panel(terminal_box, true);
+        return select_terminal(t.get());
+    }
+    new_terminal(folder);
+}
+
+// What runs in the terminals would end with the window.
+bool Window::leave_terminals() {
+    std::string programs;
+    int count = 0;
+    for (auto &t : terminals)
+        if (const std::string one = t->running(); !one.empty()) {
+            programs += (count++ ? ", “" : "“") + one + "”";
+        }
+    if (!count) return true;
+    return ask("Programs still run in the terminal", programs + " will be stopped if you quit.",
+               {{"_Cancel", 0}, {"_Quit Anyway", 1}}, 0) == 1;
+}
+
+// Its programs get the keys, but for a few that lead out of it.
+bool Window::terminal_key(Terminal &t, GdkEventKey *event) {
+    const unsigned mods = event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK);
+    if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
+        const guint key = gdk_keyval_to_lower(event->keyval);
+        if (key == GDK_KEY_c) return vte()->copy(t.view, 1), true;
+        if (key == GDK_KEY_v) return vte()->paste(t.view), true;
+    }
+    const std::string id = keymap.alone(event);
+    static constexpr std::string_view ours[] = {"show_terminal", "new_terminal", "command_palette", "focus_group_1", "focus_group_2",
+                                                "focus_group_3", "focus_group_4", "zoom_in", "zoom_out", "zoom_reset"};
+    if (std::find(std::begin(ours), std::end(ours), id) == std::end(ours)) return false;
+    run_command(id);
+    return true;
+}
+
+bool Window::terminal_edit(const char *what) {
+    Terminal *t = terminal_focused();
+    if (!t) return false;
+    const std::string_view action = what;
+    if (action == "copy") vte()->copy(t->view, 1);
+    else if (action == "paste") vte()->paste(t->view);
+    else if (action == "select_all") vte()->select_all(t->view);
+    return true;
+}
+
+void Window::terminal_menu(Terminal &t, GdkEventButton *event) {
+    gtk_widget_grab_focus(t.view);
+    auto *menu = gtk_menu_new();
+    gtk_menu_attach_to_widget(GTK_MENU(menu), t.view, nullptr);
+    auto add = [&](const char *title, const char *id, bool enabled = true) {
+        auto *item = gtk_menu_item_new_with_label(title);
+        gtk_widget_set_sensitive(item, enabled);
+        g_object_set_data(G_OBJECT(item), "do", const_cast<char *>(id));
+        g_signal_connect(item, "activate", callback([](GtkMenuItem *item, Window *w) {
+            const std::string_view id = static_cast<const char *>(g_object_get_data(G_OBJECT(item), "do"));
+            Terminal *t = w->terminal_shown();
+            if (!t) return;
+            if (id == "new") w->new_terminal(t->folder);
+            else if (id == "close") w->close_terminal(t, true);
+            else gtk_widget_grab_focus(t->view), w->terminal_edit(id.data());
+        }), this);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    };
+    auto rule = [&] { gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new()); };
+    add("Copy", "copy", vte()->has_selection(t.view));
+    add("Paste", "paste");
+    add("Select All", "select_all");
+    rule();
+    add("New Terminal Here", "new");
+    add("Close Terminal", "close");
+    gtk_widget_show_all(menu);
+    g_signal_connect(menu, "deactivate", callback([](GtkWidget *menu, gpointer) {
+        // Activation follows deactivation: destroy the menu after it.
+        g_idle_add([](gpointer data) -> gboolean {
+            gtk_widget_destroy(GTK_WIDGET(data));
+            return G_SOURCE_REMOVE;
+        }, menu);
+    }), nullptr);
+    if (trace) std::fprintf(stderr, "terminal menu\n");
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
+}
+
+}  // namespace stc

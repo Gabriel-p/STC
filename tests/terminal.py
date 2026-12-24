@@ -1,0 +1,303 @@
+"""STC 0.8.0: terminals below the editors, and the counts and the caret's place at the bottom.
+
+Run with `python3 tests/terminal.py [test ...]`. The shell is bash in a private home.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+from editor import CTRL, desktop, sleep, wait_for
+from project import command, latencies, p95
+from workflow import ALT, SHIFT, configure, start, type_text
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+import display  # noqa: E402
+
+
+def shell(home):
+    (home / ".bashrc").write_text("PS1='$ '\n")
+    (home / ".hushlogin").touch()
+
+
+def run_line(v, home, line, name="out"):
+    """Types a line that writes to a file and gives back what it wrote."""
+    out = home / name
+    out.unlink(missing_ok=True)
+    type_text(v, f"{line} > {out}\n")
+    wait_for(lambda: out.exists() and out.read_text().endswith("\n"), f"nothing from {line}")
+    return out.read_text().strip()
+
+
+def make(home):
+    proj = home / "proj"
+    (proj / "sub").mkdir(parents=True)
+    (proj / "sub/a.py").write_text("x = 1\n")
+    (proj / "b.txt").write_text("words here\n")
+    return proj
+
+
+def folders(v, home):
+    """Show Terminal starts in the project, Open Terminal Here in the file's folder; one that waits there is used again."""
+    configure(home)
+    shell(home)
+    proj = make(home)
+    with start(v, home, [proj, proj / "sub/a.py"], "a.py", fresh=True) as app:
+        app.wait("menus filled")
+        assert "libvte" not in Path(f"/proc/{app.process.pid}/maps").read_text(), "VTE is loaded before it is needed"
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        assert run_line(v, home, "pwd") == str(proj)
+        command_from_text(v, "open terminal here")
+        app.wait("terminal started", count=2)
+        assert run_line(v, home, "pwd") == str(proj / "sub")
+        app.wait("terminal name sub")
+        # It is where the new one would be, and nothing runs in it.
+        command_from_text(v, "open terminal here")
+        sleep(0.4)
+        assert app.text().count("terminal started") == 2, app.text()[-1500:]
+        type_text(v, "cd ..\n")
+        app.wait("terminal name proj", count=2)
+        command_from_text(v, "open terminal here")
+        app.wait("terminal started", count=3)
+        # The end of a shell closes its tab, and the last one the panel.
+        for left in (2, 1, 0):
+            sleep(0.3)
+            v.key(CTRL, "d")
+            app.wait(f"terminal closed count={left}")
+        app.wait("panel hidden")
+        type_text(v, "yy")
+        app.wait("edit us=")
+        assert app.clipboard().startswith(b"yyx = 1"), app.clipboard()
+    # From the side bar's menu, for a file and for a folder.
+    with start(v, home, [proj, proj / "b.txt"], "b.txt", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.3)
+        for y, where, count in ((85, proj, 10), (63, proj / "sub", 8)):
+            v.click(80, y, 3)
+            sleep(0.3)
+            for _ in range(count):
+                v.key("Down")
+            v.key("Return")
+            app.wait(f"folder={where}\n")
+            assert run_line(v, home, "pwd") == str(where)
+        # Two of them: the first is in front again, and the other can be closed on its tab.
+        assert app.text().count("terminal opened") == 2
+    # Without a folder it is that of the file, and without a file the home folder.
+    with start(v, home, [proj / "b.txt"], "b.txt", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        assert run_line(v, home, "pwd") == str(proj)
+    with start(v, home, [], "untitled", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        assert run_line(v, home, "pwd") == str(home)
+    print("folders: of the project, the file and the home; a waiting one is used again; the library loads when needed")
+
+
+def command_from_text(v, name):
+    v.key(CTRL, "1")
+    sleep(0.1)
+    command(v, name)
+
+
+def keys(v, home):
+    """The terminal gets the keys that are commands elsewhere, and Ctrl+` hides it with what runs in it."""
+    configure(home)
+    shell(home)
+    (home / "a.txt").write_text("one two")
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        assert run_line(v, home, "echo first") == "first"
+        # Ctrl+P is the line before, Ctrl+W deletes a word, Ctrl+K and Ctrl+D do not start a chord.
+        v.key(CTRL, "p")
+        for _ in range(3):
+            v.key(CTRL, "w")
+        type_text(v, "echo k")
+        v.key(CTRL, "a")
+        v.key(CTRL, "k")
+        assert run_line(v, home, "echo clean") == "clean"
+        assert "palette" not in app.text() and "a.txt" in " ".join(display.titles(v)), app.text()[-800:]
+        # Ctrl+C stops a program; its name is on the tab while it runs.
+        type_text(v, "sleep 50\n")
+        app.wait("terminal name ~ · sleep")
+        v.key(CTRL, "c")
+        app.wait("terminal name ~\n", count=2)
+        # Hidden and shown, the same shell goes on.
+        type_text(v, "mark=kept\n")
+        v.key(CTRL, "grave")
+        app.wait("panel hidden")
+        v.key(CTRL, "grave")
+        app.wait("panel shown", count=2)
+        assert app.text().count("terminal started") == 1
+        assert run_line(v, home, "echo $mark") == "kept"
+        # Copy and paste, with Shift as in other terminals, and from the palette's commands for the text.
+        v.key(CTRL, "1")
+        v.key(CTRL, "a")
+        v.key(CTRL, "c")
+        v.key(CTRL, "grave")
+        type_text(v, "echo ")
+        v.key(CTRL, SHIFT, "v")
+        sleep(0.2)
+        assert run_line(v, home, "") == "one two"
+        # From the text, Ctrl+` goes to the terminal that shows. Escape leaves it there.
+        v.key(CTRL, "1")
+        v.key("Escape")
+        sleep(0.2)
+        assert app.text().count("panel hidden") == 1, app.text()[-800:]
+        v.key(CTRL, "grave")
+        assert run_line(v, home, "echo back") == "back"
+        assert app.text().count("panel hidden") == 1
+    print("keys: shell keys reach the shell; Ctrl+` shows, enters and hides; Escape does not close it")
+
+
+def closing(v, home):
+    """A program that still runs is asked about, before its tab closes and before STC quits, and ends with them."""
+    configure(home)
+    shell(home)
+    (home / "a.txt").write_text("one\n")
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        pid = int(re.search(r"terminal started pid=(\d+)", app.text()).group(1))
+        type_text(v, "sleep 60\n")
+        app.wait("· sleep")
+        v.key(CTRL, "1")
+        v.key(CTRL, "q")
+        app.wait("dialog Programs still run in the terminal")
+        sleep(0.3)
+        v.key("Escape")
+        sleep(0.4)
+        assert app.process.poll() is None and Path(f"/proc/{pid}").exists()
+        v.key(CTRL, "q")
+        app.wait("dialog Programs still run in the terminal", count=2)
+        sleep(0.3)
+        v.key(ALT, "q")
+        assert app.process.wait(timeout=10) == 0
+        wait_for(lambda: not Path(f"/proc/{pid}").exists(), "the shell still runs")
+    # A waiting shell is no reason to ask.
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        sleep(0.4)
+        v.key(CTRL, "1")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+        assert "dialog" not in app.text()
+    print("closing: asks when a program runs, not for a waiting shell; nothing is left running")
+
+
+def flood(v, home):
+    """Typing in the text stays quick while a program in the terminal prints without pause."""
+    configure(home)
+    shell(home)
+    (home / "a.py").write_text("x = 1\n" * 200)
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        type_text(v, "yes some words\n")
+        app.wait("· yes")
+        v.key(CTRL, "1")
+        since = len(app.text())
+        for ch in "typed_beside = 1\n" * 4:
+            type_text(v, ch)
+        sleep(0.3)
+        times = latencies(app.text(), since)
+        assert p95(times) < 60, sorted(times)[-10:]
+        v.key(CTRL, "grave")
+        v.key(CTRL, "c")
+        app.wait("terminal name ~\n", count=2)
+    print(f"flood: typing p95 {p95(times):.1f} ms over {len(times)} keys beside `yes`")
+
+
+def build(v, home):
+    """The output of a LaTeX build takes the terminal's place without taking the keyboard to nowhere."""
+    configure(home)
+    shell(home)
+    (home / "p.tex").write_text("\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n")
+    with start(v, home, [home / "p.tex"], "p.tex", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        command(v, "show or hide build output")
+        sleep(0.3)
+        v.key(CTRL, "1")
+        v.key(CTRL, "grave")
+        assert run_line(v, home, "echo still") == "still"
+    print("build: the terminal stays usable around it")
+
+
+def counts(v, home):
+    """The bottom has the lines, words and characters, and messages take their place for a while."""
+    configure(home)
+    body = "one two\r\nthrée\r\n"
+    (home / "a.txt").write_bytes(body.encode())
+    (home / "big.txt").write_text("four words per line\n" * 100_000)
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        app.wait("bottom 3 Lines, 3 Words, 14 Chars | Ln 1, Col 1")
+        type_text(v, "a b ")
+        app.wait("bottom 3 Lines, 5 Words, 18 Chars | Ln 1, Col 5")
+        v.key(CTRL, "z")
+        app.wait("bottom 3 Lines, 3 Words, 14 Chars | Ln 1, Col 1", count=2)
+        v.key(CTRL, "n")
+        app.wait("bottom 1 Line, 0 Words, 0 Chars | Ln 1, Col 1")
+        v.key("x")
+        app.wait("bottom 1 Line, 1 Word, 1 Char | Ln 1, Col 2")
+        command(v, "line endings unix")
+    with start(v, home, [home / "big.txt"], "big.txt", fresh=True) as app:
+        app.wait("counted words=400000 chars=2000000")
+        app.wait("bottom 100001 Lines, 400000 Words, 2000000 Chars | Ln 1, Col 1")
+        type_text(v, "more ")
+        app.wait("bottom 100001 Lines, 400001 Words, 2000005 Chars | Ln 1, Col 6")
+        v.key(CTRL, "w")
+    print("counts: of small and large files, after typing and undo, for new tabs")
+
+
+def new_tab(v, home):
+    """A new tab has the page of text files, near white in Mariana, until it becomes code."""
+    configure(home)
+    (home / "a.py").write_text("x = 1\n")
+    (home / "n.txt").write_text("words\n")
+
+    def page():
+        data = v.pixels((420, 300, 200, 60))
+        pixels = [data[i:i + 3][::-1] for i in range(0, len(data), 4)]
+        return tuple(max(set(pixels), key=pixels.count))
+
+    paper, code = (0xFC, 0xFD, 0xFD), (0x30, 0x38, 0x41)
+    with start(v, home, [home / "a.py", home / "n.txt"], "n.txt", fresh=True) as app:
+        app.wait("minimap group=0 n.txt at")
+        wait_for(lambda: page() == paper, page)
+        v.key(ALT, "1")
+        wait_for(lambda: page() == code, page)
+        v.key(CTRL, "n")
+        wait_for(lambda: page() == paper, page)
+        type_text(v, "kept text")
+        command(v, "syntax python")
+        wait_for(lambda: page() == code, page)
+        command(v, "syntax plain text")
+        wait_for(lambda: page() == paper, page)
+        sleep(1.2)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, title="untitled") as app:  # The start brings it back.
+        wait_for(lambda: page() == paper, page)
+        v.key(CTRL, "a")
+        v.key("BackSpace")
+    print("new_tab: the page of text, also after a restart; code's once it is code")
+
+
+def run():
+    tests = [folders, keys, closing, flood, build, counts, new_tab]
+    wanted = sys.argv[1:]
+    for test in tests:
+        if wanted and test.__name__ not in wanted:
+            continue
+        with desktop() as (v, home):
+            v.env.update(STC_TRACE="1", SHELL="/bin/bash")
+            test(v, home)
+    print("Terminal tests passed")
+
+
+if __name__ == "__main__":
+    run()

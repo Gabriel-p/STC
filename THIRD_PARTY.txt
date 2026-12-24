@@ -34,6 +34,10 @@ https://github.com/sbosio/rla-es, under the MPL 1.1 among other licenses; the
 notices are in data/dictionaries/LICENSE.txt. STC reads them with Hunspell,
 https://hunspell.github.io, if the system has it.
 
+The terminal is VTE, https://gitlab.gnome.org/GNOME/vte, under the LGPL 3 or
+later. STC does not contain it, and uses the library of the system if there is
+one.
+
 The file icons in the side bar (data/icons) are from FileIcons,
 https://github.com/braver/FileIcons, Copyright (c) 2018 Koen Lageveen, under
 the MIT License; the license is in data/icons/LICENSE.txt.

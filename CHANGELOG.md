@@ -2,6 +2,14 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.0-alpha · 24 December 2026
+
+- A terminal below the editors. "View: Show Terminal", Ctrl+\` or the View menu opens it in the project's folder that has the file being edited, or else in the file's own; from inside, Ctrl+\` hides it again and what runs in it goes on. It can hold several, in tabs. "Open Terminal Here", in the right-click menus of the side bar, of tabs and of the text, opens one in the file's folder. It needs the VTE library, which Ubuntu's desktop has.
+- A new tab has the light page of text files, as it is one until you give it another syntax.
+- In Mariana, the default theme, the page of Markdown and `.txt` files is nearly white, `#fcfdfd`.
+- The bottom of the window shows how many lines, words and characters the file has, and after them the line and column of the caret, in place of the two keyboard shortcuts it named. A message takes the place of the counts for some seconds.
+- The line endings are no longer named at the bottom ("LF"). View > Line Endings marks those of the file.
+
 ## 0.7.10-alpha · 23 December 2026
 
 - Fourteen more themes: Catppuccin (Mocha, Macchiato, Frappe and Latte), Dracula, Gruvbox Dark and Light, Monokai, Nord, One Dark and Light, Solarized Dark, and Tokyo Night and its light one. "UI: Select Theme" shows them. In the dark ones Markdown and `.txt` files keep a light page, in the colours of the theme's light relative.
