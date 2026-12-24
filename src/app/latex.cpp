@@ -652,6 +652,9 @@ void Window::latex_start(LatexRoot &r) {
         for (const auto &a : options.argv) line += " " + a;
         std::fprintf(stderr, "latex build start root=%s argv=%s\n", r.main.c_str(), line.c_str());
     }
+    std::string line;
+    for (const auto &a : options.argv) line += (line.empty() ? "" : " ") + a;
+    note("LaTeX", line);
     if (!r.process->start(options, error)) {
         r.process.reset();
         stop("Could not start latexmk: " + error);
@@ -757,6 +760,10 @@ void Window::latex_finished(LatexRoot &r) {
             std::fprintf(stderr, "latex problem severity=%d source=%s at=%s:%d message=%s\n", p.severity,
                          p.source.c_str(), p.file.c_str(), p.line, first_line(p.message).c_str());
     }
+    int told = 0;
+    for (const auto &p : r.problems)
+        if (p.severity == 1 && told++ < 10)
+            note(p.source, (p.file.empty() ? "" : p.file.filename().string() + (p.line > 0 ? ":" + std::to_string(p.line) : "") + ": ") + first_line(p.message), true);
     for (auto &b : buffers)
         if (b->lang == Language::LaTeX || b->lang == Language::BibTeX) latex_mark(b.get());
     step_build = !r.problems.empty();
@@ -986,6 +993,7 @@ void Window::show_panel(GtkWidget *child, bool visible) {
         if (panel_showing(child)) {
             gtk_widget_hide(panel_stack);
             if (trace) std::fprintf(stderr, "panel hidden\n");
+            gtk_widget_queue_draw(terminal_button);
             gtk_widget_grab_focus(current().view->edit.widget);
         }
         return;
@@ -994,11 +1002,29 @@ void Window::show_panel(GtkWidget *child, bool visible) {
     gtk_stack_set_visible_child(GTK_STACK(panel_stack), child);
     gtk_widget_show(panel_stack);
     if (trace) std::fprintf(stderr, "panel shown\n");
+    gtk_widget_queue_draw(terminal_button);
     GtkAllocation a;
     gtk_widget_get_allocation(body_paned, &a);
     const int height = a.height > 100 ? a.height : 600;
     if (gtk_paned_get_position(GTK_PANED(body_paned)) <= 0 || gtk_paned_get_position(GTK_PANED(body_paned)) >= height - 40)
         gtk_paned_set_position(GTK_PANED(body_paned), height * 62 / 100);
+}
+
+// The look of the text in the panel: that of code, without numbers.
+void Window::style_output(Editor &e) {
+    gtk_widget_set_name(e.widget, "buffer");  // For its scroll bars.
+    Look look = settings.base.look;
+    look.numbers = false;
+    look.ruler = 0;
+    look.guides = false;
+    look.past_end = false;
+    e.configure(look);
+    e.colors(Language::Plain);
+    e.send(SCI_SETZOOM, zoom);
+    e.show_numbers(false, false);
+    e.send(SCI_SETMARGINWIDTHN, symbol_margin, 0);
+    e.send(SCI_SETCARETLINEVISIBLE, 1);
+    e.send(SCI_SETCARETLINEVISIBLEALWAYS, 1);
 }
 
 void Window::ensure_build_panel() {
@@ -1014,24 +1040,14 @@ void Window::ensure_build_panel() {
     gtk_box_pack_start(GTK_BOX(header), build_title, true, true, 0);
     auto *hint = gtk_label_new(("Double-click or " + way_to("next_result") + " to go to a problem · " + way_to("cancel_build") + " cancels").c_str());
     gtk_widget_set_name(hint, "panel-hint");
+    gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
     gtk_box_pack_end(GTK_BOX(header), hint, false, false, 0);
     gtk_box_pack_start(GTK_BOX(build_box), header, false, false, 0);
     build_view = std::make_unique<Editor>();
     Editor &e = *build_view;
-    Look look = settings.base.look;
-    look.numbers = false;
-    look.ruler = 0;
-    look.guides = false;
-    look.past_end = false;
-    e.configure(look);
-    e.colors(Language::Plain);
-    e.send(SCI_SETZOOM, zoom);
-    e.show_numbers(false, false);
-    e.send(SCI_SETMARGINWIDTHN, symbol_margin, 0);
+    style_output(e);
     e.send(SCI_SETUNDOCOLLECTION, 0);
     e.send(SCI_SETREADONLY, 1);
-    e.send(SCI_SETCARETLINEVISIBLE, 1);
-    e.send(SCI_SETCARETLINEVISIBLEALWAYS, 1);
     g_signal_connect(e.widget, SCINTILLA_NOTIFY, callback([](GtkWidget *, gint, SCNotification *n, Window *w) {
         if (n->nmhdr.code == SCN_DOUBLECLICK) w->build_jump_line(n->line);
     }), this);

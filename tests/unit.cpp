@@ -24,6 +24,7 @@
 #include "tools/lsp.hpp"
 #include "tools/pydef.hpp"
 #include "tools/prose.hpp"
+#include "tools/remember.hpp"
 #include "tools/repl_text.hpp"
 #include "tools/spawn.hpp"
 #include "tools/spell.hpp"
@@ -1959,6 +1960,40 @@ void test_count() {
     }
 }
 
+void test_remember(const fs::path &dir) {
+    const auto keep = [](const char *c) { return CommandMemory::worth_keeping(c); };
+    CHECK(keep("ls") && keep("git commit -m 'one; two'") && keep("echo \\\"x") && keep("find . -name '*.py' | wc -l"));
+    CHECK(!keep("") && !keep("l") && !keep(" secret") && !keep("# note") && !keep("echo 'open") && !keep("ls \\") && !keep("ls |") && !keep("ls &&"));
+    CHECK(!keep("for i in 1 2; do") && !keep("done") && !keep("cat <<EOF") && !keep("a\tb") && !keep(std::string(2000, 'x').c_str()));
+    // bash with times, zsh's extended history with a command of two lines and a byte it writes in its own way.
+    CHECK(CommandMemory::read_history("#1700000000\nls -la\npwd\n") == (std::vector<std::string>{"ls -la", "pwd"}));
+    CHECK(CommandMemory::read_history(": 1700000000:0;make all \n: 1700000001:2;for x\\\ndo ls\\\ndone\n: 1700000002:0;echo \xc3\x83\x81\n: no time\n") ==
+          (std::vector<std::string>{"make all", "echo \xc3\xa1", ": no time"}));
+    const fs::path own = dir / "made/terminal-commands", history = dir / "history";
+    std::ofstream(history) << "git status\ngit push\ncd gone\n";
+    CommandMemory m;
+    m.load(own, history);
+    CHECK(m.size() == 3 && m.suggest("git", "/a") == "git push" && m.suggest("git push", "/a").empty() && m.suggest("x", "/a").empty());
+    m.add("git log", "/a");
+    m.add("git log", "/a");
+    m.add("git diff", "/b");
+    m.add(" git secret", "/a");
+    CHECK(m.size() == 5 && m.suggest("git ", "/a") == "git log" && m.suggest("git ", "/b") == "git diff" && m.suggest("git ", "/c") == "git diff");
+    CHECK(m.suggest("g", "/c", [](const std::string &c) { return c != "git diff"; }) == "git log" && m.suggest(" g", "/a").empty());
+    CHECK((fs::status(own).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+    CommandMemory again;
+    again.load(own, history);
+    CHECK(again.size() == 5 && again.suggest("git ", "/a") == "git log");
+    CHECK(again.forget() && !fs::exists(own) && again.size() == 3 && again.suggest("git ", "/a") == "git push" && fs::exists(history));
+    // A long file is cut to its newer half.
+    std::ofstream many(own);
+    for (int i = 0; i < 10001; ++i) many << "1\t/a\tcommand " << i << "\n";
+    many.close();
+    again.load(own, {});
+    again.load(own, {});
+    CHECK(again.size() == 5000 && again.suggest("command ", "/a") == "command 10000");
+}
+
 int main() {
     char *made = g_dir_make_tmp("stc-unit-XXXXXX", nullptr);
     if (!made) return 2;
@@ -1969,6 +2004,7 @@ int main() {
     test_themes();
     test_unselected();
     test_count();
+    test_remember(dir);
     test_addresses();
     test_words();
     test_project_file(dir);

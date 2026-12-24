@@ -479,16 +479,16 @@ bool Window::restore_layout(const std::string &text) {
 void Window::place_sidebar() {
     GtkPaned *pane = GTK_PANED(side_paned);
     if (trace && !sidebar_place_pending) std::fprintf(stderr, "sidebar side=%s\n", sidebar_right ? "right" : "left");
-    GtkWidget *first = sidebar_right ? groups_area : sidebar, *second = sidebar_right ? sidebar : groups_area;
+    GtkWidget *first = sidebar_right ? body_paned : sidebar, *second = sidebar_right ? sidebar : body_paned;
     if (gtk_paned_get_child1(pane) != first) {
         std::vector<GtkWidget *> held;
-        for (GtkWidget *child : {sidebar, groups_area})
+        for (GtkWidget *child : {sidebar, body_paned})
             if (gtk_widget_get_parent(child)) {
                 held.push_back(GTK_WIDGET(g_object_ref(child)));
                 gtk_container_remove(GTK_CONTAINER(side_paned), child);
             }
-        gtk_paned_pack1(pane, first, first == groups_area, false);
-        gtk_paned_pack2(pane, second, second == groups_area, false);
+        gtk_paned_pack1(pane, first, first == body_paned, false);
+        gtk_paned_pack2(pane, second, second == body_paned, false);
         for (GtkWidget *child : held) g_object_unref(child);
     }
     // Its button is on the same side of the bar at the bottom.

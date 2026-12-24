@@ -134,11 +134,11 @@ with session() as v:
             x, y, width, card_x, card_y = map(int, found[-1])
             assert x > 241 and y > 75 and card_y == y and (card_x == x + width + 4 or card_x < x), found[-1]
             v.key("Escape")
-            v.click(100, 587)
+            v.click(130, 587)
             sleep(0.4)
             if len(sys.argv) > 1:
                 v.shot(sys.argv[1] + "/menu.png")
-            now = v.pixels((49, 380, 150, 180))
+            now = v.pixels((79, 380, 150, 180))
             assert "syntax menu" in trace.read_text() and any(now[i] > 200 for i in range(0, len(now), 4)), "no menu"
             v.key("Escape")
             print("Wayland completion card and syntax menu in place")

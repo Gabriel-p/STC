@@ -2,6 +2,16 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.1-alpha · 24 December 2026
+
+- The terminal suggests the rest of a command as you type it, from those typed before in STC's terminals and in your shell's history, first those from the same folder. Right or End takes it, and Ctrl+Right takes one word. Lines that begin with a space, passwords and what is typed into programs are not remembered. "Terminal: Forget Remembered Commands" deletes STC's list, and `suggest_commands=false` under `[terminal]` turns it off.
+- "View: Show Messages" lists what STC said at the bottom, where it goes away after some seconds, and what ty, Ruff and LaTeX builds did, with the time and with problems in red. A click on a message at the bottom opens the list.
+- A button beside the gear shows and hides the terminal.
+- The terminal, the build output and the messages are beside the side bar and no longer below it.
+- The foot of the side bar also shows how full the disk is that has the project, or the home folder.
+- The build output follows a change of theme or zoom, and its scroll bar has the theme's colours.
+- The README named an older version. The tests compare it now.
+
 ## 0.8.0-alpha · 24 December 2026
 
 - A terminal below the editors. "View: Show Terminal", Ctrl+\` or the View menu opens it in the project's folder that has the file being edited, or else in the file's own; from inside, Ctrl+\` hides it again and what runs in it goes on. It can hold several, in tabs. "Open Terminal Here", in the right-click menus of the side bar, of tabs and of the text, opens one in the file's folder. It needs the VTE library, which Ubuntu's desktop has.

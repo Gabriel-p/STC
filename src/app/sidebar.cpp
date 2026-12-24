@@ -1,7 +1,10 @@
-// The side bar's icons, and the processor and memory monitor at its foot.
+// The side bar's icons, and the processor, memory and disk monitor at its foot.
 #include "app/process.hpp"
 #include "app/window.hpp"
+#include "io/worker.hpp"
 #include "theme.hpp"
+
+#include <sys/statvfs.h>
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +17,7 @@ constexpr int kIconWidth = 18, kIconHeight = 16;
 constexpr int kLowRow = 19, kPad = 12, kEdge = 7;
 constexpr int kAbove = 7;  // More room over the monitor.
 constexpr guint kSampleMs = 2000;
+constexpr gint64 kDiskUs = 30 * G_USEC_PER_SEC;
 
 void source(cairo_t *cr, unsigned c, double alpha = 1) {
     cairo_set_source_rgba(cr, (c >> 16 & 255) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0, alpha);
@@ -58,6 +62,8 @@ std::string gigabytes(double value) {
     std::snprintf(text, sizeof text, value < 10 ? "%.1f" : "%.0f", value);
     return text;
 }
+
+std::string disk_size(double value) { return value < 1000 ? gigabytes(value) + " GB" : gigabytes(value / 1000) + " TB"; }
 }  // namespace
 
 // Each icon is read once, the first time a row shows it.
@@ -130,17 +136,19 @@ void Window::apply_sidebar_font() {
         g_object_unref(text);
         monitor_row = std::max(kLowRow, high + 2);
     }
-    gtk_widget_set_size_request(monitor, -1, kAbove + 2 * monitor_row + 2 * kEdge);
+    gtk_widget_set_size_request(monitor, -1, monitor_height());
     size_marks();
     if (tree) gtk_tree_view_columns_autosize(GTK_TREE_VIEW(tree));
     if (trace) std::fprintf(stderr, "side bar font=%d row=%d\n", settings.sidebar_font, monitor_row);
 }
 
+int Window::monitor_height() const { return kAbove + 3 * monitor_row + 2 * kEdge; }
+
 // ── Usage monitor ───────────────────────────────────────────────────────
 
 void Window::build_monitor() {
     monitor = gtk_drawing_area_new();
-    gtk_widget_set_size_request(monitor, -1, kAbove + 2 * monitor_row + 2 * kEdge);
+    gtk_widget_set_size_request(monitor, -1, monitor_height());
     gtk_widget_set_no_show_all(monitor, true);
     gtk_widget_set_visible(monitor, monitor_visible);
     gtk_box_pack_end(GTK_BOX(sidebar), monitor, false, false, 0);
@@ -209,16 +217,48 @@ bool Window::read_usage() {
             usage.memory = installed - available;
         }
     }
+    read_disk_use();
     const bool changed = usage.cpu != before.cpu || gigabytes(usage.memory) != gigabytes(before.memory);
-    if (changed) {
+    if (changed) tip_monitor();
+    return changed;
+}
+
+// Every half minute, and on a worker: a network folder may take long to answer.
+void Window::read_disk_use() {
+    const fs::path of = project_root.empty() ? fs::path(g_get_home_dir()) : project_root;
+    const gint64 now = g_get_monotonic_time();
+    if (disk_reading || (of == disk_of && now - disk_read_us < kDiskUs)) return;
+    disk_reading = true;
+    disk_of = of;
+    disk_read_us = now;
+    auto got = std::make_shared<struct statvfs>();
+    auto read = std::make_shared<bool>(false);
+    background([of, got, read] { *read = statvfs(of.c_str(), got.get()) == 0; }, [this, of, got, read] {
+        disk_reading = false;
+        if (closed) return;
+        const double unit = double(got->f_frsize) / 1e9;
+        const double total = *read ? double(got->f_blocks) * unit : 0, used = total - (*read ? double(got->f_bfree) * unit : 0);
+        const bool same = gigabytes(used) == gigabytes(usage.disk) && total == usage.disk_total;
+        usage.disk = used;
+        usage.disk_total = total;
+        usage.disk_free = *read ? double(got->f_bavail) * unit : 0;
+        tip_monitor();
+        if (!same) gtk_widget_queue_draw(monitor);
+        if (trace) std::fprintf(stderr, "usage disk=%.1f of %.1f free=%.1f at %s\n", usage.disk, usage.disk_total, usage.disk_free, of.c_str());
+    });
+}
+
+void Window::tip_monitor() {
+    if (usage.memory_total > 0) {
         const std::string tip = (usage.cpu < 0 ? "" : "Processor: " + std::to_string(usage.cpu) + "% of " +
                                                           std::to_string(g_get_num_processors()) + " cores in use\n") +
                                 "Memory: " + gigabytes(usage.memory_total - usage.memory) + " GB of " +
-                                gigabytes(usage.memory_total) + " GB available";
+                                gigabytes(usage.memory_total) + " GB available" +
+                                (usage.disk_total <= 0 ? "" : "\nDisk: " + disk_size(usage.disk_free) + " of " + disk_size(usage.disk_total) +
+                                                                  " free, where " + home_path(disk_of) + " is");
         gtk_widget_set_tooltip_text(monitor, tip.c_str());
         if (trace) std::fprintf(stderr, "usage cpu=%d memory=%.1f of %.1f\n", usage.cpu, usage.memory, usage.memory_total);
     }
-    return changed;
 }
 
 void Window::draw_monitor(cairo_t *cr) {
@@ -229,11 +269,14 @@ void Window::draw_monitor(cairo_t *cr) {
     if (usage.memory_total <= 0) return;  // Not read yet.
     const std::string cpu = usage.cpu < 0 ? "–" : std::to_string(usage.cpu) + "%";
     const std::string memory = gigabytes(usage.memory) + " / " + gigabytes(usage.memory_total) + " GB";
+    // Both numbers in the unit of the larger: "0.4 / 1.0 TB".
+    const double disk_unit = usage.disk_total < 1000 ? 1 : 1000;
+    const std::string disk = usage.disk_total <= 0 ? "–" : gigabytes(usage.disk / disk_unit) + " / " + disk_size(usage.disk_total);
     // The side bar's own font: another size would be one more face to load.
     PangoLayout *text = gtk_widget_create_pango_layout(monitor, "Memory");
     int label = 0, high = 0, value = 0;
     pango_layout_get_pixel_size(text, &label, &high);
-    for (const std::string &shown : {cpu, memory}) {
+    for (const std::string &shown : {cpu, memory, disk}) {
         int w = 0;
         pango_layout_set_text(text, shown.c_str(), -1);
         pango_layout_get_pixel_size(text, &w, nullptr);
@@ -268,6 +311,8 @@ void Window::draw_monitor(cairo_t *cr) {
     };
     row(0, "CPU", cpu, usage.cpu / 100.0);
     row(1, 2 * kPad + label + value + 6 > width ? "RAM" : "Memory", memory, usage.memory / usage.memory_total);
+    // Of what you may use: a part is kept for the system.
+    row(2, "Disk", disk, usage.disk_total <= 0 ? 0 : usage.disk / std::max(1e-9, usage.disk + usage.disk_free));
     g_object_unref(text);
 }
 

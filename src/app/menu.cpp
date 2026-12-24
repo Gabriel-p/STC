@@ -137,7 +137,7 @@ struct MenuBuilder {
         check(menu, "Side Bar", "toggle_sidebar", [win] { return bool(gtk_widget_get_visible(win->sidebar)); });
         check(menu, "Side Bar on the Right", "sidebar_switch_side", [win] { return win->sidebar_right; });
         check(menu, "Hidden Files in Side Bar", "toggle_hidden_files", [win] { return win->hidden_files; });
-        check(menu, "CPU and Memory in Side Bar", "toggle_monitor", [win] { return win->monitor_visible; });
+        check(menu, "CPU, Memory and Disk in Side Bar", "toggle_monitor", [win] { return win->monitor_visible; });
         check(menu, "Minimap", "toggle_minimap", [win] { return win->minimap_visible; });
     }
 };
@@ -248,6 +248,7 @@ void Window::build_menu() {
         m.separator(view);
         m.item(view, "Show Terminal", "show_terminal");
         m.item(view, "New Terminal", "new_terminal");
+        m.item(view, "Show Messages", "show_messages");
         m.separator(view);
         m.layouts(m.submenu(view, "Layout"));
         m.separator(view);

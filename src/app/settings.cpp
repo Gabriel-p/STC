@@ -253,6 +253,12 @@ show_status=true
 # branch. For Sublime Merge: smerge {repo}
 click_command=
 
+[terminal]
+# Suggest the rest of a command while it is typed, from those typed before in
+# STC's terminals and in your shell. Right or End takes it. false: STC neither
+# remembers commands nor reads the history of the shell.
+suggest_commands=true
+
 [Python]
 # ty or pyright for types, completion and navigation, or none.
 # "Python: Choose Type Checker" overrides this for one project.
@@ -484,6 +490,8 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
 
     in.flag("git", "show_status", git_status);
     in.text("git", "click_command", git_click);
+
+    in.flag("terminal", "suggest_commands", terminal_suggest);
 
     in.choice("Python", "type_checker", python.type_checker, {"ty", "pyright", "none"});
     in.flag("Python", "ruff", python.ruff);

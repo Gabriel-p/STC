@@ -1,4 +1,4 @@
-"""STC 0.8.0: terminals below the editors, and the counts and the caret's place at the bottom.
+"""Terminals and messages below the editors, and the counts and the caret's place at the bottom.
 
 Run with `python3 tests/terminal.py [test ...]`. The shell is bash in a private home.
 """
@@ -9,6 +9,7 @@ from pathlib import Path
 
 from editor import CTRL, desktop, sleep, wait_for
 from project import command, latencies, p95
+from window import geometry
 from workflow import ALT, SHIFT, configure, start, type_text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
@@ -287,8 +288,213 @@ def new_tab(v, home):
     print("new_tab: the page of text, also after a restart; code's once it is code")
 
 
+def ghosts(app):
+    return re.findall(r"terminal suggests \[(.*)\]\n", app.text())
+
+
+def ghost(app, text):
+    """Waits until this is what is suggested; empty for nothing."""
+    wait_for(lambda: (ghosts(app) or [""])[-1] == text, lambda: f"suggested {ghosts(app)[-4:]}, not {text!r}")
+
+
+def suggest(v, home, sh="bash"):
+    """The rest of an earlier command shows after the cursor, first of those from this folder, and Right types it."""
+    configure(home)
+    proj = make(home)
+    v.env["SHELL"] = f"/bin/{sh}"
+    if sh == "bash":
+        shell(home)
+        (home / ".bash_history").write_text("echo from the shell\ncd nowhere\n")
+    else:
+        # As with oh-my-zsh: a prompt with colours and a sign that is not ASCII, and something at the right.
+        (home / ".zshrc").write_text("PROMPT='%F{cyan}\u2601  %c%f $ '; RPROMPT='%F{red}right%f'; HISTFILE=~/.zsh_history; HISTSIZE=50; SAVEHIST=50; bindkey -e\n")
+        (home / ".zsh_history").write_text(": 1700000000:0;echo from the shell\n: 1700000001:0;cd nowhere\n")
+    own = home / ".local/state/stc/terminal-commands"
+    with start(v, home, [proj, proj / "b.txt"], "b.txt", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        sleep(0.6)
+        assert run_line(v, home, "echo one") == "one"
+        app.wait(f"terminal command echo one > {home}/out in {proj}\n")
+        assert run_line(v, home, "echo two words") == "two words"
+        app.wait("terminal command echo two words")
+        type_text(v, "ec")
+        ghost(app, f"ho two words > {home}/out")
+        type_text(v, "ho o")
+        ghost(app, f"ne > {home}/out")
+        (home / "out").unlink()
+        v.key("Right")
+        ghost(app, "")
+        v.key("Return")
+        wait_for(lambda: (home / "out").exists() and (home / "out").read_text() == "one\n", "Right did not type the rest")
+        sleep(0.3)
+        # A word at a time, and the shell's history is known too. In the middle of a line nothing is suggested.
+        type_text(v, "echo f")
+        ghost(app, "rom the shell")
+        v.key(CTRL, "Right")
+        ghost(app, " the shell")
+        v.key(CTRL, "Right")
+        ghost(app, " shell")
+        v.key("Left")
+        ghost(app, "")
+        v.key("End")
+        ghost(app, " shell")
+        v.key(CTRL, "c")
+        ghost(app, "")
+        # Not a folder that is not there.
+        type_text(v, "cd ")
+        sleep(0.3)
+        ghost(app, "")
+        type_text(v, "sub\n")
+        app.wait(f"terminal command cd sub in {proj}\n")
+        app.wait("terminal name sub")
+        type_text(v, "cd ")
+        sleep(0.3)
+        ghost(app, "")
+        type_text(v, "..\n")
+        app.wait("terminal command cd .. in")
+        # What is typed into a program is not a command, nor is a private line. The shell's own keys count.
+        type_text(v, "cat\n")
+        app.wait("· cat")
+        type_text(v, "echo typed into cat\n")
+        v.key(CTRL, "d")
+        app.wait("terminal name proj\n", count=2)
+        type_text(v, " echo private\n")
+        type_text(v, "read -s word\n")
+        sleep(0.3)
+        type_text(v, "hidden secret\n")
+        sleep(0.3)
+        type_text(v, "echo kez")
+        v.key("BackSpace")
+        type_text(v, "y\n")
+        app.wait("terminal command echo key in")
+        # After the screen is cleared the line is found again.
+        type_text(v, "echo k")
+        ghost(app, "ey")
+        v.key(CTRL, "l")
+        sleep(0.3)
+        type_text(v, "e")
+        ghost(app, "y")
+        v.key(CTRL, "c")
+        sleep(0.2)
+        # Typed ahead, while the shell is busy.
+        type_text(v, "sleep 1\necho ah")
+        sleep(1.6)
+        type_text(v, "ead\n")
+        sleep(0.4)
+        type_text(v, "echo last\n")
+        app.wait("terminal command echo last in")
+        kept = [line.split("\t")[2] for line in own.read_text().splitlines()]
+        assert kept[3:] == ["cd sub", "cd ..", "cat", "read -s word", "echo key", "sleep 1", "echo ahead", "echo last"], kept
+        assert oct(own.stat().st_mode & 0o777) == "0o600"
+        assert "GTK-CRITICAL" not in app.text() and "Gtk-CRITICAL" not in app.text(), app.text()[-1500:]
+    # Remembered after a restart, and forgotten on request.
+    with start(v, home, [proj, proj / "b.txt"], "b.txt") as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        sleep(0.6)
+        type_text(v, "echo k")
+        ghost(app, "ey")
+        command(v, "forget remembered")
+        app.wait("confirm Forget the commands")
+        sleep(0.3)
+        v.key("Return")  # Cancel, unless one chooses otherwise.
+        sleep(0.3)
+        assert own.exists()
+        command(v, "forget remembered")
+        app.wait("confirm Forget the commands", count=2)
+        sleep(0.3)
+        v.key(ALT, "f")
+        app.wait("are forgotten")
+        assert not own.exists()
+    # Off by its setting: nothing is suggested or kept.
+    configure(home, "\n[terminal]\nsuggest_commands=false\n")
+    with start(v, home, [proj, proj / "b.txt"], "b.txt") as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        sleep(0.6)
+        assert run_line(v, home, "echo quiet") == "quiet"
+        type_text(v, "echo ")
+        sleep(0.3)
+        assert not ghosts(app) and not own.exists() and "terminal commands known" not in app.text()
+    print(f"suggest: {sh}: from this folder first, whole or by word, across restarts; not passwords, private lines or input of programs")
+
+
+def suggest_zsh(v, home):
+    if not Path("/bin/zsh").exists():
+        print("suggest_zsh: skipped, no zsh")
+        return
+    suggest(v, home, "zsh")
+
+
+def button(v, home):
+    """The button beside the gear shows and hides the terminal, which stays beside the side bar on either side."""
+    configure(home)
+    shell(home)
+    proj = make(home)
+
+    def colour(x, y):
+        return tuple(v.pixels((x, y, 1, 1))[:3][::-1])
+
+    with start(v, home, [proj, proj / "b.txt"], "b.txt", fresh=True) as app:
+        app.wait("menus filled")
+        _, height = geometry(v, "b.txt")
+        x, y = int(re.search(r"terminal button at x=(\d+) y=(\d+)", app.text()).group(1)), height - 14
+        side = colour(100, height - 200)
+        v.click(x, y)
+        app.wait("terminal started")
+        assert run_line(v, home, "pwd") == str(proj)
+        assert colour(100, height - 200) == side, "the terminal is below the side bar"
+        assert colour(700, height - 60) != side
+        # Hidden from the text too, and the shell goes on.
+        v.key(CTRL, "1")
+        v.click(x, y)
+        app.wait("panel hidden")
+        v.click(x, y)
+        app.wait("panel shown", count=2)
+        assert run_line(v, home, "echo again") == "again"
+        assert app.text().count("terminal started") == 1
+        command(v, "move side bar to the other")
+        app.wait("sidebar side=right")
+        sleep(0.4)
+        width, _ = geometry(v, "b.txt")
+        assert colour(width - 100, height - 200) == side
+        assert colour(100, height - 60) != side
+    print("button: shows and hides the terminal, which never goes below the side bar")
+
+
+def messages(v, home):
+    """The panel lists what was said at the bottom and what the tools did."""
+    configure(home)
+    (home / "a.txt").write_text("words\n")
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        app.wait("menus filled")
+        command(v, "file copy path")
+        app.wait("message Copied")
+        command(v, "show messages")
+        app.wait("messages lines=")
+        # The keyboard stays in the text; what comes later is added, and said twice it is one line.
+        type_text(v, "zz")
+        app.wait("edit us=")
+        command(v, "reopen closed")
+        command(v, "reopen closed")
+        app.wait("message No recently closed files.", count=2)
+        sleep(0.4)
+        lines = int(re.findall(r"messages lines=(\d+)", app.text())[-1])
+        assert lines == len(set(re.findall(r"note.*", app.text()))), app.text()[-1500:]
+        v.key("Escape")
+        app.wait("panel hidden")
+        # A click on a message opens it.
+        command(v, "reopen closed")
+        app.wait("message No recently closed files.", count=3)
+        _, height = geometry(v, "a.txt")
+        v.click(int(re.findall(r"said at x=(\d+)", app.text())[-1]) + 12, height - 14)
+        app.wait("panel shown", count=2)
+    print("messages: listed, added to, joined when repeated, opened by a click on one")
+
+
 def run():
-    tests = [folders, keys, closing, flood, build, counts, new_tab]
+    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

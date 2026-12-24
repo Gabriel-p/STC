@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.7.10-alpha](https://img.shields.io/badge/version-0.7.10--alpha-3f9c8f)
+![Version 0.8.1-alpha](https://img.shields.io/badge/version-0.8.1--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -49,7 +49,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Projects in a file of their own**, saved where you like, that bring back folders, tabs and panes. The last one opens with STC, and several can be open at once, each in its window.
 - **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
 - **A minimap** that marks the selection, search matches and problems.
-- **A terminal** below the editors, which opens in your project or in the folder of any file you right-click.
+- **A terminal** below the editors, which opens in your project or in the folder of any file you right-click, and suggests commands you typed before.
 - **Git at a glance**: marks beside changed lines and on changed files in the side bar, and the branch with its count of them at the bottom. A click there can open the program you choose, such as Sublime Merge.
 - **Spell checking in English and Spanish**, both at once, in text, LaTeX, Markdown, reStructuredText and the comments of Python. Any Hunspell dictionary can be added.
 - **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
@@ -57,7 +57,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Markdown and text files** on a light page of their own, and **reStructuredText**, with highlighted code blocks.
 - **Sixteen themes**, among them Mariana, Catppuccin, Dracula, Gruvbox, Monokai, Nord, One Dark, Solarized and Tokyo Night, in plain files that you can change or add to. The window shows each one while you choose.
 
-![A terminal below a Python file, with the output of git and of the program](docs/images/terminal.png)
+![A terminal below a Python file, suggesting the rest of a git command typed before](docs/images/terminal.png)
 
 ### Your work is safe
 
@@ -68,10 +68,10 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 <table>
 <tr>
 <td width="50%"><img src="docs/images/find-in-files.png" alt="Find in Files results grouped by file"><br><b>Find in Files</b> across the project or any folder</td>
-<td width="50%"><img src="docs/images/command-palette.png" alt="The command palette listing Python commands and their keys"><br><b>Command palette</b> with every command and its keys</td>
+<td width="50%"><img src="docs/images/command-palette.png" alt="The command palette listing Python commands and their keys"><br><b>Command palette</b> with every command</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/markdown.png" alt="A Markdown file with headings, a table, a code block and a task list"><br><b>Markdown</b> with highlighted code, tables and task lists</td>
+<td width="50%"><img src="docs/images/markdown.png" alt="A Markdown file with headings, a table, a code block and a task list"><br><b>Markdown</b> with highlighting</td>
 <td width="50%"><img src="docs/images/light.png" alt="The Python file of the first picture in the light theme"><br><b>Themes</b>: this is Solarized Light, one of sixteen</td>
 </tr>
 </table>
@@ -160,15 +160,13 @@ Any of them can be changed. [The guide](docs/GUIDE.md#main-shortcuts) lists more
 
 ## Status
 
-STC is in alpha: the current release is 0.7.10-alpha, and features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
+STC is in alpha: features, settings and defaults can still change between versions. It has an extensive test suite, including crashes during saves and full disks, but it has seen little use beyond its author's. Keep important files in version control or backed up. There are no plugins, debugger or notebooks, and only Linux is supported. Files over 10 MiB open without highlighting.
 
 Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but not file contents.
 
 ## Credits
 
 **Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, shows terminals with [VTE](https://gitlab.gnome.org/GNOME/vte), likewise, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
-
-**Included.** The [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons), the colours of [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing) for Markdown, and in the themes those of Sublime Text's Mariana, [Solarized](https://ethanschoonover.com/solarized/) by Ethan Schoonover, [Catppuccin](https://catppuccin.com), [Dracula](https://draculatheme.com), [Gruvbox](https://github.com/morhetz/gruvbox) by Pavel Pertsev, Monokai by Wimer Hazenberg, [Nord](https://www.nordtheme.com) by Sven Greb, One Dark and One Light from [Atom](https://github.com/atom/atom), and [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) by Enkia.
 
 **Modelled on.** Much of STC does what these projects do, written anew:
 
@@ -181,6 +179,9 @@ Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but n
 - [fzf](https://github.com/junegunn/fzf) by Junegunn Choi: how Go to File ranks names.
 
 **Works with.** [ty](https://github.com/astral-sh/ty), [Ruff](https://github.com/astral-sh/ruff), [Pyright](https://github.com/microsoft/pyright), [uv](https://github.com/astral-sh/uv), [pipx](https://github.com/pypa/pipx), [latexmk](https://ctan.org/pkg/latexmk), [SyncTeX](https://github.com/jlaurens/synctex), [Okular](https://okular.kde.org/), [zathura](https://pwmt.org/projects/zathura/) and git, each installed on its own.
+
+**Included.** The [DejaVu Sans Mono](https://dejavu-fonts.github.io/) font, spelling dictionaries from [SCOWL](http://wordlist.aspell.net/) and [RLA-ES](https://github.com/sbosio/rla-es), icons from [FileIcons](https://github.com/braver/FileIcons), the colours of [MarkdownEditing](https://github.com/SublimeText-Markdown/MarkdownEditing) for Markdown, and in the themes those of Sublime Text's Mariana, [Solarized](https://ethanschoonover.com/solarized/) by Ethan Schoonover, [Catppuccin](https://catppuccin.com), [Dracula](https://draculatheme.com), [Gruvbox](https://github.com/morhetz/gruvbox) by Pavel Pertsev, Monokai by Wimer Hazenberg, [Nord](https://www.nordtheme.com) by Sven Greb, One Dark and One Light from [Atom](https://github.com/atom/atom), and [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme) by Enkia.
+
 
 The licenses are in [THIRD_PARTY.txt](THIRD_PARTY.txt).
 

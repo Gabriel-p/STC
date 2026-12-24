@@ -170,6 +170,7 @@ void LspClient::set_state(State s) {
 void LspClient::note(const std::string &line) {
     events += "[" + now_label() + "] " + line + "\n";
     if (events.size() > 2 * kEventLog) events.erase(0, events.size() - kEventLog);
+    if (on_note) on_note(line);
 }
 
 std::string LspClient::log() const {

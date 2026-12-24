@@ -95,6 +95,7 @@ struct Settings {
     // [git]: the branch at the bottom, and the program that a click on it runs.
     bool git_status = true;
     std::string git_click;
+    bool terminal_suggest = true;  // [terminal]: the rest of a command like an earlier one.
     PythonPrefs python;
     LatexPrefs latex;
     CsvPrefs csv;

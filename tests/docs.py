@@ -2,7 +2,8 @@
 """Checks that CONFIGURATION.md matches the code.
 
 Every settings key in the template, every command and its default keys, and
-every environment variable STC reads must be documented. With --write the
+every environment variable STC reads must be documented. The README and the
+changelog must name the version being built. With --write the
 command table is regenerated from the sources.
 """
 
@@ -71,6 +72,14 @@ def main():
     for option in sorted(set(re.findall(r"^\s+(--[a-z]+)\)", usage, re.M))):
         if option not in doc:
             problems.append(f"install.sh {option} is not documented")
+    # The README names the version once, on its badge, and the changelog begins with it.
+    cmake = (ROOT / "CMakeLists.txt").read_text()
+    version = re.search(r"project\(stc VERSION ([\d.]+)", cmake).group(1) + re.search(r'STC_STAGE "([^"]*)"', cmake).group(1)
+    readme = (ROOT / "README.md").read_text()
+    if f"![Version {version}](https://img.shields.io/badge/version-{version.replace('-', '--')}-" not in readme:
+        problems.append(f"README.md does not say {version} on its badge")
+    if re.search(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text(), re.M).group(1) != version:
+        problems.append(f"CHANGELOG.md does not begin with {version}")
     if problems:
         raise SystemExit("\n".join(problems))
     print(f"CONFIGURATION.md matches: {len(commands())} commands, {len(settings_keys())} settings")

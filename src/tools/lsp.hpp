@@ -63,6 +63,7 @@ public:
 
     std::function<void(const std::string &method, const json::Value &params)> on_notification;
     std::function<void()> on_ready;  // Initialized; open documents now.
+    std::function<void(const std::string &line)> on_note;  // What the log says next.
     std::function<void()> on_state;  // Any state change, for the status bar.
     std::function<bool(const json::Value &edit)> on_apply_edit;  // workspace/applyEdit.
 

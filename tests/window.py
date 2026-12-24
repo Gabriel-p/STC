@@ -1279,7 +1279,7 @@ def changes(v, home):
 
 
 def side_bar_icons(v, home):
-    """Files have an icon by type, folders an open or closed one; processor and memory use show below."""
+    """Files have an icon by type, folders an open or closed one; processor, memory and disk use show below."""
     configure(home)
     proj = home / "proj"
     (proj / "sub").mkdir(parents=True)
@@ -1304,15 +1304,16 @@ def side_bar_icons(v, home):
         app.wait("tree fill rel=sub")
         v.move(600, 400)
         wait_for(lambda: icon(1)[2] != folder[2], "the folder looks the same when open")
-        # The monitor: two rows at the foot of the side bar.
+        # The monitor: three rows at the foot of the side bar.
         _, height = geometry(v, "a.py")
         app.wait("usage cpu=")
         wait_for(lambda: re.search(r"usage cpu=\d+ memory=\d+[.,]\d of \d+[.,]\d", app.text()), "no processor reading")
         sleep(0.3)
-        foot = (12, height - 27 - 50, 216, 48)
+        app.wait("usage disk=")
+        foot = (12, height - 27 - 69, 216, 67)
         drawn = v.pixels(foot)
         assert sum(luminance(drawn[i:i + 3][::-1]) > 90 for i in range(0, len(drawn), 4)) > 150
-        command(v, "toggle cpu and memory")
+        command(v, "toggle cpu, memory")
         app.wait("monitor hidden")
         sleep(0.3)
         hidden = v.pixels(foot)
@@ -1322,9 +1323,9 @@ def side_bar_icons(v, home):
     with start(v, home, title="a.py (proj)") as app:
         sleep(1.5)
         assert "usage cpu" not in app.text(), app.text()
-        command(v, "toggle cpu and memory")
+        command(v, "toggle cpu, memory")
         app.wait("usage cpu=")
-    print("side_bar_icons: Python, TeX, plain and folder icons; processor and memory shown, hidden and remembered")
+    print("side_bar_icons: Python, TeX, plain and folder icons; processor, memory and disk shown, hidden and remembered")
 
 
 def find_field(v, home):
@@ -1613,7 +1614,7 @@ def syntax_click(v, home):
     with start(v, home, [home / "notes.txt"], "notes.txt", fresh=True) as app:
         app.wait("menus filled")
         width, height = geometry(v, "notes.txt")
-        v.click(100, height - 13)
+        v.click(130, height - 13)
         app.wait("syntax menu")
         sleep(0.3)
         for ch in ("Home", "Return"):

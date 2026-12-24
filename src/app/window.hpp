@@ -17,6 +17,7 @@
 #include "tools/csv.hpp"
 #include "tools/pydef.hpp"
 #include "tools/prose.hpp"
+#include "tools/remember.hpp"
 #include "tools/spell.hpp"
 #include "theme.hpp"
 
@@ -33,6 +34,7 @@
 #include <vector>
 
 namespace stc {
+bool sounds_wrong(const std::string &message);  // messages.cpp
 // Small files, in preferences.cpp. Writing gives back what went wrong, or nothing.
 bool read_file(const fs::path &path, std::string &out);
 std::string write_file(const fs::path &path, const std::string &text);
@@ -752,6 +754,7 @@ struct Window {
     struct Usage {
         long busy = 0, total = 0;  // Processor time so far.
         int cpu = -1;              // Percent, or -1 before the second reading.
+        double disk = 0, disk_total = 0, disk_free = 0;  // In 10^9 bytes, as disks are sold and file managers count.
         double memory = 0, memory_total = 0;  // GiB in use and installed.
     } usage;
     GtkWidget *monitor = nullptr;
@@ -763,6 +766,13 @@ struct Window {
     void start_monitor();
     bool read_usage();  // False when what is shown stays the same.
     void draw_monitor(cairo_t *cr);
+    int monitor_height() const;
+    void tip_monitor();
+    // The disk with the project, or with the home folder.
+    fs::path disk_of;
+    gint64 disk_read_us = 0;
+    bool disk_reading = false;
+    void read_disk_use();
     // The side bar's tree (project.cpp).
     bool hidden_files = true;  // Names starting with a dot are listed in the side bar.
     void show_hidden_files(bool visible);
@@ -1116,7 +1126,24 @@ struct Window {
     void ensure_panel();
     bool panel_showing(GtkWidget *child) const;
     void show_panel(GtkWidget *child, bool visible);
+    void style_output(Editor &e);
     void ensure_build_panel();
+    // What was said at the bottom, and what the tools did (messages.cpp).
+    struct Note {
+        gint64 when = 0;  // Seconds since 1970, the last time.
+        std::string from, text;
+        bool wrong = false;
+        int times = 1;
+    };
+    std::deque<Note> notes;
+    GtkWidget *notes_box = nullptr;
+    std::unique_ptr<Editor> notes_view;
+    guint notes_timer = 0;
+    void note(const std::string &from, const std::string &text, bool wrong = false);
+    void ensure_messages_panel();
+    void style_messages();
+    void fill_messages();
+    void show_messages(bool visible);
     // Terminals, in the same place (terminal.cpp).
     struct Terminal;
     struct TerminalDelete {
@@ -1140,6 +1167,11 @@ struct Window {
     bool terminal_key(Terminal &t, GdkEventKey *event);
     bool terminal_edit(const char *what);  // copy, paste or select_all. False when none has the focus.
     void terminal_menu(Terminal &t, GdkEventButton *event);
+    // The commands typed in them, which are suggested again (suggest.cpp).
+    CommandMemory remembered;
+    bool commands_loaded = false;
+    void load_commands();
+    void forget_commands();
     void show_build_panel(bool visible, bool focus);
     void toggle_build_panel();
     void build_set_text(const std::string &text);
@@ -1249,7 +1281,7 @@ struct Window {
     void show_minimaps(bool visible);
 
     // The menu behind the gear button (menu.cpp).
-    GtkWidget *main_menu = nullptr, *gear = nullptr, *sidebar_button = nullptr;
+    GtkWidget *main_menu = nullptr, *gear = nullptr, *sidebar_button = nullptr, *terminal_button = nullptr;
     GtkWidget *bottom_bar = nullptr, *gear_box = nullptr;  // The side bar's button is at its side.
     void build_menu();
     std::vector<std::pair<GtkWidget *, std::function<void()>>> menu_fills;  // Menus still to fill.

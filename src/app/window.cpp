@@ -115,11 +115,11 @@ const char *css = R"(
   menu arrow {color:@faint;}
   menu .accel, menu label.accel, menu menuitem label.accel {color:@faint;}
   menu menuitem:hover > box > label.accel {color:@soft;}
-  #gear, #side-button {color:@grey; background:none; border:none; box-shadow:none; padding:0 4px; margin:-3px 0;
+  #gear, #side-button, #terminal-toggle {color:@grey; background:none; border:none; box-shadow:none; padding:0 4px; margin:-3px 0;
       min-height:20px; min-width:20px; -gtk-icon-shadow:none;}
   #gear.first, #side-button.first {margin-left:-8px;}
   #side-button.right {margin-right:-8px;}
-  #gear:hover, #side-button:hover {color:@white; background:@hover;}
+  #gear:hover, #side-button:hover, #terminal-toggle:hover {color:@white; background:@hover;}
   #branch label, #branch {color:@grey;}
   #branch:hover label, #branch:hover {color:@white;}
   #branch #branch-count {border:1px solid @dim; border-radius:4px; padding:0 5px; margin:-3px 0; font-size:90%;}
@@ -260,11 +260,12 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     gtk_container_add(GTK_CONTAINER(overlay), body);
     // The side bar sits left or right of the editor groups.
     side_paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-    // The panel for builds and terminals, made on demand, goes below the editors.
+    gtk_box_pack_start(GTK_BOX(body), side_paned, true, true, 0);
+    // The panel for builds, terminals and messages, made on demand, goes below
+    // the editors and beside the side bar.
     body_paned = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
-    gtk_paned_pack1(GTK_PANED(body_paned), side_paned, true, false);
-    gtk_box_pack_start(GTK_BOX(body), body_paned, true, true, 0);
     groups_area = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_paned_pack1(GTK_PANED(body_paned), groups_area, true, false);
     build_sidebar_frame();
     g_object_ref_sink(util.widget);
     blank = util.send(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT);
@@ -350,6 +351,47 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     auto *buttons = gear_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_box_pack_start(GTK_BOX(buttons), sidebar_button, false, false, 0);
     gtk_box_pack_start(GTK_BOX(buttons), gear, false, false, 0);
+    terminal_button = gtk_button_new();
+    auto *prompt = gtk_drawing_area_new();
+    gtk_widget_set_size_request(prompt, 16, 16);
+    gtk_container_add(GTK_CONTAINER(terminal_button), prompt);
+    g_signal_connect(prompt, "draw", callback([](GtkWidget *w, cairo_t *cr, Window *win) -> gboolean {
+        GdkRGBA color;
+        gtk_style_context_get_color(gtk_widget_get_style_context(w), gtk_widget_get_state_flags(w), &color);
+        gdk_cairo_set_source_rgba(cr, &color);
+        const double x = std::floor(gtk_widget_get_allocated_width(w) / 2.0) - 7, y = std::floor(gtk_widget_get_allocated_height(w) / 2.0) - 6;
+        // A window with a prompt in it, filled while the terminal is shown.
+        cairo_set_line_width(cr, 1.4);
+        cairo_rectangle(cr, x + 0.7, y + 0.7, 12.6, 10.6);
+        if (win->panel_showing(win->terminal_box)) {
+            cairo_fill_preserve(cr);
+            cairo_stroke(cr);
+            const unsigned back = theme::now.chrome;
+            cairo_set_source_rgb(cr, (back >> 16 & 255) / 255.0, (back >> 8 & 255) / 255.0, (back & 255) / 255.0);
+        } else {
+            cairo_stroke(cr);
+        }
+        cairo_move_to(cr, x + 3.2, y + 3.4);
+        cairo_line_to(cr, x + 5.8, y + 6);
+        cairo_line_to(cr, x + 3.2, y + 8.6);
+        cairo_move_to(cr, x + 7, y + 8.6);
+        cairo_line_to(cr, x + 10.8, y + 8.6);
+        cairo_stroke(cr);
+        return false;
+    }), this);
+    gtk_widget_set_name(terminal_button, "terminal-toggle");
+    gtk_widget_set_focus_on_click(terminal_button, false);
+    gtk_button_set_relief(GTK_BUTTON(terminal_button), GTK_RELIEF_NONE);
+    g_signal_connect(terminal_button, "clicked", callback([](GtkButton *, Window *w) {
+        if (w->panel_showing(w->terminal_box)) w->show_panel(w->terminal_box, false);
+        else w->show_terminal();
+    }), this);
+    gtk_widget_set_tooltip_text(terminal_button, "Show or hide the terminal");
+    if (kind == WindowKind::Settings) gtk_widget_set_no_show_all(terminal_button, true);
+    if (trace) g_signal_connect(terminal_button, "size-allocate", callback([](GtkWidget *, GdkRectangle *a, gpointer) {
+        std::fprintf(stderr, "terminal button at x=%d y=%d\n", a->x + a->width / 2, a->y + a->height / 2);
+    }), nullptr);
+    gtk_box_pack_start(GTK_BOX(buttons), terminal_button, false, false, 0);
     gtk_box_pack_start(GTK_BOX(bottom), buttons, false, false, 0);
     // A click on the name of the syntax lists the others.
     mode_button = gtk_event_box_new();
@@ -391,11 +433,25 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     // The counts of the file or a message, and the caret's place after it.
     auto *where = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(bottom), where, true, true, 0);
-    status = label(where, "status", "");
+    // A click on a message lists those before it.
+    auto *said = gtk_event_box_new();
+    gtk_event_box_set_visible_window(GTK_EVENT_BOX(said), false);
+    gtk_box_pack_start(GTK_BOX(where), said, false, false, 0);
+    status = gtk_label_new("");
+    gtk_widget_set_name(status, "status");
+    gtk_label_set_xalign(GTK_LABEL(status), 0);
     gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
+    gtk_container_add(GTK_CONTAINER(said), status);
+    g_signal_connect(said, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
+        if (ev->type == GDK_BUTTON_PRESS && ev->button == 1 && w->message_shown) w->show_messages(true);
+        return true;
+    }), this);
     place_rule = label(where, "place-rule", "|");
     gtk_widget_set_no_show_all(place_rule, true);
     position = label(where, "position", "");
+    if (trace) g_signal_connect(said, "size-allocate", callback([](GtkWidget *, GdkRectangle *a, gpointer) {
+        std::fprintf(stderr, "said at x=%d\n", a->x);
+    }), nullptr);
     build_branch(bottom);
     spell_label = gtk_event_box_new();
     gtk_widget_set_name(spell_label, "pylabel");
@@ -517,7 +573,7 @@ void Window::stop_timers() {
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
-                          &message_timer, &count_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
+                          &message_timer, &count_timer, &notes_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -771,6 +827,8 @@ void Window::restyle() {
         minimap_follow(*g);
     }
     style_terminals();
+    if (build_view) style_output(*build_view);
+    if (notes_view) fill_messages();
 }
 
 void Window::apply_settings() {
@@ -1440,8 +1498,9 @@ void set_shrinking(GtkWidget *label, const std::string &text, int least) {
 }
 
 void Window::message(const std::string &text) {
+    note("", text, sounds_wrong(text));
     set_shrinking(status, text, 16);
-    gtk_widget_set_tooltip_text(status, text.c_str());
+    gtk_widget_set_tooltip_text(status, (text + "\nClick to list the messages before it.").c_str());
     message_shown = true;
     show_counts();
     if (trace) std::fprintf(stderr, "message %s\n", text.c_str());

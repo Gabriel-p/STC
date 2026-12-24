@@ -410,6 +410,12 @@ void Window::start_python_servers(PythonWorkspace &ws) {
         auto client = std::make_unique<LspClient>(std::move(spec));
         LspClient *raw = client.get();
         PythonWorkspace *w = &ws;
+        client->on_note = [this, raw, root = ws.root.filename().string()](const std::string &line) {
+            // A failure is also said at the bottom, in the same words.
+            if (line == raw->problem()) return;
+            const std::string said = line.starts_with("Started") ? line.substr(0, line.size() - 1) + " for " + root + "." : line;
+            note(raw->name(), said, line.find("exited") != std::string::npos || line.find("killed") != std::string::npos);
+        };
         client->on_ready = [this, w, which] {
             w->opened[which].clear();
             for (auto &b : buffers)
@@ -428,6 +434,8 @@ void Window::start_python_servers(PythonWorkspace &ws) {
                 publish_diagnostics(*w, which, params);
             } else if (method == "window/showMessage" && params["type"].integer() <= 2) {
                 message(raw->name() + ": " + first_line(params["message"].str()));
+            } else if (method == "window/showMessage" || (method == "window/logMessage" && params["type"].integer() <= 2)) {
+                note(raw->name(), first_line(params["message"].str()), params["type"].integer() == 1);
             }
         };
         client->on_apply_edit = [this, raw](const json::Value &edit) { return apply_workspace_edit(edit, raw->utf8()); };

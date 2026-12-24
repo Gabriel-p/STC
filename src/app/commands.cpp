@@ -280,6 +280,7 @@ void Window::register_commands() {
         // Then the build panel below the editors goes, as Sublime's output
         // panels do; a running build keeps running.
         if (panel_showing(build_box)) show_build_panel(false, false);
+        if (panel_showing(notes_box)) show_messages(false);
     });
     add_command("newline", "Edit: Insert Newline", [this, editor, lang, editable] {
         if (Buffer *b = current().shown; b && b->results) {
@@ -386,7 +387,7 @@ void Window::register_commands() {
         show_hidden_files(!hidden_files);
         message(hidden_files ? "Hidden files are shown in the side bar." : "Hidden files are not shown in the side bar.");
     });
-    add_command("toggle_monitor", "View: Toggle CPU and Memory", [this] {
+    add_command("toggle_monitor", "View: Toggle CPU, Memory and Disk", [this] {
         show_monitor(!monitor_visible);
         schedule_session();
     });
@@ -406,6 +407,8 @@ void Window::register_commands() {
         const Buffer *b = active_buffer();
         open_terminal(b && !b->path.empty() ? b->path.parent_path() : terminal_folder());
     });
+    add_command("forget_terminal_commands", "Terminal: Forget Remembered Commands", [this] { forget_commands(); });
+    add_command("show_messages", "View: Show Messages", [this] { show_messages(!panel_showing(notes_box)); });
     add_command("open_menu", "View: Open Menu", [this] { popup_gear(); });
     add_command("reveal_in_sidebar", "File: Reveal in Side Bar", [this, active] {
         if (auto b = active(); b && !b->path.empty()) reveal(b->path);
@@ -439,6 +442,8 @@ void Window::register_commands() {
                 if (v->edit.removal_shape) v->edit.shape_removals();
             }
         style_terminals();
+        for (auto *view : {build_view.get(), notes_view.get()})
+            if (view) view->send(SCI_SETZOOM, zoom);
     };
     add_command("zoom_in", "View: Zoom In", [this, set_zoom] { set_zoom(zoom + 1); });
     add_command("zoom_out", "View: Zoom Out", [this, set_zoom] { set_zoom(zoom - 1); });

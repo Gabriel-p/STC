@@ -679,3 +679,23 @@ Two earlier runs of 100 tab switches each had shown 0.8.0 slower, 17.5–18.7 ag
 For launch, two series of 40 pairs gave medians of the paired differences of -1.6 and 0.4 ms to the first frame, and -1.2 and -1.7 ms to the first edit. Two copies of 0.7.10 gave -5.0 and -3.8 ms, so the two versions cannot be told apart. An earlier series, with a browser using a processor, had given 9.0 and 9.9 ms and was discarded for that reason.
 
 All suites and the Wayland tests passed on `21b8985c1ac3`. Seven suites had failures in the first run, beside a busy browser, and passed when repeated with less at a time. An AddressSanitizer build ran the terminal, tables, settings and projects suites and the window tests that touch the bottom bar, the panel, themes and quitting without memory errors. The LaTeX suite, one workflow test and the REPL output test stopped at time limits which that build is too slow for, also without memory errors.
+
+## 0.8.1 Suggestions in the terminal, and a list of messages
+
+Requests from daily use: a panel with past messages, the terminal beside the side bar and not below it, the use of the disk at the foot of the side bar, a button for the terminal, commands suggested from those typed before, and a README that names the right version, which the tests now compare.
+
+Suggestions work with any shell and change none of its files. Tests drive bash and zsh, the latter with a prompt at the right edge, and a private copy of an oh-my-zsh setup was tried with and without its own suggestions. Keys typed before the prompt is there are part of the test, as they first led to wrong commands being kept.
+
+Measured on 24 December 2026 in alternation with the 0.8.0-alpha release `21b8985c1ac3`, with the final binary `0b043fb089cf`. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.8.1 p50 | 0.8.1 p95 | 0.8.0 p50 | 0.8.0 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.45–16.46 | 18.54–18.69 | 16.44–16.46 | 18.47–18.70 |
+| LaTeX edit | 1000 per run, 2 runs | 16.49–16.52 | 18.20–18.40 | 16.49–16.51 | 18.27–18.43 |
+| Tab switch, every 40 ms | 100 per run, 2 runs | 11.0–15.4 | 15.8–18.5 | 14.9–15.2 | 18.4–18.8 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 133.2–138.9 | 144.3–152.4 | 132.4–133.5 | 145.1–149.8 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 131.9–136.1 | 143.8–147.3 | 133.5–134.4 | 144.9–152.0 |
+
+For launch, over 40 pairs, the median of the paired differences was 0.9 ms to the first frame and 0.8 ms to the first edit, within the noise of that measurement. A series before it, while the computer was busy, gave -4.7 and -3.9 ms.
+
+All suites and the Wayland tests passed. Two suites and the Wayland tests first failed on places to click that the new button had moved and on a line of the trace; those parts were corrected and run again on the final binary, which differs from the one of the other suites only in the words of that line. An AddressSanitizer build ran the terminal tests, the LaTeX, settings and projects suites, and the window and Python tests that touch what changed without memory errors; one Python test has a limit of time which that build is too slow for.

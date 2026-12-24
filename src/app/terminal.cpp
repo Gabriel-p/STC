@@ -1,7 +1,7 @@
 // Terminals below the editors. VTE, the library of GNOME's terminal, does the
 // work. It is loaded when the first terminal opens, so a start does not pay for
 // it and STC works without it.
-#include "app/window.hpp"
+#include "app/terminal.hpp"
 #include "tools/spawn.hpp"
 
 #include <dlfcn.h>
@@ -15,30 +15,6 @@
 #include <type_traits>
 
 namespace stc {
-namespace {
-constexpr long kKeptLines = 10000;
-
-// The few entry points of VTE 0.52 and later that STC uses, from vte/vte.h.
-struct Vte {
-    using Spawned = void (*)(GtkWidget *, GPid, GError *, gpointer);
-    GtkWidget *(*create)();
-    void (*spawn)(GtkWidget *, int pty_flags, const char *folder, char **argv, char **envv, GSpawnFlags, GSpawnChildSetupFunc,
-                  gpointer, GDestroyNotify, int timeout, GCancellable *, Spawned, gpointer);
-    void (*colours)(GtkWidget *, const GdkRGBA *text, const GdkRGBA *back, const GdkRGBA *palette, gsize count);
-    void (*cursor)(GtkWidget *, const GdkRGBA *);
-    void (*selection)(GtkWidget *, const GdkRGBA *);
-    void (*font)(GtkWidget *, const PangoFontDescription *);
-    void (*keep_lines)(GtkWidget *, glong);
-    void (*bell)(GtkWidget *, gboolean);
-    void (*copy)(GtkWidget *, int format);
-    void (*paste)(GtkWidget *);
-    void (*select_all)(GtkWidget *);
-    gboolean (*has_selection)(GtkWidget *);
-    gpointer (*pty)(GtkWidget *);
-    int (*pty_fd)(gpointer);
-    char *(*shell)();
-};
-
 const Vte *vte() {
     static const Vte *const api = []() -> const Vte * {
         static Vte v;
@@ -64,10 +40,20 @@ const Vte *vte() {
         get(v.pty, "vte_terminal_get_pty");
         get(v.pty_fd, "vte_pty_get_fd");
         get(v.shell, "vte_get_user_shell");
+        get(v.text_range, "vte_terminal_get_text_range");
+        get(v.cursor_at, "vte_terminal_get_cursor_position");
+        get(v.cell_width, "vte_terminal_get_char_width");
+        get(v.cell_height, "vte_terminal_get_char_height");
+        get(v.columns, "vte_terminal_get_column_count");
+        get(v.feed, "vte_terminal_feed_child");
+        get(v.font_of, "vte_terminal_get_font");
         return ok ? &v : nullptr;
     }();
     return api;
 }
+
+namespace {
+constexpr long kKeptLines = 10000;
 
 GdkRGBA rgba(unsigned c) { return {(c >> 16 & 255) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0, 1}; }
 
@@ -91,47 +77,44 @@ GtkWidget *small_button(const char *tip, GtkWidget *content) {
 }
 }  // namespace
 
-struct Window::Terminal {
-    Window *win = nullptr;
-    GtkWidget *view = nullptr, *page = nullptr, *tab = nullptr, *label = nullptr;
-    GPid pid = 0;
-    fs::path folder;  // Where it started, and then where its shell is.
-    std::string name;
-    guint look = 0;
+Window::Terminal::~Terminal() {
+    if (look) g_source_remove(look);
+    // Closing the terminal hangs up on what runs in it. VTE then says that
+    // the shell ended, which must not close this one a second time.
+    if (view) g_signal_handlers_disconnect_by_data(view, this);
+    if (tab) gtk_widget_destroy(tab);
+    if (page) gtk_widget_destroy(page);
+}
 
-    ~Terminal() {
-        if (look) g_source_remove(look);
-        // Closing the terminal hangs up on what runs in it. VTE then says that
-        // the shell ended, which must not close this one a second time.
-        if (view) g_signal_handlers_disconnect_by_data(view, this);
-        if (tab) gtk_widget_destroy(tab);
-        if (page) gtk_widget_destroy(page);
-    }
+int Window::Terminal::front() const {
+    gpointer pty = pid ? vte()->pty(view) : nullptr;
+    return pty ? tcgetpgrp(vte()->pty_fd(pty)) : -1;
+}
 
-    // The program in the foreground, unless that is the shell.
-    std::string running() const {
-        gpointer pty = pid ? vte()->pty(view) : nullptr;
-        const pid_t front = pty ? tcgetpgrp(vte()->pty_fd(pty)) : -1;
-        if (front <= 0 || front == pid) return {};
-        std::string program;
-        std::getline(std::ifstream("/proc/" + std::to_string(front) + "/comm"), program);
-        return program.empty() ? "a program" : program;
-    }
+std::string Window::Terminal::running() const {
+    const int group = front();
+    if (group <= 0 || group == pid) return {};
+    std::string program;
+    std::getline(std::ifstream("/proc/" + std::to_string(group) + "/comm"), program);
+    return program.empty() ? "a program" : program;
+}
 
-    // Shows where the shell is and what it runs.
-    void rename() {
-        std::error_code ec;
-        if (pid)
-            if (const fs::path now = fs::read_symlink("/proc/" + std::to_string(pid) + "/cwd", ec); !ec) folder = now;
-        std::string text = folder == fs::path(g_get_home_dir()) ? "~" : folder.filename().empty() ? folder.string() : folder.filename().string();
-        if (const std::string program = running(); !program.empty()) text += " · " + program;
-        gtk_widget_set_tooltip_text(tab, home_path(folder).c_str());
-        if (text == name) return;
-        name = text;
-        gtk_label_set_text(GTK_LABEL(label), text.c_str());
-        if (win->trace) std::fprintf(stderr, "terminal name %s\n", text.c_str());
-    }
-};
+void Window::Terminal::find_folder() {
+    std::error_code ec;
+    if (pid)
+        if (const fs::path now = fs::read_symlink("/proc/" + std::to_string(pid) + "/cwd", ec); !ec) folder = now;
+}
+
+void Window::Terminal::rename() {
+    find_folder();
+    std::string text = folder == fs::path(g_get_home_dir()) ? "~" : folder.filename().empty() ? folder.string() : folder.filename().string();
+    if (const std::string program = running(); !program.empty()) text += " · " + program;
+    gtk_widget_set_tooltip_text(tab, home_path(folder).c_str());
+    if (text == name) return;
+    name = text;
+    gtk_label_set_text(GTK_LABEL(label), text.c_str());
+    if (win->trace) std::fprintf(stderr, "terminal name %s\n", text.c_str());
+}
 
 // Out of line, where Terminal is known.
 void Window::TerminalDelete::operator()(Terminal *t) const { delete t; }
@@ -274,6 +257,7 @@ void Window::new_terminal(const fs::path &folder) {
         if (!t->win->closed) t->win->close_terminal(t, false);
     }), &t);
     // Output comes after a change of folder or program: then the name is looked at, a few times a second.
+    t.watch_line();
     g_signal_connect(t.view, "contents-changed", callback([](GtkWidget *, Terminal *t) {
         if (t->look) return;
         t->look = g_timeout_add_full(G_PRIORITY_LOW, 250, [](gpointer data) -> gboolean {
@@ -404,6 +388,11 @@ bool Window::terminal_key(Terminal &t, GdkEventKey *event) {
         const guint key = gdk_keyval_to_lower(event->keyval);
         if (key == GDK_KEY_c) return vte()->copy(t.view, 1), true;
         if (key == GDK_KEY_v) return vte()->paste(t.view), true;
+    }
+    if (!t.ghost.empty()) {
+        const guint key = event->keyval;
+        const bool right = key == GDK_KEY_Right || key == GDK_KEY_KP_Right, end = key == GDK_KEY_End || key == GDK_KEY_KP_End;
+        if ((!mods && (right || end)) || (mods == GDK_CONTROL_MASK && right)) return t.take(mods != 0);
     }
     const std::string id = keymap.alone(event);
     static constexpr std::string_view ours[] = {"show_terminal", "new_terminal", "command_palette", "focus_group_1", "focus_group_2",
