@@ -366,7 +366,63 @@ def output(v, home):
     print(f"output: progress bar, colours, input(), flood killed after {took:.1f} s at {rss} MiB")
 
 
-TESTS = [run_file, prompt, discovery, panes, options, output]
+def cells(v, home):
+    """F9 sends the selection, the "# %%" cell or the statement to a prompt that keeps its variables."""
+    settings(home)
+    f = home / "work.py"
+    f.write_text("import math\n\n\ndef area(r):\n    return math.pi * r ** 2\n\n\nr = 2\nround(area(r), 3)\n")
+    with start(v, home, [f], "work.py", fresh=True) as app:
+        sleep(0.4)
+        for n in range(4):  # Statement by statement, with the caret going on.
+            v.key("F9")
+            app.wait("run statement line=", count=n + 1)
+        started(app)
+        app.wait("cell sent line=9", timeout=10)
+        lines = re.findall(r"^run statement line=(\d+)", app.text(), re.M)
+        assert lines == ["1", "4", "8", "9"], lines
+        # The file kept the focus, and the prompt is in a pane beside it.
+        type_text(v, "x")
+        assert app.clipboard().decode() == f.read_text() + "x"
+        v.key("BackSpace")
+        v.key(CTRL, "2")
+        text = shows(v, lambda t: t.endswith("12.566\n" + PROMPT))
+        assert "import math\n" in text and "__stc_cell__" not in text and "def area(r):\n" in text, text
+        type_text(v, "r + 1\n")  # Its variables are there to type with.
+        shows(v, lambda t: t.endswith("3\n" + PROMPT))
+    # Cells, an error with the file's own line numbers, and the selection.
+    f.write_text("a = 1\n# %% One\nb = a + 1\n\nprint('b is', b)\n# %% Two\nc = b / 0\n")
+    with start(v, home, [f], "work.py", fresh=True) as app:
+        sleep(0.4)
+        v.key(SHIFT, "F9")
+        app.wait("run cell line=1")
+        app.wait("cell sent line=1", timeout=10)
+        v.key(SHIFT, "F9")
+        v.key("F9")
+        app.wait("cell sent line=6", timeout=10)
+        v.key(CTRL, "2")
+        text = shows(v, lambda t: "ZeroDivisionError" in t and t.endswith(PROMPT))
+        assert "\nb is 2\n" in text and f'File "{f}", line 7, in <module>' in text and "c = b / 0" in text, text
+        assert "__stc_cell__" not in text and "<stdin>" not in text, text
+        v.key(CTRL, "1")
+        v.key(CTRL, "Home")
+        v.key("Down")
+        v.key("Down")
+        v.key(SHIFT, "End")
+        v.key("F9")
+        app.wait("run selection line=3")
+        app.wait("cell sent line=3")
+        # The editor's text runs, which need not be saved. A closed prompt is replaced.
+        v.key(CTRL, "End")
+        type_text(v, "# %%\nlast = 5\n")
+        v.key("Up")
+        command(v, "python kill")
+        sleep(0.3)
+        v.key("F9")
+        app.wait("cell sent line=8", timeout=10)
+        assert f.read_text().endswith("c = b / 0\n")
+
+
+TESTS = [run_file, prompt, discovery, panes, options, output, cells]
 
 
 def run():

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(stc VERSION 0.8.2 LANGUAGES C CXX)
+project(stc VERSION 0.8.3 LANGUAGES C CXX)
 set(STC_STAGE "-alpha")  # Follows the number in --version; empty for a stable release.
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,10 +56,13 @@ add_executable(stc src/main.cpp src/theme.cpp ${CMAKE_CURRENT_BINARY_DIR}/themes
   src/app/find.cpp src/app/palette.cpp src/app/settings.cpp src/app/keymap.cpp src/app/preferences.cpp src/app/projects.cpp src/app/places.cpp src/app/assist.cpp
   src/app/project.cpp src/app/sidebar.cpp src/app/changes.cpp src/app/brackets.cpp src/app/csv.cpp src/app/search_panel.cpp src/app/python.cpp src/app/repl.cpp src/app/latex.cpp
   src/app/layout.cpp src/app/tabdrag.cpp src/app/hover.cpp src/app/minimap.cpp src/app/menu.cpp src/app/themes.cpp src/app/spelling.cpp src/app/hardwrap.cpp src/app/branch.cpp src/app/marks.cpp src/app/openfiles.cpp src/app/toolconfig.cpp src/app/count.cpp src/app/terminal.cpp src/app/suggest.cpp src/app/messages.cpp
+  src/app/folding.cpp src/app/selecting.cpp src/app/symbols.cpp src/app/cells.cpp src/app/hunks.cpp src/app/localhistory.cpp
+  src/app/citation.cpp src/app/preview.cpp src/app/blame.cpp
   src/editor/editor.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/editor/markup.cpp src/editor/rst.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
   src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp
-  src/project/projectfile.cpp src/project/icons.cpp src/project/linediff.cpp src/project/scan.cpp src/project/git.cpp
-  src/tools/json.cpp src/tools/csv.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/prose.cpp src/tools/hardwrap.cpp src/tools/spell.cpp src/tools/remember.cpp)
+  src/project/projectfile.cpp src/project/icons.cpp src/project/linediff.cpp src/project/hunks.cpp src/project/scan.cpp src/project/git.cpp
+  src/tools/json.cpp src/tools/csv.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/prose.cpp src/tools/hardwrap.cpp src/tools/spell.cpp src/tools/remember.cpp
+  src/tools/blocks.cpp src/tools/symbols.cpp src/tools/pycell.cpp src/tools/cite.cpp src/tools/texpreview.cpp src/io/history.cpp)
 target_include_directories(stc PRIVATE src)
 target_compile_definitions(stc PRIVATE STC_VERSION="${PROJECT_VERSION}${STC_STAGE}")
 target_compile_options(stc PRIVATE -Wall -Wextra -Wpedantic)
@@ -70,8 +73,9 @@ set_source_files_properties(src/app/count.cpp PROPERTIES COMPILE_OPTIONS -O3)
 # Unit checks for the journal, saves, ignore rules, ranking, index and search.
 add_executable(stc-unit tests/unit.cpp src/theme.cpp ${CMAKE_CURRENT_BINARY_DIR}/themes.cpp src/app/settings.cpp src/app/keymap.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/editor/markup.cpp src/editor/rst.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
   src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp
-  src/project/projectfile.cpp src/project/icons.cpp src/project/linediff.cpp src/project/scan.cpp src/project/git.cpp
-  src/tools/json.cpp src/tools/csv.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/prose.cpp src/tools/hardwrap.cpp src/tools/spell.cpp src/tools/remember.cpp)
+  src/project/projectfile.cpp src/project/icons.cpp src/project/linediff.cpp src/project/hunks.cpp src/project/scan.cpp src/project/git.cpp
+  src/tools/json.cpp src/tools/csv.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/prose.cpp src/tools/hardwrap.cpp src/tools/spell.cpp src/tools/remember.cpp
+  src/tools/blocks.cpp src/tools/symbols.cpp src/tools/pycell.cpp src/tools/cite.cpp src/tools/texpreview.cpp src/io/history.cpp)
 target_include_directories(stc-unit PRIVATE src)
 target_compile_definitions(stc-unit PRIVATE STC_SOURCE_DIR="${PROJECT_SOURCE_DIR}" STC_VERSION="${PROJECT_VERSION}${STC_STAGE}")
 target_compile_options(stc-unit PRIVATE -Wall -Wextra -Wpedantic)

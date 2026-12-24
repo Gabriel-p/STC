@@ -182,6 +182,8 @@ void Window::build_menu() {
         m.item(file, "Save All", "save_all");
         m.item(file, "Revert to Disk Version", "revert");
         m.item(file, "Compare with Disk Version", "compare_with_disk");
+        m.item(file, "Local History…", "local_history");
+        m.item(file, "Delete Local History of This File", "forget_local_history");
         m.separator(file);
         m.item(file, "Close Tab", "close_tab");
         m.item(file, "Close All Tabs", "close_all");
@@ -197,6 +199,8 @@ void Window::build_menu() {
         m.item(edit, "Cut", "cut", "Ctrl+X");
         m.item(edit, "Copy", "copy", "Ctrl+C");
         m.item(edit, "Paste", "paste", "Ctrl+V");
+        m.item(edit, "Paste and Indent", "paste_and_indent");
+        m.item(edit, "Paste from History…", "paste_from_history");
         m.separator(edit);
         m.item(edit, "Toggle Comment", "toggle_comment");
         m.item(edit, "Duplicate Line or Selection", "duplicate");
@@ -220,6 +224,8 @@ void Window::build_menu() {
     top("Selection", [](MenuBuilder &m, GtkWidget *selection) {
         m.item(selection, "Select All", "select_all", "Ctrl+A");
         m.item(selection, "Expand to Line", "select_line");
+        m.item(selection, "Expand Selection", "expand_selection");
+        m.item(selection, "Shrink Selection", "shrink_selection");
         m.separator(selection);
         m.item(selection, "Add Next Occurrence", "select_next");
         m.item(selection, "Skip to Next Occurrence", "skip_next");
@@ -258,6 +264,11 @@ void Window::build_menu() {
         m.item(view, "Zoom In", "zoom_in");
         m.item(view, "Zoom Out", "zoom_out");
         m.item(view, "Reset Zoom", "zoom_reset");
+        GtkWidget *folding = m.submenu(view, "Folding");
+        m.item(folding, "Fold", "fold");
+        m.item(folding, "Unfold", "unfold");
+        m.item(folding, "Fold All", "fold_all");
+        m.item(folding, "Unfold All", "unfold_all");
         m.syntaxes(m.submenu(view, "Syntax"));
         GtkWidget *indentation = m.submenu(view, "Indentation");
         m.item(indentation, "Indent Using Spaces", "indent_spaces");
@@ -274,6 +285,7 @@ void Window::build_menu() {
     top("Goto", [](MenuBuilder &m, GtkWidget *go) {
         m.item(go, "Go to File…", "goto_anything");
         m.item(go, "Go to Symbol…", "goto_symbol");
+        m.item(go, "Go to Symbol in Project…", "goto_project_symbol");
         m.item(go, "Go to Line…", "goto_line");
         m.item(go, "Go to Definition", "goto_definition");
         m.item(go, "Find References", "find_references");
@@ -294,6 +306,8 @@ void Window::build_menu() {
     top("Tools", [](MenuBuilder &m, GtkWidget *tools) {
         GtkWidget *python = m.submenu(tools, "Python");
         m.item(python, "Run File", "python_run");
+        m.item(python, "Run Selection or Cell", "run_cell");
+        m.item(python, "Run Cell and Go to Next", "run_cell_advance");
         m.item(python, "New REPL", "python_repl");
         m.item(python, "Interrupt REPL", "python_interrupt");
         m.item(python, "Kill REPL", "python_kill");
@@ -318,6 +332,8 @@ void Window::build_menu() {
         m.item(latex, "Cancel Build", "cancel_build");
         m.item(latex, "Show in PDF (SyncTeX)", "forward_search");
         m.item(latex, "Open PDF", "view_pdf");
+        m.item(latex, "Add Citation…", "add_citation");
+        m.item(latex, "Show Formula or Figure", "show_hover");
         m.item(latex, "Next Build Problem", "next_build_problem");
         m.item(latex, "Previous Build Problem", "previous_build_problem");
         m.item(latex, "Show or Hide Build Output", "toggle_build_output");
@@ -327,6 +343,12 @@ void Window::build_menu() {
         m.item(latex, "Choose Engine", "choose_engine");
         m.item(latex, "Trust Project Build Configuration", "trust_latex_project");
         m.item(latex, "Set Up Inverse Search", "inverse_search_setup");
+        GtkWidget *changes = m.submenu(tools, "Git and Changes");
+        m.item(changes, "Show or Hide the Old Text", "toggle_inline_diff");
+        m.item(changes, "Revert Change", "revert_hunk");
+        m.item(changes, "Who Changed This Line", "blame_line");
+        m.separator(changes);
+        m.item(changes, "Open Repository in Program", "open_git_program");
         Window *win = m.w;
         GtkWidget *spelling = m.submenu(tools, "Spelling");
         m.check(spelling, "Check Spelling", "spelling_toggle", [win] { return !win->spelling_off; });
@@ -586,6 +608,10 @@ void Window::show_editor_menu(View &v, const GdkEvent *event, const std::string 
         m.item(menu, "Paste", "paste", "Ctrl+V");
         m.separator(menu);
         m.item(menu, "Select All", "select_all", "Ctrl+A");
+        m.separator(menu);
+        m.item(menu, "Show or Hide the Old Text", "toggle_inline_diff");
+        m.item(menu, "Revert Change", "revert_hunk");
+        m.item(menu, "Who Changed This Line", "blame_line");
         m.separator(menu);
         m.item(menu, "Open Terminal Here", "open_terminal_here");
         gtk_widget_show_all(menu);

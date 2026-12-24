@@ -12,6 +12,7 @@
 #include "project/projectfile.hpp"
 #include "project/fuzzy.hpp"
 #include "project/git.hpp"
+#include "project/linediff.hpp"
 #include "project/index.hpp"
 #include "project/search.hpp"
 #include "tools/csv.hpp"
@@ -36,6 +37,7 @@
 namespace stc {
 bool sounds_wrong(const std::string &message);  // messages.cpp
 // Small files, in preferences.cpp. Writing gives back what went wrong, or nothing.
+std::string when_text(int64_t ms_since_1970);  // localhistory.cpp
 bool read_file(const fs::path &path, std::string &out);
 std::string write_file(const fs::path &path, const std::string &text);
 
@@ -48,6 +50,7 @@ enum TreeColumn { kTreeName, kTreeRel, kTreeDir, kTreeLoaded, kTreeIgnored, kTre
 
 struct ViewState {
     sptr_t anchor = 0, caret = 0, line = 0, x = 0;
+    std::vector<sptr_t> folds = {};  // The lines that others are folded under.
 };
 
 // One editable text, shared by every tab that shows it.
@@ -93,6 +96,10 @@ struct Buffer {
     bool base_stale = true, diff_busy = false;
     gint64 changes_after = 0;  // When a large text just shown may be compared.
     size_t diffed = SIZE_MAX;  // The revision marked.
+    // Changes whose old text is shown between the lines, by their first line in
+    // the version compared with, and that version while there are any (hunks.cpp).
+    std::set<size_t> open_hunks;
+    std::shared_ptr<const std::string> base_text;
     std::optional<std::pair<sptr_t, sptr_t>> jump;  // Line and column after loading.
     sptr_t jump_select = 0;  // Bytes to select from the jump target.
     std::vector<std::function<void()>> when_ready;  // Run once the text is loaded.
@@ -171,6 +178,13 @@ struct View {
     gint64 last_edit = 0;
     uint64_t used = 0;  // Last time shown, for reuse.
     std::pair<sptr_t, sptr_t> brackets{-1, -1};  // Underlined.
+    bool fold_arrows = false;  // The pointer is at the line numbers (folding.cpp).
+    // Selections before each Expand Selection, for the way back, and the last
+    // one it made (selecting.cpp).
+    using Selections = std::vector<std::pair<sptr_t, sptr_t>>;  // Anchors and carets.
+    std::vector<Selections> grown;
+    Selections grown_to;
+    size_t grown_revision = 0;
 };
 
 // A small overview of the shown buffer beside the text, with a shade over the
@@ -466,6 +480,44 @@ struct Window {
     void update_changes(Buffer *b);
     bool draw_changes(Buffer *b, const std::vector<std::pair<sptr_t, int>> &marks);  // Lines and marker bits.
 
+    // The old text of a change, and undoing it (hunks.cpp).
+    void with_hunks(Buffer *b, std::function<void(Editor &, const std::string &old, const std::string &now, const std::vector<Hunk> &)> then,
+                    int tries = 3);
+    void toggle_inline_diff(sptr_t line = -1);  // Of the caret's line, unless one is given.
+    void hide_inline_diffs(Buffer *b);
+    void draw_inline_diffs(Buffer *b, const std::vector<Hunk> &hunks);
+    void revert_hunk();
+    void room_for_old(const Buffer *b);  // In every view of it, while it shows any.
+
+    // Folding (folding.cpp).
+    void fold_line(Group &g, sptr_t line, bool folded);
+    void fold_here(bool folded);
+    void fold_all(bool folded);
+    void folds_changed(Group &g);
+    void show_folded_caret(Group &g);  // Opens what the caret went into.
+    void fold_pointer(View &v, double x);
+    bool fold_click(Group &g, double x, double y);  // On the sign after a folded line.
+    static std::vector<sptr_t> folds_of(const Editor &e);
+    static void restore_folds(const Editor &e, const std::vector<sptr_t> &lines);
+
+    // Selections and what was copied (selecting.cpp).
+    void expand_selection();
+    void shrink_selection();
+    std::deque<std::string> copies;  // The last one first.
+    void note_copy(std::string text);
+    void paste_and_indent();
+    void paste_from_history();
+
+    // Copies of files at each save (localhistory.cpp).
+    std::unique_ptr<Serial> keeper;  // Writes them.
+    bool history_pruned = false;
+    fs::path history_folder() const { return state_dir / "history"; }
+    bool keeps_history(const Buffer *b) const;
+    void keep_version(const fs::path &path, std::shared_ptr<const std::string> text);
+    void show_local_history();
+    void show_version(uint64_t serial, const fs::path &version, const std::string &when, bool restore);
+    void forget_local_history();
+
     // Buffers and files (files.cpp).
     BufferPtr make_buffer();
     BufferPtr find_buffer(const fs::path &path);
@@ -719,6 +771,12 @@ struct Window {
     void build_symbols();
     void filter_symbols(const std::string &query);
     fs::path goto_target(size_t row) const;
+
+    // The names that the project's files define (symbols.cpp).
+    struct SymbolCache;
+    std::shared_ptr<SymbolCache> symbol_cache;
+    bool symbols_busy = false;
+    void goto_project_symbol();
 
     // Project folder, sidebar and index (project.cpp).
     fs::path project_root;
@@ -1019,7 +1077,17 @@ struct Window {
         std::string code, docs, note;
         std::function<void()> definition, references;
         std::vector<std::pair<std::string, std::function<void()>>> places;  // When a name has several.
+        // Or a picture (preview.cpp) or a text, about more than one word.
+        std::shared_ptr<GdkPixbuf> image = {};
+        int image_scale = 1;
+        bool on_white = false;
+        std::pair<sptr_t, sptr_t> span{-1, -1};
     };
+    static HoverCard problem_card(const HoverProblems &p) {
+        HoverCard card;
+        card.problems = p;
+        return card;
+    }
     struct Found {
         fs::path path;        // Empty for an untitled file.
         uint64_t serial = 0;  // Of its buffer, when open.
@@ -1209,6 +1277,39 @@ struct Window {
     void latex_loaded(Buffer *b);
     void latex_saved(Buffer *b);
 
+    // Formulas and figures as they will look (preview.cpp).
+    struct Preview {
+        std::shared_ptr<GdkPixbuf> image;
+        std::string problem, note;
+        int scale = 1;  // Pixels of the image to one of the window's.
+    };
+    struct PreviewAsk {  // The last one. An older answer is kept but not shown.
+        std::string key;
+        uint64_t serial = 0;
+        size_t revision = 0;
+        int group = 0;
+        sptr_t pos = 0;
+        std::pair<sptr_t, sptr_t> span;
+        bool on_white = false, from_mouse = false;
+        std::function<Preview()> make;  // Any thread.
+    };
+    std::map<std::string, Preview> previews;  // By what they were made from.
+    std::deque<std::string> previews_made;
+    std::optional<PreviewAsk> preview_ask;
+    std::string preview_shown;  // The key of the one in the card.
+    bool preview_busy = false;  // One is made at a time.
+    bool show_preview(Group &g, sptr_t pos, bool from_mouse);  // False when there is none there.
+    void ask_preview(PreviewAsk ask);
+    std::string latex_engine(const fs::path &main);  // That a build of it uses.
+    void answer_preview();
+    // Entries from a DOI, arXiv or ADS (citation.cpp).
+    bool citing = false;
+    void add_citation();
+    void find_citation(uint64_t serial, const fs::path &bib);
+    void put_citation(uint64_t serial, const std::string &key);
+    std::string add_entry(const fs::path &bib, const std::string &entry);  // What went wrong, or nothing.
+    std::optional<std::pair<sptr_t, sptr_t>> cite_argument(Editor &e, sptr_t pos);  // Between the braces.
+
     // Spelling (spelling.cpp).
     std::shared_ptr<Spelling> spelling;  // Made at the first check.
     std::vector<fs::path> spell_folders;
@@ -1239,6 +1340,8 @@ struct Window {
     void use_dictionaries(const std::vector<std::string> &names);
     void add_dictionary();
 
+    // Who changed a line (blame.cpp).
+    void blame_line();
     // The git branch (branch.cpp).
     GtkWidget *branch_box = nullptr, *branch_name = nullptr, *branch_count = nullptr;
     git::Status branch_status;  // As shown, without its files.
@@ -1327,6 +1430,10 @@ struct Window {
     int repl_group(int from);
     void open_repl(bool interactive, const fs::path &file, int from);
     void start_repl(const BufferPtr &b, const fs::path &file, const fs::path &folder, std::vector<std::string> base);
+    // Code of a file in a REPL (cells.cpp).
+    void run_cell(bool advance);
+    BufferPtr cell_repl(const fs::path &file, int from);
+    void feed_cells(Buffer *b);
     void repl_write(Buffer *b, const std::string &text);
     void repl_output(Buffer *b, const ReplText::Edit &edit);
     void repl_ended(Buffer *b);

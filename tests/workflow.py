@@ -35,6 +35,8 @@ SHIFTED = {
     '"': "quotedbl",
     "+": "plus",
     "$": "dollar",
+    "%": "percent",
+    "&": "ampersand",
 }
 PLAIN = {" ": "space", "/": "slash", "-": "minus", "=": "equal", ".": "period", ",": "comma", "\n": "Return", "[": "bracketleft", "]": "bracketright"}
 

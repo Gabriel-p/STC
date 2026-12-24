@@ -2,6 +2,18 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.3-alpha · 24 December 2026
+
+- **Go to Symbol in Project** (Ctrl+Shift+R) lists every function, class, section, label and bibliography entry of the project.
+- **Folding.** Functions, classes, sections, environments and the parts under a title can be folded with the arrows beside the line numbers or with Ctrl+Shift+[ and Ctrl+Shift+]. "View: Fold All" leaves an outline of the file. Folds are remembered. See [Folding](docs/GUIDE.md#folding).
+- **What a line was before.** A click on the mark of a changed line, or Ctrl+K Ctrl+/, shows the old text above the new one, and "Changes: Revert Change" (Ctrl+K Ctrl+Z) brings back that change alone. "Git: Who Changed This Line" (Ctrl+K Ctrl+G) names the last commit that touched it. See [Git and changes](docs/GUIDE.md#git-and-changes).
+- **Local history.** STC keeps a copy of a file at every save, for 30 days. "File: Local History…" lists them, opens one beside the file or restores it. `local_history=false` under `[files]` turns it off.
+- **Expand Selection** (Ctrl+Shift+A) selects the word, then the string, the brackets, the statement, the block and the function around it. Ctrl+Alt+Shift+A goes back.
+- **Paste and Indent** (Ctrl+Shift+V) pastes code at the level of the place it goes to, and **Paste from History** (Ctrl+K Ctrl+V) lists the last 25 texts copied in STC.
+- **Python cells.** F9 runs the selection, the `# %%` cell or the statement at the caret in a prompt, which keeps its variables. Shift+F9 also goes on to the next cell. See [Running Python](docs/GUIDE.md#running-python).
+- **Citations.** "LaTeX: Add Citation" (Ctrl+K Ctrl+C) takes a DOI, an arXiv number or an ADS code, adds its entry to the document's bibliography and cites it at the caret. ADS needs a token, `ads_token` under `[LaTeX]`.
+- **Previews.** Rest the pointer on a formula or an `\includegraphics` and a card shows how it will look. Figures in Markdown and reStructuredText show too. Ctrl+K Ctrl+I does the same at the caret.
+
 ## 0.8.2-alpha · 24 December 2026
 
 - Edit > Hard Wrap breaks long lines at the ruler as you type, for the tab where you turn it on. If text is selected at that moment, its long lines are broken at once. Only lines past the ruler change. In Python that is comments and docstrings, never code; titles, tables, code blocks and `verbatim` stay whole. See [Long lines](docs/GUIDE.md#long-lines).

@@ -1,0 +1,177 @@
+// Expand Selection, and pasting at the right level or from what was copied before.
+#include "app/window.hpp"
+#include "tools/blocks.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+
+namespace stc {
+namespace {
+constexpr size_t kCopies = 25, kLargestCopy = 1u << 20;
+
+blocks::Kind kind_of(const Buffer &b) {
+    switch (b.lang) {
+    case Language::Python: return blocks::Kind::Python;
+    case Language::LaTeX: return blocks::Kind::LaTeX;
+    case Language::Markdown: return blocks::Kind::Markdown;
+    default: return blocks::Kind::Other;
+    }
+}
+
+View::Selections selections_of(const Editor &e) {
+    View::Selections out;
+    for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i)
+        out.emplace_back(e.send(SCI_GETSELECTIONNANCHOR, i), e.send(SCI_GETSELECTIONNCARET, i));
+    return out;
+}
+
+void select_all_of(const Editor &e, const View::Selections &list) {
+    for (size_t i = 0; i < list.size(); ++i) e.send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(list[i].second), list[i].first);
+}
+}  // namespace
+
+void Window::expand_selection() {
+    Group &g = current();
+    View &v = *g.view;
+    const Buffer *b = g.shown;
+    if (!b) return;
+    const Editor &e = v.edit;
+    const View::Selections before = selections_of(e);
+    if (v.grown_to != before || v.grown_revision != b->revision) v.grown.clear();
+    const std::string text = e.text();
+    View::Selections after;
+    for (const auto &[anchor, caret] : before) {
+        const blocks::Range now{static_cast<size_t>(std::min(anchor, caret)), static_cast<size_t>(std::max(anchor, caret))};
+        const blocks::Range next = blocks::expand(text, now, kind_of(*b));
+        const std::pair<sptr_t, sptr_t> range(static_cast<sptr_t>(next.from), static_cast<sptr_t>(next.to));
+        // Two carets in one block get it once.
+        if (std::none_of(after.begin(), after.end(), [&](const auto &r) { return r.first <= range.first && r.second >= range.second; })) {
+            std::erase_if(after, [&](const auto &r) { return r.first >= range.first && r.second <= range.second; });
+            after.push_back(range);
+        }
+    }
+    if (after == before) return;
+    // The caret is at the end, which may be far below: the text stays in place.
+    const sptr_t top = e.send(SCI_GETFIRSTVISIBLELINE);
+    select_all_of(e, after);
+    e.send(SCI_SETFIRSTVISIBLELINE, top);
+    v.grown.push_back(before);
+    v.grown_to = selections_of(e);
+    v.grown_revision = b->revision;
+}
+
+void Window::shrink_selection() {
+    Group &g = current();
+    View &v = *g.view;
+    if (!g.shown || v.grown.empty() || v.grown_revision != g.shown->revision || v.grown_to != selections_of(v.edit))
+        return message("The selection was not expanded.");
+    const sptr_t top = v.edit.send(SCI_GETFIRSTVISIBLELINE);
+    select_all_of(v.edit, v.grown.back());
+    v.edit.send(SCI_SETFIRSTVISIBLELINE, top);
+    v.grown.pop_back();
+    v.grown_to = selections_of(v.edit);
+}
+
+// Only in memory, and only what was copied in STC: other programs put
+// passwords on the clipboard.
+void Window::note_copy(std::string text) {
+    if (text.empty() || text.size() > kLargestCopy || text.find_first_not_of(" \t\r\n") == std::string::npos) return;
+    std::erase(copies, text);
+    copies.push_front(std::move(text));
+    if (copies.size() > kCopies) copies.pop_back();
+}
+
+void Window::paste_and_indent() {
+    if (terminal_focused()) return (void)terminal_edit("paste");
+    if (current().tabs.empty()) new_file();
+    const Buffer *b = current().shown;
+    if (!b || b->preview) return;
+    if (b->repl) return current().view->edit.send(SCI_PASTE), void();
+    struct Asked {
+        Window *w;
+        uint64_t serial;
+        size_t revision;
+    };
+    gtk_clipboard_request_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), [](GtkClipboard *, const gchar *text, gpointer data) {
+        const std::unique_ptr<Asked> asked(static_cast<Asked *>(data));
+        Window *w = asked->w;
+        if (w->closed || !text || !*text) return;
+        Buffer *b = w->current().shown;
+        if (!b || b->serial != asked->serial || b->revision != asked->revision) return;
+        Editor &e = w->current().view->edit;
+        const int tab = static_cast<int>(e.send(SCI_GETTABWIDTH));
+        const int step = static_cast<int>(e.send(SCI_GETINDENT)), width = step ? step : tab;
+        e.send(SCI_BEGINUNDOACTION);
+        // From the last selection to the first, so their places stay right.
+        std::vector<std::pair<sptr_t, size_t>> order;
+        for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i) order.emplace_back(e.send(SCI_GETSELECTIONNSTART, i), static_cast<size_t>(i));
+        std::sort(order.rbegin(), order.rend());
+        std::vector<sptr_t> carets;
+        for (const auto &[start, i] : order) {
+            const sptr_t end = e.send(SCI_GETSELECTIONNEND, i), line = e.line_of(start), first = e.send(SCI_POSITIONFROMLINE, line);
+            const std::string before = e.range(first, start);
+            blocks::Indent in;
+            in.tabs = e.send(SCI_GETUSETABS);
+            in.tab = tab;
+            in.width = width;
+            std::string put;
+            sptr_t from = start;
+            if (before.find_first_not_of(" \t") == std::string::npos) {
+                // On a blank line, or in the indentation of one: the level is that of
+                // the caret, or what a new line would get there.
+                const sptr_t column = e.send(SCI_GETCOLUMN, start);
+                sptr_t above = line;
+                while (above > 0 && e.send(SCI_GETLINEINDENTPOSITION, above - 1) == e.send(SCI_GETLINEENDPOSITION, above - 1)) --above;
+                in.target = static_cast<int>(column ? column : e.wanted_indentation(above, b->lang));
+                from = first;
+                put = in.tabs ? std::string(static_cast<size_t>(in.target / tab), '\t') + std::string(static_cast<size_t>(in.target % tab), ' ')
+                              : std::string(static_cast<size_t>(in.target), ' ');
+            } else {
+                in.target = static_cast<int>(e.send(SCI_GETLINEINDENTATION, line));
+            }
+            put += blocks::reindent(text, in);
+            // Each line ends as the file's do.
+            std::string ends;
+            const char *eol = b->eol == SC_EOL_CRLF ? "\r\n" : b->eol == SC_EOL_CR ? "\r" : "\n";
+            for (size_t k = 0; k < put.size(); ++k) {
+                if (put[k] == '\r' && k + 1 < put.size() && put[k + 1] == '\n') continue;
+                if (put[k] == '\n') ends += eol;
+                else ends += put[k];
+            }
+            // Whole lines pasted above code leave it at its own level.
+            const bool above_code = put.ends_with('\n') && from == first && start == end && e.send(SCI_GETLINEENDPOSITION, line) > start;
+            const sptr_t to = above_code ? from : end;
+            e.send(SCI_SETTARGETRANGE, static_cast<uptr_t>(from), to);
+            e.send(SCI_REPLACETARGET, static_cast<uptr_t>(ends.size()), ends);
+            for (sptr_t &c : carets) c += static_cast<sptr_t>(ends.size()) - (to - from);
+            carets.push_back(from + static_cast<sptr_t>(ends.size()));
+        }
+        e.send(SCI_ENDUNDOACTION);
+        for (size_t i = 0; i < carets.size(); ++i) e.send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(carets[i]), carets[i]);
+        e.send(SCI_SCROLLCARET);
+        if (w->trace) std::fprintf(stderr, "pasted indented\n");
+    }, new Asked{this, b->serial, b->revision});
+}
+
+void Window::paste_from_history() {
+    if (copies.empty()) return message("Nothing was copied in STC yet.");
+    palette_items.clear();
+    for (const std::string &text : copies) {
+        const auto rows = 1 + std::count(text.begin(), text.end(), '\n') - (text.ends_with('\n') ? 1 : 0);
+        std::string title;  // Its first line that says something.
+        for (size_t from = std::min(text.find_first_not_of(" \t\r\n"), text.size()); from < text.size() && text[from] != '\n' && text[from] != '\r'; ++from)
+            title += text[from] == '\t' ? ' ' : text[from];
+        if (g_utf8_strlen(title.c_str(), -1) > 90) title = title.substr(0, static_cast<size_t>(g_utf8_offset_to_pointer(title.c_str(), 90) - title.c_str())) + "…";
+        palette_items.push_back({title, rows > 1 ? std::to_string(rows) + " lines" : "", [this, text] {
+            if (current().tabs.empty()) new_file();
+            const Editor &e = current().view->edit;
+            note_copy(text);  // It is the last one now.
+            e.send(SCI_COPYTEXT, static_cast<uptr_t>(text.size()), text);
+            e.send(SCI_PASTE);
+        }});
+    }
+    show_items("Paste one of the last copies");
+}
+
+}  // namespace stc

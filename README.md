@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.8.2-alpha](https://img.shields.io/badge/version-0.8.2--alpha-3f9c8f)
+![Version 0.8.3-alpha](https://img.shields.io/badge/version-0.8.3--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -31,6 +31,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **The arguments of a call** show as you type it, and the list of completions says what each name is.
 - **Rest the pointer on a name** to see its definition, arguments and documentation, or put the caret on it to underline every use.
 - **F5 runs the file in a tab**, F4 opens a prompt, and tracebacks are clickable.
+- **F9 runs the selection or a `# %%` cell** in a prompt that keeps your variables, as in a notebook.
 - **Finds the right interpreter**: the project's `.venv`, conda, virtualenvs or uv.
 
 ### LaTeX
@@ -38,6 +39,8 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Ctrl+B builds the whole document** with latexmk, whichever chapter you are in, and underlines errors where they happened.
 - **Jump between source and PDF** with SyncTeX, in Okular or zathura.
 - **Completes citations, labels and environments** from your own `.bib` and `.tex` files.
+- **Adds a citation from a DOI, arXiv or ADS code** to your `.bib` file, and cites it.
+- **Shows formulas and figures** as they will look, where the pointer rests.
 - **Checks the spelling of the prose** and skips commands, maths and citation keys.
 
 ![Completing a citation with the authors, years and titles from the bibliography](docs/images/latex.png)
@@ -45,6 +48,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 ### Editing
 
 - **Multiple cursors, Go to File and a command palette**, on the keys Sublime Text users know.
+- **Go to any function, class, section or label** of the project, and fold those you are not working on.
 - **Brackets and quotes close as you type**, and the pair around the cursor is underlined.
 - **Hard Wrap** breaks long lines at the ruler as you type, in Python only comments and docstrings.
 - **Projects in a file of their own**, saved where you like, that bring back folders, tabs and panes. The last one opens with STC, and several can be open at once, each in its window.
@@ -52,6 +56,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **A minimap** that marks the selection, search matches and problems.
 - **A terminal** below the editors, which opens in your project or in the folder of any file you right-click, and suggests commands you typed before.
 - **Git at a glance**: marks beside changed lines and on changed files in the side bar, and the branch with its count of them at the bottom. A click there can open the program you choose, such as Sublime Merge.
+- **See what a changed line was**, bring it back, or find out who changed it last.
 - **Spell checking in English and Spanish**, both at once, in text, LaTeX, Markdown, reStructuredText and the comments of Python. Any Hunspell dictionary can be added.
 - **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
 - **CSV and other tables** with a colour for each column, which you can line up, search for errors and query with SQL.
@@ -64,6 +69,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 
 - **Unsaved text survives** closing the window, a crash or a `kill -9`. It is journaled within a second of typing.
 - **Saves are atomic**: a crash leaves the old file or the new one, never half of each.
+- **A copy of every save** is kept for a month, so you can go back without a commit.
 - **A project's own tools run only after you allow them**, so opening a cloned repository does not run its code.
 
 <table>
@@ -117,9 +123,9 @@ This downloads Scintilla and Lexilla, checks their checksums, builds STC and ins
 | For | Install |
 | --- | --- |
 | Python types, linting and formatting | ty and Ruff. They need [uv](https://docs.astral.sh/uv/) or pipx (`sudo apt install pipx`); then run "Python: Install ty and Ruff…" in STC |
-| Running Python files, and SQL queries on tables | Python 3, which Ubuntu already has |
+| Running Python files, SQL queries on tables, and adding citations | Python 3, which Ubuntu already has |
 | Marks on changed lines against git, and the branch | git, from the first line above |
-| Building LaTeX | TeX Live with `latexmk` |
+| Building LaTeX, and previews of formulas | TeX Live with `latexmk`; `poppler-utils` for the previews |
 | Jumping between source and PDF | Okular or zathura |
 | The terminal | The VTE library, `libvte-2.91-0`, which Ubuntu's desktop already has. It uses your own shell: bash, zsh or another |
 | Spell checking | The Hunspell library, `libhunspell-1.7-0`, which most desktops already have. English and Spanish dictionaries come with STC. |

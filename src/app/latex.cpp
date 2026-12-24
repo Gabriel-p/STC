@@ -551,6 +551,15 @@ void Window::latex_request_build(LatexRoot &r) {
     }
 }
 
+// The one its comment names, the one chosen for it, or that of the settings.
+std::string Window::latex_engine(const fs::path &main) {
+    std::string engine;
+    if (const auto facts = main.empty() ? std::nullopt : latex_head_facts(main)) engine = normal_engine(facts->magic_program);
+    if (engine.empty()) engine = normal_engine(latex_choice(main, "engine"));
+    if (engine.empty()) engine = normal_engine(settings.latex.engine);
+    return engine.empty() ? "pdflatex" : engine;
+}
+
 void Window::latex_start(LatexRoot &r) {
     if (closed) return;
     std::vector<BuildProblem> early;
@@ -579,10 +588,7 @@ void Window::latex_start(LatexRoot &r) {
         stop(r.main.filename().string() + " has no \\documentclass, so it cannot be built on its own.");
         return;
     }
-    std::string engine = normal_engine(facts.magic_program);
-    if (engine.empty()) engine = normal_engine(latex_choice(r.main, "engine"));
-    if (engine.empty()) engine = normal_engine(settings.latex.engine);
-    if (engine.empty()) engine = "pdflatex";
+    const std::string engine = latex_engine(r.main);
     r.engine = engine;
     if (settings.latex.latexmk_command.empty() && find_on_path(engine).empty()) {
         stop(engine + " was not found on PATH. Install it, or choose another engine with LaTeX: Choose Engine.");
@@ -1622,7 +1628,17 @@ LatexIndex Window::latex_index(const LatexRoot &r) {
         }
         for (const auto &entry : cached.second) index.entries.push_back({entry, bib});
     }
+    index.bibliographies = std::move(bibs);
     return index;
+}
+
+std::optional<std::pair<sptr_t, sptr_t>> Window::cite_argument(Editor &e, sptr_t pos) {
+    const ArgContext c = arg_context(e, pos);
+    if (c.open < 0 || !cite_command(c.command)) return {};
+    const sptr_t stop = e.send(SCI_GETLINEENDPOSITION, e.line_of(pos));
+    for (sptr_t at = pos; at < stop; ++at)
+        if (e.send(SCI_GETCHARAT, at) == '}') return std::pair{c.open + 1, at};
+    return {};
 }
 
 void Window::latex_goto_definition() {

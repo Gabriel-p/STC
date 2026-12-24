@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cctype>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -710,7 +711,8 @@ public:
         doc->SetStyles(size, t.style.data());
     }
     void SCI_METHOD Fold(Sci_PositionU start, Sci_Position length, int style, IDocument *doc) override {
-        if (language_ == Language::Markdown || language_ == Language::Rst || language_ == Language::Csv) return;
+        if (language_ == Language::Markdown || language_ == Language::Rst) return sections(static_cast<Sci_Position>(start), length, doc);
+        if (language_ == Language::Csv) return;
         Draft draft(doc, language_);
         base_->Fold(start, length, plain_style(language_, style), &draft);
     }
@@ -777,6 +779,55 @@ private:
     }
 
     // Starts a line early: a line of === or --- makes the one above it a heading.
+    // The level of a heading, or 0. In reStructuredText the signs under and over
+    // the titles rank in the order in which a file first uses them.
+    int heading(Sci_Position line, IDocument *doc, std::vector<int> &kinds) const {
+        const Sci_Position from = doc->LineStart(line), end = doc->LineEnd(line);
+        if (from >= end) return 0;
+        Sci_Position at = from;
+        const auto sign = [&](Sci_Position p) {
+            char c = 0;
+            if (p >= 0 && p < doc->Length()) doc->GetCharRange(&c, p, 1);
+            return c;
+        };
+        while (at < end && sign(at) == ' ') ++at;
+        const int style = static_cast<unsigned char>(doc->StyleAt(at));
+        if (style != md_heading && style != md_heading_mark) return 0;
+        const Sci_Position below = doc->LineStart(line + 1);
+        const char under = below > from ? sign(below) : '\0';
+        if (language_ == Language::Markdown) {
+            int n = 0;
+            while (n < 6 && sign(at + n) == '#') ++n;
+            return n ? n : style != md_heading ? 0 : under == '=' ? 1 : under == '-' ? 2 : 0;
+        }
+        if (style != md_heading || !std::ispunct(static_cast<unsigned char>(under))) return 0;
+        const bool over = line > 0 && sign(doc->LineStart(line - 1)) == under && sign(doc->LineStart(line - 1) + 1) == under;
+        const int kind = under * 2 + over;
+        const auto it = std::find(kinds.begin(), kinds.end(), kind);
+        const auto rank = static_cast<int>(it - kinds.begin()) + 1;
+        if (it == kinds.end()) kinds.push_back(kind);
+        return rank;
+    }
+    // Everything up to the next heading of its level or above folds under a heading.
+    void sections(Sci_Position start, Sci_Position length, IDocument *doc) const {
+        const Sci_Position first = std::max<Sci_Position>(0, doc->LineFromPosition(start) - 1);
+        const Sci_Position last = doc->LineFromPosition(std::min(start + length, doc->Length()));
+        std::vector<int> kinds;
+        if (language_ == Language::Rst)
+            for (Sci_Position l = 0; l < first; ++l)
+                if (doc->GetLevel(l) & SC_FOLDLEVELHEADERFLAG) heading(l, doc, kinds);
+        int depth = 0;
+        if (first > 0) {
+            const int above = doc->GetLevel(first - 1);
+            depth = std::max(0, (above & SC_FOLDLEVELNUMBERMASK) - SC_FOLDLEVELBASE) + (above & SC_FOLDLEVELHEADERFLAG ? 1 : 0);
+        }
+        for (Sci_Position l = first; l <= last; ++l) {
+            const int n = heading(l, doc, kinds);
+            const int level = n ? (SC_FOLDLEVELBASE + n - 1) | SC_FOLDLEVELHEADERFLAG : SC_FOLDLEVELBASE + depth;
+            if (n) depth = n;
+            if (doc->GetLevel(l) != level) doc->SetLevel(l, level);
+        }
+    }
     void markup(Sci_Position start, Sci_Position length, IDocument *doc) {
         const Sci_Position line = std::max<Sci_Position>(0, doc->LineFromPosition(start) - 1);
         const Sci_Position from = doc->LineStart(line);

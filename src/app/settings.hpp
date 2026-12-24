@@ -62,6 +62,8 @@ struct LatexPrefs {
     std::string viewer_command;        // With {pdf}, {line}, {column} and {tex}.
     bool view_after_build = true;      // Show the caret's place in the PDF after a successful Ctrl+B.
     std::string build_panel = "errors";  // When the build output opens: always, errors or never.
+    bool show_previews = true;         // Of the formula or figure under the pointer.
+    std::string ads_token;             // For entries from ADS.
     bool auto_complete = true;         // Lists after \cite{, \ref{ and \begin{.
     bool operator==(const LatexPrefs &) const = default;
 };
@@ -83,12 +85,15 @@ struct Settings {
     Values base;
     std::map<Language, Values> languages;
     bool hot_exit = true, remember_session = true;
+    bool fold_buttons = true;  // Arrows beside what can be folded.
     bool mini_diff = true;  // Marks on changed lines beside the line numbers.
     // Checked as the settings load: how files that are not UTF-8 are read.
     std::string fallback_encoding = "Windows-1252";
     // [files]: project folder filtering, in .gitignore syntax.
     std::vector<std::string> exclude_patterns, binary_patterns;
     bool gitignore = true;
+    bool local_history = true;  // Keeps a copy of each file at every save.
+    int history_days = 30;
     // [sidebar]
     int sidebar_font = 0;     // Points; 0 is the desktop's size.
     bool follow_file = true;  // Selects the file being edited in the side bar.

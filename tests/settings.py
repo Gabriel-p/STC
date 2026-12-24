@@ -191,7 +191,7 @@ def refused(v, home):
         app.wait("side bar font=10")
         go_to(v, 5)
         v.key("End")
-        type_text(v, "00\nduplicate=f9")
+        type_text(v, "00\nduplicate=f11")
         # Marked while typing, before anything is saved.
         wait_for(lambda: "settings marks 2" in app.text(), lambda: app.text()[-1500:])
         v.key(CTRL, "Home")
@@ -213,7 +213,7 @@ def refused(v, home):
         type_text(v, "[keys]\n")
         app.save()
         app.wait("side bar font=14")
-        assert file.read_text() == "[editor]\nfont_size=12\n\n[sidebar]\nfont_size=14\n[keys]\nduplicate=f9\n", file.read_text()
+        assert file.read_text() == "[editor]\nfont_size=12\n\n[sidebar]\nfont_size=14\n[keys]\nduplicate=f11\n", file.read_text()
         app.wait("settings marks 0")
         leave(v, app)
     configure(home)

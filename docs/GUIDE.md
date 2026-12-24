@@ -77,6 +77,8 @@ Runs and prompts open in tabs, as in the pythonREPL package for Sublime. F5 save
 
 The output in the tab cannot be edited. Type after it and press Enter to answer `input()`, pdb at a `breakpoint()`, or the prompt. Up and Down recall earlier lines that start like the one being typed, Escape clears the input, and Ctrl+L clears the output. "Python: Interrupt REPL" raises `KeyboardInterrupt`, and "Python: Kill REPL" ends the process; both are in the tab's right-click menu. When the process ends the tab says so and stays readable, or closes with `view_auto_close=true`. Closing the tab ends the process. Double-click a `File "…", line N` or pdb `> file(N)` line to open it, or use "Python: Go to Traceback Location" for the innermost frame outside the standard library. Python is on pipes rather than a terminal, so programs that draw on a terminal, such as curses, do not work there. REPL tabs are not saved with the session.
 
+**Cells.** F9 runs part of a file in a prompt that stays open with its variables, as a notebook does: the selected text, or else the cell with the caret, which goes from one line that begins with `# %%` to the next. In a file without cells it runs the statement at the caret, such as a whole function, and goes on to the next one. Shift+F9 runs a cell and goes to the one after it. The code goes to the prompt you used last, or to a new one beside the file, and the focus stays in the editor. The file need not be saved. If the last line is an expression its value is shown, and the lines in a traceback are those of the file.
+
 ## LaTeX
 
 Ctrl+B builds the main document with latexmk. STC finds the main document from a "LaTeX: Set Main Document" choice, a `% !TEX root = ../main.tex` comment, the file's own `\documentclass`, or the document in the same or a parent folder that includes the file. When several documents include it, Ctrl+B asks once. Before building, STC saves the open files that take part and checks for latexmk, the engine, Biber and BibTeX. Pressing Ctrl+B during a build saves at once and runs one more build afterwards, and Ctrl+Break or Ctrl+Alt+C cancels it. Errors and warnings from the TeX and bibliography logs are underlined in the text and listed in a build panel below the editors. The panel opens without taking the keyboard when a build fails. Double-click a problem or press F6 to go to it. The status bar shows the main document, the build result and "PDF stale" once the text changes. `pdflatex` is the default engine. A `% !TEX program = xelatex` comment, "LaTeX: Choose Engine" or `engine` in settings picks XeLaTeX or LuaLaTeX. Builds run with `-no-shell-escape`, and a project's `latexmkrc` is used only after "LaTeX: Trust Project Build Configuration".
@@ -85,13 +87,27 @@ After a successful Ctrl+B, and with Ctrl+Alt+J, the PDF viewer shows the caret's
 
 Typing `\cite{` lists the bibliography's keys with author, year and title, `\ref{` lists the labels with their file and line, and `\begin{` lists environments that insert their body and `\end`. Ctrl+Space after a backslash lists common commands. Tab and Shift+Tab move between a snippet's fields. The [spelling](#spelling) check skips commands, maths, comments, citation keys and code environments.
 
+**Adding a citation.** Copy a DOI, an arXiv number, an ADS code or the address of one of their pages, and press Ctrl+K Ctrl+C. STC fetches the entry, adds it to the document's `.bib` file and writes `\cite{…}` at the caret, with the command that the document uses most. Inside a `\cite{…}` it adds the key to it. A paper that the file already has is only cited. Entries come from doi.org and arXiv, which are asked only then and learn nothing but the identifier. For ADS codes, make a token on [its page](https://ui.adsabs.harvard.edu/user/settings/token) and set it as `ads_token` under `[LaTeX]`; ADS then also gives the entries of DOIs and arXiv numbers that it knows. It needs `python3`.
+
+**Previews.** Rest the pointer on a formula or an `\includegraphics`, or press Ctrl+K Ctrl+I at the caret, and a card shows it as it will look. Formulas are typeset with your document's macros, first in a plain document and, if that fails, with its own preamble; a formula with an error shows the error. They need `pdftocairo`, from the package `poppler-utils`, as PDF figures do. Figures in Markdown and reStructuredText files show too. `show_previews=false` under `[LaTeX]` leaves only the key.
+
 ## Spelling
 
 Misspelled words are underlined once typing pauses, in plain text, LaTeX, Markdown, reStructuredText and the comments and docstrings of Python, and the bottom of the window shows how many there are. A click on that number, or Ctrl+F6, goes to the next one. A right click on a word lists suggestions, and so does Ctrl+.; "Add … to Dictionary" and "Ignore …" keep the word in your settings. English and Spanish are checked together: a word is right in either. "Spelling: Choose Dictionaries…" turns others on, and "Spelling: Add Dictionary…" brings in any Hunspell dictionary, such as those made for Sublime Text. `% !TEX spellcheck = es_ES` in the first lines of a LaTeX file sets its language. See [CONFIGURATION.md](CONFIGURATION.md#spelling).
 
-## Git
+## Git and changes
 
 In a git repository, the bottom of the window shows the branch of the file being edited and how many files have changes that are not committed. A click does nothing until you name a program in the settings, under `[git]`: `click_command=smerge {repo}` opens Sublime Merge there. "Git: Open Repository in Program" in the palette does the same. In the side bar, M marks the files that changed since the last commit and N those that are new; an orange dot marks unsaved changes. A closed folder has a dot when it holds such files. Changed lines are marked beside the line numbers.
+
+**Changes.** Click the mark of a changed line, or press Ctrl+K Ctrl+/ on it, to see its old text in red above the new one, with the letters that differ standing out. The same again hides it. The old lines are only shown: they are never saved or copied. "Changes: Revert Change", Ctrl+K Ctrl+Z, brings back the old text of the change at the caret, or of every change in the selection, as one step of Undo. In a repository, changes are those not yet added with `git add`; in other files, those not yet saved.
+
+"Git: Who Changed This Line", Ctrl+K Ctrl+G, shows the author, the date and the message of the last commit that touched the caret's line, also when the file has changes. All of these are in the right-click menu of the text.
+
+## Local history
+
+STC keeps a copy of each file at every save, and one of how it was before the first. "File: Local History…" lists them, the newest first, with how many lines changed since. Choose one, then "Open Beside" to read it and copy from it, or "Restore" to put its text into the tab, which Undo takes back.
+
+The copies are compressed files in `~/.local/state/stc/history`, which only you can read. They are deleted after 30 days (`local_history_days`), and the oldest go sooner if a file has more than 200 or all of them take more than 500 MB. Files over 10 MiB are not kept, nor are STC's settings. "File: Delete Local History of This File" removes those of one file, and `local_history=false` under `[files]` stops keeping them.
 
 ## Settings and keys
 
@@ -100,6 +116,12 @@ Preferences in the gear button's menu has the settings and the key bindings, and
 ## Brackets and quotes
 
 Typing `(`, `[`, `{` or a quote adds its closing half when a space, the end of the line or another closing bracket follows. Typing the closing half steps over the one already there, Backspace between the two deletes both, and Enter between brackets puts the closing one on a line of its own. With text selected, the pair goes around it. Python has `"`, `'` and `"""`, also after a prefix such as `f`; LaTeX has `$`, and leaves `\{` alone; Markdown and reStructuredText have `"` and `` ` ``. The bracket beside the caret and its partner are underlined, or else the closest pair around the caret. In Python and LaTeX, brackets in comments and strings only match each other. `auto_match_enabled=false` and `match_brackets=false` turn these off, for every file or in one language's section.
+
+## Folding
+
+Functions, classes and other blocks of Python, docstrings, the sections and environments of LaTeX, and the parts under each title of Markdown and reStructuredText can be folded into one line. Arrows appear beside what can be folded when the pointer is at the line numbers; click one to fold, and again, or on the "…" after the line, to open it. Ctrl+Shift+[ and Ctrl+Shift+] do it at the caret; so do Ctrl+K Ctrl+H and Ctrl+K Ctrl+E, for keyboards where the brackets are hard to reach. "View: Fold All" (Ctrl+K Ctrl+1) leaves an outline, in which classes show their methods, and "View: Unfold All" (Ctrl+K Ctrl+J) opens everything.
+
+Folding only hides lines. Searches find text in them, and going to a match or a line opens what it is in. Tabs keep their folds, also after a restart. `fold_buttons=false` leaves out the arrows.
 
 ## Long lines
 
@@ -138,7 +160,8 @@ A query is what SQLite takes, and `SELECT` and `FROM t` may be left out: `name, 
 | --- | --- |
 | Ctrl+Shift+P | Command palette: every command with its keys |
 | Ctrl+P | Go to a project, open or recent file: `name:line`, `@symbol`, `:line` |
-| Ctrl+R / Ctrl+G | Go to a symbol / go to line |
+| Ctrl+R / Ctrl+Shift+R | Go to a symbol of the file / of the project |
+| Ctrl+G | Go to line |
 | Alt+- / Alt+Shift+- | Back to where the caret was / forward |
 | Ctrl+Shift+F, F6 / Shift+F6 | Find in files, next / previous result |
 | Ctrl+K Ctrl+B | Show or hide the side bar. View > Side Bar on the Right moves it. |
@@ -151,20 +174,26 @@ A query is what SQLite takes, and `SELECT` and `FROM t` may be left out: `name, 
 | Ctrl+1…3 / Ctrl+Shift+1…3 | Focus a pane / move the tab to it |
 | Ctrl+F, Ctrl+H, F3, Ctrl+F3 | Find, replace, next match, find the word under the caret |
 | Ctrl+D, Ctrl+K Ctrl+D, Alt+F3 | Add next match, skip it, select all matches. Copying several selections puts each on a line of its own; pasted at as many carets, each gets its own part. |
+| Ctrl+Shift+A / Ctrl+Alt+Shift+A | Expand the selection to what is around it / back |
+| Ctrl+Shift+V / Ctrl+K Ctrl+V | Paste at the right indentation / paste one of the last copies |
+| Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold |
+| Ctrl+K Ctrl+/ , Ctrl+K Ctrl+Z, Ctrl+K Ctrl+G | Show what a changed line was, bring it back, who changed it |
 | Ctrl+Shift+L, Ctrl+Alt+Up/Down | Split the selection into lines, add a caret above or below |
 | Ctrl+/ or Ctrl+4 | Toggle line comments (`#` or `%`) |
 | Ctrl+Shift+D, Ctrl+Shift+K, Ctrl+Shift+Up/Down | Duplicate, delete or move lines |
 | Ctrl+L, Ctrl+J, Ctrl+] / Ctrl+[ | Select line, join lines, indent / unindent |
 | Ctrl+Shift+B | Insert `breakpoint()` in Python |
 | F5 / F4 | Save all files and run the Python file / open a Python prompt, each in a new tab |
+| F9 / Shift+F9 | Run the selection or cell in a prompt / and go to the next cell |
 | Up, Down / Escape / Ctrl+L in a REPL tab | History / clear the input / clear the output |
 | Escape | Close the build panel |
 | Ctrl+T or Ctrl+\` | Show the terminal, go to it, or hide it from inside |
-| Ctrl+Space, Ctrl+K Ctrl+I | Complete, show the type and documentation |
+| Ctrl+Space, Ctrl+K Ctrl+I | Complete, show the type and documentation, or the formula or figure |
 | F12 / Shift+F12 | Go to definition, or a `\ref`/`\cite` key's label or entry / find references |
 | F8 / Shift+F8 | List problems / go to the next one |
 | Ctrl+. , Ctrl+K Ctrl+F | Quick fix or spelling suggestions, format the file with Ruff |
 | Ctrl+B or F7 / Ctrl+Break or Ctrl+Alt+C | Save and build the LaTeX document / cancel the build |
+| Ctrl+K Ctrl+C | Add a citation from a DOI, arXiv number or ADS code |
 | Ctrl+Alt+J | Show the caret's line in the PDF (SyncTeX) |
 | Alt+Z or Super+Shift+W | Toggle soft wrap |
 | Ctrl+Q | Quit, keeping unsaved buffers |

@@ -17,6 +17,16 @@ constexpr unsigned rgb(unsigned c) {
     return (c & 255) << 16 | (c & 0xff00) | (c >> 16);
 }
 
+// `share` of the second colour in the first.
+unsigned mixed(unsigned a, unsigned b, double share) {
+    unsigned out = 0;
+    for (int shift = 16; shift >= 0; shift -= 8) {
+        const double x = a >> shift & 255, y = b >> shift & 255;
+        out |= static_cast<unsigned>(x + (y - x) * share + 0.5) << shift;
+    }
+    return out;
+}
+
 std::string lower(std::string s) {
     for (auto &ch : s) ch = g_ascii_tolower(ch);
     return s;
@@ -82,7 +92,24 @@ void Editor::configure(const Look &look, bool paper) {
     send(SCI_SETMARGINMASKN, number_margin, 0);
     show_numbers(look.numbers, true);
     send(SCI_SETMARGINWIDTHN, symbol_margin, 0);
-    send(SCI_SETMARGINLEFT, 0, 12);
+    send(SCI_SETMARGINSENSITIVEN, change_margin, 1);
+    for (const int margin : {change_margin, fold_margin}) send(SCI_SETMARGINCURSORN, margin, SC_CURSORARROW);
+    send(SCI_SETMARGINTYPEN, fold_margin, SC_MARGIN_SYMBOL);
+    send(SCI_SETMARGINMASKN, fold_margin, SC_MASK_FOLDERS);
+    send(SCI_SETMARGINSENSITIVEN, fold_margin, 1);
+    send(SCI_SETFOLDMARGINCOLOUR, 1, rgb(page.back));
+    send(SCI_SETFOLDMARGINHICOLOUR, 1, rgb(page.back));
+    send(SCI_SETAUTOMATICFOLD, SC_AUTOMATICFOLD_SHOW | SC_AUTOMATICFOLD_CHANGE);
+    send(SCI_SETDEFAULTFOLDDISPLAYTEXT, 0, std::string(" \u2026 "));
+    send(SCI_FOLDDISPLAYTEXTSETSTYLE, SC_FOLDDISPLAYTEXT_BOXED);
+    for (int marker = SC_MARKNUM_FOLDEREND; marker <= SC_MARKNUM_FOLDEROPEN; ++marker) {
+        send(SCI_MARKERDEFINE, marker, marker == SC_MARKNUM_FOLDER || marker == SC_MARKNUM_FOLDEREND ? SC_MARK_ARROW : SC_MARK_EMPTY);
+        send(SCI_MARKERSETFORE, marker, rgb(page.numbers));
+        send(SCI_MARKERSETBACK, marker, rgb(page.numbers));
+    }
+    show_folds(true, false);
+    send(SCI_MARKERDEFINE, inline_marker, SC_MARK_BACKGROUND);
+    send(SCI_MARKERSETBACK, inline_marker, rgb(mixed(page.back, theme::now.green, page.light() ? 0.22 : 0.14)));
     send(SCI_SETMARGINRIGHT, 0, 10);
     send(SCI_SETCARETFORE, rgb(page.caret));
     send(SCI_SETCARETWIDTH, 2);
@@ -169,6 +196,18 @@ void Editor::show_numbers(bool numbers, bool changes) {
     send(SCI_SETMARGINWIDTHN, number_margin, numbers ? width - (changes ? mark : 0) : 0);
 }
 
+// It takes its room from what is left of the text anyway, so that stays in place.
+void Editor::show_folds(bool room, bool arrows) {
+    constexpr int left = 12, width = 11;
+    send(SCI_SETMARGINWIDTHN, fold_margin, room ? width : 0);
+    // Scintilla makes all its styles anew for this one, also when it stays the same.
+    if (const int rest = room ? left - width : left; send(SCI_GETMARGINLEFT) != rest) send(SCI_SETMARGINLEFT, 0, rest);
+    for (const int marker : {SC_MARKNUM_FOLDEROPEN, SC_MARKNUM_FOLDEROPENMID}) {
+        const int shape = room && arrows ? SC_MARK_ARROWDOWN : SC_MARK_EMPTY;
+        if (send(SCI_MARKERSYMBOLDEFINED, marker) != shape) send(SCI_MARKERDEFINE, marker, shape);
+    }
+}
+
 // Removed lines leave a red wedge between their neighbours: its upper half on
 // the line above, its lower half on the line below. Scintilla centres an image
 // on its line, so these are as high as a line.
@@ -248,6 +287,11 @@ void Editor::colors(Language language, bool paper, bool slant) {
     send(SCI_STYLESETBACK, STYLE_LINENUMBER, rgb(page.back));
     send(SCI_STYLESETFORE, STYLE_LINENUMBER, rgb(page.numbers));
     send(SCI_STYLESETFORE, STYLE_INDENTGUIDE, rgb(page.guides));
+    send(SCI_STYLESETFORE, STYLE_FOLDDISPLAYTEXT, rgb(page.numbers));
+    for (const int style : {old_style, old_part_style}) {
+        send(SCI_STYLESETBACK, style, rgb(mixed(page.back, theme::now.red, (page.light() ? 0.16 : 0.2) + (style == old_part_style ? 0.2 : 0))));
+        send(SCI_STYLESETFORE, style, rgb(mixed(page.text, page.back, 0.15)));
+    }
     // Call tips keep the text font and size. A smaller size is one more font
     // for the first frame to load, about 8 ms of every launch.
     send(SCI_CALLTIPSETBACK, rgb(theme::now.chrome));
@@ -329,6 +373,11 @@ void Editor::setup_document(Language language, bool lexer, int eol, int tab, boo
     send(SCI_SETTABINDENTS, 1);
     send(SCI_SETBACKSPACEUNINDENTS, 1);
     if (!lexer) return;
+    // Every lexer that folds asks for these.
+    const auto folds = [&] {
+        for (const auto &[key, value] : {std::pair{"fold", "1"}, {"fold.quotes.python", "1"}, {"fold.compact", "0"}})
+            send(SCI_SETPROPERTY, reinterpret_cast<uptr_t>(key), std::string(value));
+    };
     auto attach = [&](const Lexilla::LexerModule &module) {
         send(SCI_SETILEXER, 0, reinterpret_cast<sptr_t>(highlighter(module.Create(), language)));
     };
@@ -353,6 +402,7 @@ void Editor::setup_document(Language language, bool lexer, int eol, int tab, boo
         }
         break;
     }
+    if (language != Language::Plain && language != Language::Csv) folds();
 }
 
 void Editor::set_dialect(const csv::Dialect &d) {
@@ -592,9 +642,8 @@ void Editor::add_caret(int direction) {
     send(SCI_SCROLLCARET);
 }
 
-void Editor::indent_new_line(size_t selection, Language language) {
-    const sptr_t line = line_of(send(SCI_GETSELECTIONNCARET, selection));
-    if (line == 0) return;
+int Editor::wanted_indentation(sptr_t line, Language language) const {
+    if (line == 0) return 0;
     const sptr_t previous = line - 1, width = indent_width();
     sptr_t indentation = send(SCI_GETLINEINDENTATION, previous);
     const sptr_t start = send(SCI_GETLINEINDENTPOSITION, previous);
@@ -616,7 +665,15 @@ void Editor::indent_new_line(size_t selection, Language language) {
             indentation = std::max<sptr_t>(0, indentation - width);
         }
     }
-    if (end == start && end > send(SCI_POSITIONFROMLINE, previous))
+    return static_cast<int>(indentation);
+}
+
+void Editor::indent_new_line(size_t selection, Language language) {
+    const sptr_t line = line_of(send(SCI_GETSELECTIONNCARET, selection));
+    if (line == 0) return;
+    const sptr_t previous = line - 1, indentation = wanted_indentation(line, language);
+    const sptr_t end = send(SCI_GETLINEENDPOSITION, previous);
+    if (end == send(SCI_GETLINEINDENTPOSITION, previous) && end > send(SCI_POSITIONFROMLINE, previous))
         send(SCI_SETLINEINDENTATION, previous, 0);  // Trim an automatic blank indent.
     send(SCI_SETLINEINDENTATION, line, indentation);
     const sptr_t pos = send(SCI_GETLINEINDENTPOSITION, line);

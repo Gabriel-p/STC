@@ -1,4 +1,5 @@
 #include "app/window.hpp"
+#include "io/history.hpp"
 #include "io/encoding.hpp"
 
 #include <algorithm>
@@ -116,6 +117,7 @@ void Window::setup(Editor &e, Buffer *b) {
     if (b->lang == Language::Csv && !b->reduced && !force_plain) csv_setup(e, b);
     e.send(SCI_SETREADONLY, b->preview);
     if (b->results) e.send(SCI_SETUNDOCOLLECTION, 0);
+    if (b->results || b->repl) e.send(SCI_SETPROPERTY, reinterpret_cast<uptr_t>("fold"), std::string("0"));
     if (b->from_journal) {
         // Recovered text differs from the disk version, with no undo history.
         e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(-1));
@@ -441,6 +443,10 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
             job->bytes += e.text();
         });
     }
+    // A copy for the local history, before the text takes the file's encoding.
+    // The settings are not kept: they may hold a token.
+    const bool keeps = keeps_history(b.get()) && target != settings_path() && job->bytes.size() <= history::Limits{}.file_bytes;
+    const auto kept = keeps ? std::make_shared<const std::string>(job->bytes) : nullptr;
     job->target = target;
     job->charset = b->charset;
     job->expected = target == b->path ? b->disk : Stamp{};
@@ -449,7 +455,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
     const size_t revision_at = text ? text_revision : b->revision;
     b->saving = true;
     message("Saving " + b->name() + "…");
-    auto finished = [this, job, b, revision_at, target, break_links, charset = b->charset] {
+    auto finished = [this, job, b, kept, revision_at, target, break_links, charset = b->charset] {
         b->saving = false;
         if (closed) return;
         if (trace) std::fprintf(stderr, "save %s bytes=%zu\n", trace_status(job->status), job->bytes.size());
@@ -487,6 +493,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
                 b->need_base = true;  // Journal metadata must name the new path.
                 schedule_flush();
             }
+            if (kept) keep_version(target, kept);
             remember_recent(target);
             note_saved(target);
             b->base_stale = true;
@@ -565,7 +572,12 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
             request_quit(quit_signal);
         }
     };
-    auto begin = [job, finished] { background([job] { job->run(); }, finished); };
+    auto begin = [job, finished, kept, root = history_folder()] {
+        background([job, kept, root] {
+            if (kept) history::keep_first(root, job->target);
+            job->run();
+        }, finished);
+    };
     if (journal && journal->ok() && b->dirty) {
         // Edits reach the journal before the file can change, so a crash during
         // the save still recovers the unsaved text.
@@ -761,6 +773,7 @@ void Window::finish_quit() {
     remember_last();
     if (!(quit_signal && !settings.hot_exit)) journal->mark_closed();
     journal->drain();
+    if (keeper) keeper->drain();
     for (auto &b : buffers) b->repl.reset();  // Stops what runs in REPL tabs.
     terminals.clear();
     if (project_app) g_object_unref(std::exchange(project_app, nullptr));

@@ -146,7 +146,9 @@ void Window::start_repl(const BufferPtr &b, const fs::path &file, const fs::path
     }
     Buffer *raw = b.get();  // The process goes with the buffer.
     r.process.on_output = [this, raw](const std::string &chunk) {
-        if (!closed) repl_output(raw, raw->repl->text.feed(chunk));
+        if (closed) return;
+        repl_output(raw, raw->repl->text.feed(chunk));
+        if (!raw->repl->cells.empty()) feed_cells(raw);
     };
     r.process.on_exit = [this, raw](int) {
         if (!closed) repl_ended(raw);

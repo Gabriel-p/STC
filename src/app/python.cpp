@@ -1243,7 +1243,7 @@ void Window::show_hover_text(Group &g, sptr_t pos, const HoverProblems &problems
     // show there but problems. The command still answers.
     if (from_mouse && names_itself(e, pos)) {
         if (trace) std::fprintf(stderr, "hover on a definition\n");
-        if (!problems.text.empty()) show_hover_card(g, pos, {problems, {}, {}, {}, {}, {}, {}}, true);
+        if (!problems.text.empty()) show_hover_card(g, pos, problem_card(problems), true);
         return;
     }
     LspClient *s = b->workspace ? b->workspace->servers[PythonWorkspace::types].get() : nullptr;

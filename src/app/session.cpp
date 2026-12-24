@@ -81,7 +81,9 @@ std::string Window::session_data(bool with_tabs) {
             char state[128];
             std::snprintf(state, sizeof state, "%ld,%ld,%ld,%ld,%d", long(t.state.anchor),
                           long(t.state.caret), long(t.state.line), long(t.state.x), int(t.placed));
-            states.emplace_back(state);
+            std::string all = state;  // Then the folded lines, which STC before 0.8.3 does not read.
+            for (size_t k = 0; k < t.state.folds.size() && k < 2000; ++k) all += (k ? ":" : ",") + std::to_string(t.state.folds[k]);
+            states.push_back(std::move(all));
             if (!first) continue;
             g_key_file_set_string(key, bs.c_str(), "path", saved(b->path).c_str());
             g_key_file_set_integer(key, bs.c_str(), "untitled", b->untitled);
@@ -269,8 +271,11 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                 if (i < states.size()) {
                     long a = 0, c = 0, l = 0, x = 0;
                     int placed = 0;
-                    if (std::sscanf(states[i].c_str(), "%ld,%ld,%ld,%ld,%d", &a, &c, &l, &x, &placed) == 5) {
+                    int used = 0;
+                    if (std::sscanf(states[i].c_str(), "%ld,%ld,%ld,%ld,%d%n", &a, &c, &l, &x, &placed, &used) == 5) {
                         g.tabs[index].state = {a, c, l, x};
+                        for (size_t at = static_cast<size_t>(used); at < states[i].size(); at = std::min(states[i].find(':', at + 1), states[i].size()))
+                            g.tabs[index].state.folds.push_back(std::strtol(states[i].c_str() + at + 1, nullptr, 10));
                         g.tabs[index].placed = placed;
                     }
                 }

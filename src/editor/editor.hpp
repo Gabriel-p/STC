@@ -25,7 +25,11 @@ constexpr int bracket_indicator = 17;  // The brackets around the caret.
 constexpr int name_indicator = 18;     // Where the name at the caret is used.
 // Lines that differ from the saved or committed text.
 constexpr int added_marker = 16, modified_marker = 17, removed_marker = 18, removed_end_marker = 19;
-constexpr int change_margin = 0, number_margin = 1, symbol_margin = 2;
+constexpr int change_marks = 0xf << added_marker;  // Any of the four, as a mask.
+constexpr int inline_marker = 15;  // Lines whose change is shown in the text (hunks.cpp).
+constexpr int change_margin = 0, number_margin = 1, symbol_margin = 2, fold_margin = 3;
+constexpr int old_style = 200, old_part_style = 201;  // What such a line was before.
+constexpr unsigned kCopied = 2900;  // Scintilla tells what was copied (patches/scintilla-tell-copies.patch).
 constexpr int info_marker = 20, warning_marker = 21, error_marker = 22;
 const char *language_name(Language language);
 namespace theme { struct Page; }
@@ -64,6 +68,7 @@ struct Editor {
     void colors(Language language, bool paper = false, bool slant = true);
     void shape_removals();  // Fits the marks for removed lines to the line height.
     void show_numbers(bool numbers, bool changes);
+    void show_folds(bool room, bool arrows);  // The arrows of blocks that are open come with the pointer.
     void markdown_colors(bool slant);
     void italics();  // Slants the styles Mariana shows in italics.
     // Document level. Run once per document while it is attached.
@@ -92,6 +97,8 @@ struct Editor {
     void insert(const std::string &text);
     void trim_trailing_whitespace();
     void ensure_newline(int eol);
+    // The indentation that a new line would get there, from the code above.
+    int wanted_indentation(sptr_t line, Language language) const;
     void change_case(bool upper);
 
 private:

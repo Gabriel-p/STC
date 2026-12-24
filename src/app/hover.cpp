@@ -60,6 +60,7 @@ void Window::hide_hover() {
         gtk_widget_destroy(GTK_WIDGET(data));
         return G_SOURCE_REMOVE;
     }, g_object_ref(card), g_object_unref);
+    preview_shown.clear();
     shadow_moved(hover_shadow, {});
     if (trace) std::fprintf(stderr, "hover closed\n");
 }
@@ -82,13 +83,22 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
     hide_hover();
     Editor &e = g.view->edit;
     Buffer *b = g.shown;
-    const sptr_t start = e.send(SCI_WORDSTARTPOSITION, pos, 1), end = e.send(SCI_WORDENDPOSITION, pos, 1);
+    const bool wide = card.span.first >= 0;  // About more than a word.
+    const sptr_t start = wide ? card.span.first : e.send(SCI_WORDSTARTPOSITION, pos, 1), end = wide ? card.span.second : e.send(SCI_WORDENDPOSITION, pos, 1);
     int ox = 0, oy = 0;
     gtk_widget_translate_coordinates(e.widget, overlay, 0, 0, &ox, &oy);
-    const int left = static_cast<int>(e.send(SCI_POINTXFROMPOSITION, 0, start));
-    const int right = static_cast<int>(e.send(SCI_POINTXFROMPOSITION, 0, end));
-    const int top = static_cast<int>(e.send(SCI_POINTYFROMPOSITION, 0, start));
-    const int height = static_cast<int>(e.send(SCI_TEXTHEIGHT, e.line_of(start)));
+    int left = static_cast<int>(e.send(SCI_POINTXFROMPOSITION, 0, start));
+    int right = static_cast<int>(e.send(SCI_POINTXFROMPOSITION, 0, end));
+    int top = static_cast<int>(e.send(SCI_POINTYFROMPOSITION, 0, start));
+    int height = static_cast<int>(e.send(SCI_TEXTHEIGHT, e.line_of(start)));
+    if (const int last = static_cast<int>(e.send(SCI_POINTYFROMPOSITION, 0, end)); wide && last > top) {
+        // Several lines: all of them, as far as they are in sight.
+        left = static_cast<int>(e.send(SCI_POINTXFROMPOSITION, 0, e.send(SCI_POSITIONFROMLINE, e.line_of(pos))));
+        right = gtk_widget_get_allocated_width(e.widget);
+        const int bottom = std::min(last + height, gtk_widget_get_allocated_height(e.widget));
+        top = std::max(top, 0);
+        height = std::max(height, bottom - top);
+    }
     hover_name = {ox + left, oy + top, std::max(8, right - left), height};
     // The answer took a while: the pointer may be elsewhere by now.
     if (from_mouse && !pointer_on_hover()) return;
@@ -169,6 +179,16 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
         gtk_box_pack_start(GTK_BOX(text), press, false, false, 0);
         if (card.definition) link(press, "button-release-event", card.definition);
     }
+    if (card.image) {
+        cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf(card.image.get(), card.image_scale, nullptr);
+        auto *image = gtk_image_new_from_surface(surface);
+        cairo_surface_destroy(surface);
+        auto *under = gtk_event_box_new();
+        gtk_widget_set_name(under, card.on_white ? "hover-paper" : "hover-image");
+        gtk_widget_set_halign(under, GTK_ALIGN_START);
+        gtk_container_add(GTK_CONTAINER(under), image);
+        gtk_box_pack_start(GTK_BOX(text), under, false, false, 0);
+    }
     if (!card.docs.empty()) {
         if (!card.code.empty())
             gtk_box_pack_start(GTK_BOX(text), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), false, false, 0);
@@ -195,11 +215,16 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
     gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(scroller), std::min(kWidth, std::max(120, room_w - 30)));
     const int below = room_h - (hover_name.y + height), above = hover_name.y;
     gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroller),
-                                               std::min(kHeight, std::max(60, std::max(below, above) - 60)));
+                                               card.image ? std::max(60, room_h - 80) : std::min(kHeight, std::max(60, std::max(below, above) - 60)));
     GtkRequisition size;
     gtk_widget_get_preferred_size(hover_card, nullptr, &size);
     const int x = std::clamp(hover_name.x - 10, 4, std::max(4, room_w - size.width - 4));
-    const int y = size.height + 4 <= below ? hover_name.y + height + 2 : std::max(0, hover_name.y - size.height - 2);
+    int y = size.height + 4 <= below ? hover_name.y + height + 2 : std::max(0, hover_name.y - size.height - 2);
+    if (wide && size.height + 4 > below && size.height + 2 > above) {
+        // It fits on neither side of a long one: under the line it was asked from.
+        const int line = oy + static_cast<int>(e.send(SCI_POINTYFROMPOSITION, 0, pos) + e.send(SCI_TEXTHEIGHT, e.line_of(pos)));
+        y = std::clamp(line + 2, 0, std::max(0, room_h - size.height));
+    }
     gtk_widget_set_margin_start(hover_card, x);
     gtk_widget_set_margin_top(hover_card, y);
     // Kept, as the overlay gives its children windows of their own and their
@@ -358,7 +383,7 @@ void Window::hover_by_name(Group &g, sptr_t pos, const HoverProblems &problems, 
     Editor &e = g.view->edit;
     const std::string name = name_at(e, pos);
     if (name.empty()) {
-        if (!problems.text.empty()) show_hover_card(g, pos, {problems, {}, {}, {}, {}, {}, {}}, from_mouse);
+        if (!problems.text.empty()) show_hover_card(g, pos, problem_card(problems), from_mouse);
         else if (!from_mouse) message("No information here.");
         return;
     }

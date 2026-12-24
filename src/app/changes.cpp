@@ -1,6 +1,7 @@
 // Marks beside the line numbers for lines that were added, modified or
 // removed, as Sublime's mini diff shows them: compared with the version in
 // git's index, or with the file on disk when git does not know it.
+#include "app/changes.hpp"
 #include "app/window.hpp"
 #include "io/encoding.hpp"
 #include "project/linediff.hpp"
@@ -18,13 +19,26 @@ constexpr guint kPauseMs = 150;
 constexpr sptr_t kLargeBytes = 1 << 20;
 constexpr size_t kMostBytes = 32u << 20;
 
-struct Base {
-    bool found = false, git = false;
-    std::vector<uint64_t> lines;
-};
+// Which marks each changed line gets, in line order.
+std::vector<std::pair<sptr_t, int>> marks_for(const std::vector<Hunk> &hunks, size_t lines) {
+    std::vector<std::pair<sptr_t, int>> out;
+    auto put = [&](size_t line, int marker) {
+        if (!out.empty() && out.back().first == static_cast<sptr_t>(line)) out.back().second |= 1 << marker;
+        else out.emplace_back(static_cast<sptr_t>(line), 1 << marker);
+    };
+    for (const Hunk &h : hunks) {
+        for (size_t i = 0; i < h.new_count; ++i) put(h.new_at + i, h.old_count ? modified_marker : added_marker);
+        if (!h.new_count) {
+            if (h.new_at) put(h.new_at - 1, removed_end_marker);
+            if (h.new_at < lines) put(h.new_at, removed_marker);
+        }
+    }
+    return out;
+}
+}  // namespace
 
-Base read_base(const fs::path &path) {
-    Base base;
+ChangeBase read_change_base(const fs::path &path) {
+    ChangeBase base;
     std::error_code ec;
     const fs::path file = fs::canonical(path, ec);  // git keeps a link as its target's name.
     if (ec) return base;
@@ -46,29 +60,12 @@ Base read_base(const fs::path &path) {
     std::string_view shown = text;
     if (shown.starts_with("\xef\xbb\xbf")) shown.remove_prefix(3);
     base.lines = line_hashes(shown);
+    base.text = shown;
     return base;
 }
 
-// Which marks each changed line gets, in line order.
-std::vector<std::pair<sptr_t, int>> marks_for(const std::vector<Hunk> &hunks, size_t lines) {
-    std::vector<std::pair<sptr_t, int>> out;
-    auto put = [&](size_t line, int marker) {
-        if (!out.empty() && out.back().first == static_cast<sptr_t>(line)) out.back().second |= 1 << marker;
-        else out.emplace_back(static_cast<sptr_t>(line), 1 << marker);
-    };
-    for (const Hunk &h : hunks) {
-        for (size_t i = 0; i < h.new_count; ++i) put(h.new_at + i, h.old_count ? modified_marker : added_marker);
-        if (!h.new_count) {
-            if (h.new_at) put(h.new_at - 1, removed_end_marker);
-            if (h.new_at < lines) put(h.new_at, removed_marker);
-        }
-    }
-    return out;
-}
-}  // namespace
-
 bool Window::shows_changes(const Buffer *b) const {
-    return settings.mini_diff && b && b->ready && b->doc && !b->path.empty() && !b->reduced && !b->preview &&
+    return b && (settings.mini_diff || !b->open_hunks.empty()) && b->ready && b->doc && !b->path.empty() && !b->reduced && !b->preview &&
            !b->results && !b->repl;
 }
 
@@ -113,19 +110,20 @@ void Window::update_changes(Buffer *b) {
     b->diff_busy = true;
     b->base_stale = false;
     struct Result {
-        Base base;
+        ChangeBase base;
+        std::vector<Hunk> hunks;
         std::vector<std::pair<sptr_t, int>> marks;
         size_t added = 0, modified = 0, removed = 0;  // Lines, lines and places.
     };
     auto result = std::make_shared<Result>();
     background([result, text, read, path = b->path, base = b->base] {
-        if (read) result->base = read_base(path);
+        if (read) result->base = read_change_base(path);
         const std::vector<uint64_t> *before = read ? (result->base.found ? &result->base.lines : nullptr) : base.get();
         if (!before || text->size() > kMostBytes) return;
         const auto lines = line_hashes(*text);
-        const auto hunks = diff_lines(*before, lines);
-        result->marks = marks_for(hunks, lines.size());
-        for (const Hunk &h : hunks) (h.old_count ? result->modified : result->added) += h.new_count, result->removed += !h.new_count;
+        result->hunks = diff_lines(*before, lines);
+        result->marks = marks_for(result->hunks, lines.size());
+        for (const Hunk &h : result->hunks) (h.old_count ? result->modified : result->added) += h.new_count, result->removed += !h.new_count;
     }, [this, result, read, serial = b->serial, revision = b->revision, began = g_get_monotonic_time()] {
         if (closed) return;
         const auto it = std::find_if(buffers.begin(), buffers.end(), [&](const auto &p) { return p->serial == serial; });
@@ -135,10 +133,13 @@ void Window::update_changes(Buffer *b) {
         if (read) {
             if (result->base.found) b->base = std::make_shared<std::vector<uint64_t>>(std::move(result->base.lines));
             else b->base.reset();
+            // Shown changes are of the version before: they are looked up anew.
+            if (!b->open_hunks.empty() && b->base_text && *b->base_text != result->base.text) hide_inline_diffs(b);
         }
         if (b->revision != revision) return schedule_changes(false);  // Edited meanwhile.
         b->diffed = revision;
-        const bool drawn = shows_changes(b) && draw_changes(b, result->marks);
+        if (!b->open_hunks.empty()) draw_inline_diffs(b, result->hunks);
+        const bool drawn = settings.mini_diff && shows_changes(b) && draw_changes(b, result->marks);
         if (trace && (drawn || read))
             std::fprintf(stderr, "changes %s against=%s added=%zu modified=%zu removed=%zu us=%ld\n", b->name().c_str(),
                          !read ? "same" : !b->base ? "none" : result->base.git ? "git" : "disk", result->added,

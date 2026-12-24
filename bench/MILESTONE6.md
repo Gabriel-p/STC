@@ -725,3 +725,23 @@ After a first day of use, three more changes: a space, a bracket or a quote type
 Then text copied from several selections was changed to have each on a line of its own, with a patch to Scintilla (`patches/scintilla-copy-lines.patch`). All suites and the Wayland tests passed on that binary, `59af71a4617b`.
 
 Pasting at several carets then gave each its own part, in the same patch. All suites and the Wayland tests passed on that binary, `fa198903ff5a`, and an AddressSanitizer build ran the copy, bracket and Hard Wrap typing tests without memory errors.
+
+## 0.8.3 Ten features
+
+Asked for from two lists, one of what Sublime Text has and STC lacked, one of what neither had: symbols of the whole project, folding, the old text of a change and reverting it, Expand Selection, two ways of pasting, Python cells, citations, previews, the local history and git blame. Three test suites are new: `tests/blocks.py`, `tests/changes.py` and `tests/papers.py`.
+
+The comparison with 0.8.2 found two slowdowns before the release, both corrected. Setting the text's left margin again on each tab shown made Scintilla build its styles anew, 3 ms per switch. Leaving annotations switched on made it go over every line of a file as it opened, 11 ms for 10 MiB; they are now on only while the old text of a change is shown.
+
+Measured on 24 December 2026 in alternation with the 0.8.2-alpha release `fa198903ff5a`, with the binary `0e410b579e18`. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.8.3 p50 | 0.8.3 p95 | 0.8.2 p50 | 0.8.2 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.56–16.59 | 17.95–17.97 | 16.56 | 17.95–17.97 |
+| LaTeX edit | 1000 per run, 2 runs | 16.48–16.50 | 17.78–17.80 | 16.42–16.45 | 17.67–17.77 |
+| Tab switch, every 40 ms | 240, 2 runs | 15.5 | 18.0 | 15.3 | 17.8 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 139.5–139.6 | 145.7–146.6 | 140.6–141.6 | 147.0–148.3 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 139.9–140.3 | 147.7–149.2 | 139.6–141.9 | 150.7–150.8 |
+
+For launch, over 40 pairs, the median of the paired differences was -0.6 ms to the first frame and -0.6 ms to the first edit.
+
+All suites and the Wayland tests passed on that binary. An AddressSanitizer build of the same code ran the unit tests, the three new suites and the tests of cells, prompts, settings and projects without memory errors. Its bracket test for LaTeX stopped at a debug check in Lexilla when `$$` was typed, since the lexer colors one character past the end it was asked for; release builds leave that check out, and without it the test passed, also without memory errors. The citation program was also tried once on doi.org and arXiv; ADS was tried only against the stand-in server, as it needs a token.

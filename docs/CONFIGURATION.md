@@ -49,6 +49,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices |
 | `~/.local/state/stc/latex.ini` | LaTeX commands | Per-file main document, engine and trust choices |
 | `~/.local/state/stc/terminal-commands` | Terminals | The commands typed in them, one per line with the time and the folder, for suggestions. Only you can read it. "Terminal: Forget Remembered Commands" deletes it. |
+| `~/.local/state/stc/history/` | Saves | The [local history](GUIDE.md#local-history): a folder for each file with its compressed copies. Only you can read it. |
 | `~/.local/state/stc/inverse-search` | PDF viewer | Short-lived requests from the viewer's Shift+click |
 | `~/.local/state/stc/starting` | Startup | Present only while a start is in progress, see below |
 | `~/.local/state/stc/stc.log` | Warnings | GTK and STC warnings and errors with times. Rotated to `stc.log.1` at 1 MiB. |
@@ -99,6 +100,7 @@ font_size=13
 | `highlight_line` | `true` | Per language. Shade the caret's line. |
 | `indent_guides` | `true` | Per language. Thin vertical lines at each level of indentation. |
 | `line_numbers` | `true` | Per language. Number the lines at the left. |
+| `fold_buttons` | `true` | Show arrows beside what can be [folded](GUIDE.md#folding), when the pointer is at the line numbers. |
 | `scroll_past_end` | `true` | Per language. Scroll on until the last line is at the top of the window. |
 | `auto_match_enabled` | `true` | Per language. Close brackets and quotes as they are typed, step over the closing one and put the pair around a selection. |
 | `match_brackets` | `true` | Per language. Underline the bracket beside the caret and its partner, or else the closest pair around the caret. |
@@ -116,6 +118,8 @@ font_size=13
 | `exclude_patterns` | empty | More paths to hide from the side bar, Go to File and Find in Files. `.gitignore` syntax, separated by semicolons. |
 | `binary_patterns` | empty | More paths to show in the side bar but skip in Go to File and Find in Files. |
 | `gitignore` | `true` | Skip what `.gitignore` and `.git/info/exclude` ignore. |
+| `local_history` | `true` | Keep a copy of each file at every save. See [Local history](GUIDE.md#local-history). |
+| `local_history_days` | `30` | For how many days, 1–3650. |
 | **[sidebar]** | | |
 | `font_size` | `0` | Points, 6–32. 0 is the size the desktop uses for its own text. The rows for processor, memory and disk follow it. |
 | `follow_file` | `true` | Select the file being edited in the side bar, opening the folders it is in. Only for files in the project's folders; others leave the side bar as it is. |
@@ -147,6 +151,8 @@ font_size=13
 | `view_after_build` | `true` | Show the caret's place in the PDF after a successful build. |
 | `build_panel` | `errors` | Open the build output `always`, on `errors` or `never`. |
 | `auto_complete` | `true` | Lists after `\cite{`, `\ref{` and `\begin{`. |
+| `show_previews` | `true` | Show the formula or the figure under the pointer as it will look, figures of Markdown and reStructuredText files too. |
+| `ads_token` | empty | Your [token for ADS](https://ui.adsabs.harvard.edu/user/settings/token), to add [citations](GUIDE.md#latex) by its codes. It is sent to ADS only. |
 | **[CSV]** | | |
 | `autodetect` | `true` | Recognize tables in `.txt`, `.dat`, `.data`, `.cat`, `.out` and `.lst` files, and files without an extension, by their first 20 lines: five or more, all with the same number of fields. Files ending in `.csv`, `.ecsv`, `.tsv`, `.tab` and `.psv` are always tables. |
 | `comment_prefix` | `#` | Lines that start with this are not part of the table. Empty: every line is. |
@@ -345,6 +351,14 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `cut` | Edit: Cut |  |
 | `copy` | Edit: Copy |  |
 | `paste` | Edit: Paste |  |
+| `paste_and_indent` | Edit: Paste and Indent | `ctrl+shift+v` |
+| `paste_from_history` | Edit: Paste from History… | `ctrl+k ctrl+v` |
+| `expand_selection` | Selection: Expand Selection | `ctrl+shift+a` |
+| `shrink_selection` | Selection: Shrink Selection | `ctrl+alt+shift+a` |
+| `fold` | View: Fold | `ctrl+shift+[`, `ctrl+k ctrl+h` |
+| `unfold` | View: Unfold | `ctrl+shift+]`, `ctrl+k ctrl+e` |
+| `fold_all` | View: Fold All | `ctrl+k ctrl+1` |
+| `unfold_all` | View: Unfold All | `ctrl+k ctrl+j`, `ctrl+k ctrl+0` |
 | `select_all` | Selection: Select All |  |
 | `escape` | Edit: Single Selection / Close Panel | `escape` |
 | `newline` | Edit: Insert Newline | `enter` |
@@ -381,6 +395,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `goto_line` | Go to Line… | `ctrl+g` |
 | `goto_anything` | Go to File… | `ctrl+p` |
 | `goto_symbol` | Go to Symbol… | `ctrl+r` |
+| `goto_project_symbol` | Go to Symbol in Project… | `ctrl+shift+r` |
 | `find_in_files` | Find: Find in Files… | `ctrl+shift+f` |
 | `cancel_search` | Find: Cancel Find in Files |  |
 | `next_result` | Find: Next Result | `f6` |
@@ -431,7 +446,9 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `traceback_location` | Python: Go to Traceback Location |  |
 | `complete` | Complete | `ctrl+space` |
 | `show_signature` | Python: Show Arguments of the Call | `ctrl+shift+space` |
-| `show_hover` | Python: Show Type and Documentation | `ctrl+k ctrl+i` |
+| `run_cell` | Python: Run Selection or Cell | `f9` |
+| `run_cell_advance` | Python: Run Cell and Go to Next | `shift+f9` |
+| `show_hover` | Show Type and Documentation, or Preview | `ctrl+k ctrl+i` |
 | `goto_definition` | Go to Definition | `f12` |
 | `find_references` | Python: Find References | `shift+f12` |
 | `show_problems` | Show Problems in File | `f8` |
@@ -458,6 +475,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `previous_build_problem` | LaTeX: Previous Build Problem |  |
 | `forward_search` | LaTeX: Show in PDF (SyncTeX) | `ctrl+alt+j` |
 | `view_pdf` | LaTeX: Open PDF |  |
+| `add_citation` | LaTeX: Add Citation from DOI, arXiv or ADS… | `ctrl+k ctrl+c` |
 | `inverse_search_setup` | LaTeX: Set Up Inverse Search (PDF to Source) |  |
 | `set_main_document` | LaTeX: Set Main Document |  |
 | `choose_engine` | LaTeX: Choose Engine |  |
@@ -469,6 +487,11 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `spelling_suggestions` | Spelling: Suggestions |  |
 | `spelling_dictionaries` | Spelling: Choose Dictionaries… |  |
 | `add_dictionary` | Spelling: Add Dictionary… |  |
+| `toggle_inline_diff` | Changes: Show or Hide the Old Text | `ctrl+k ctrl+/` |
+| `revert_hunk` | Changes: Revert Change | `ctrl+k ctrl+z` |
+| `local_history` | File: Local History… |  |
+| `forget_local_history` | File: Delete Local History of This File |  |
+| `blame_line` | Git: Who Changed This Line | `ctrl+k ctrl+g` |
 | `open_git_program` | Git: Open Repository in Program |  |
 | `open_settings` | Preferences: Settings |  |
 | `open_keymap` | Preferences: Key Bindings |  |
@@ -490,4 +513,5 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `STC_CONFIG_DIR`, `STC_STATE_DIR` | Replace `~/.config/stc` and `~/.local/state/stc`. |
 | `STC_TRACE=1` | Print timing and event traces to stderr, as the tests and benchmarks use. |
 | `STC_PLAIN=1`, `STC_WRAP=1` | Turn off highlighting, or turn on wrap, for every file. Used by the benchmarks to isolate costs. |
+| `STC_CITATION_SERVER` | An address that stands for doi.org, arXiv and ADS, for the tests. |
 | `VIRTUAL_ENV` | An active virtual environment is offered first in "Python: Select Interpreter". |

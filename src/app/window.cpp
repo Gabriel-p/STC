@@ -128,6 +128,8 @@ const char *css = R"(
   #hover-text {padding:9px 12px;}
   #hover-problem {color:@problem;}
   #hover-docs {color:@soft;}
+  #hover-paper {background:#ffffff;}
+  #hover-image {background:none;}
   #hover-fixes {margin:-3px -7px 0;}
   #hover separator {background:@strip; min-height:1px;}
   #hover-links {padding:3px 6px; border-top:1px solid @strip;}
@@ -787,6 +789,9 @@ void Window::set_margins(Group &g) {
     const Buffer *b = g.shown;
     const bool plain = b && (b->results || b->repl);
     g.view->edit.show_numbers(!plain && settings.get(g.view->style_lang).look.numbers, !plain && settings.mini_diff);
+    // Arrows only where a file of this kind can have blocks.
+    const bool folds = b && !plain && !b->reduced && settings.fold_buttons && b->lang != Language::Plain && b->lang != Language::Csv;
+    g.view->edit.show_folds(settings.fold_buttons, folds && g.view->fold_arrows);
     symbol_room(*g.view, b);
 }
 
@@ -1026,12 +1031,24 @@ View &Window::add_view(Group &g) {
         }),
         &v);
     g_signal_connect(v.edit.widget, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, View *view) -> gboolean {
-        if (ev->button != 3) return false;
         Window *w = view->group->win;
+        if (ev->button == 1 && ev->type == GDK_BUTTON_PRESS && !(ev->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK))) {
+            // The sign after a folded line opens it, in whichever pane it is.
+            return w->fold_click(*view->group, ev->x, ev->y);
+        }
+        if (ev->button != 3) return false;
         if (w->focus != view->group->index) w->focus_group(view->group->index);
         if (view->buf && view->buf->repl) w->repl_menu(*view, ev);
         else w->editor_menu(*view, ev);
         return true;
+    }), &v);
+    g_signal_connect(v.edit.widget, "motion-notify-event", callback([](GtkWidget *, GdkEventMotion *ev, View *view) -> gboolean {
+        view->group->win->fold_pointer(*view, ev->x);
+        return false;
+    }), &v);
+    g_signal_connect(v.edit.widget, "leave-notify-event", callback([](GtkWidget *, GdkEventCrossing *, View *view) -> gboolean {
+        view->group->win->fold_pointer(*view, -1);
+        return false;
     }), &v);
     tab_drop_target(v.edit.widget, g, true);
     gtk_container_add(GTK_CONTAINER(g.stack), v.edit.widget);
@@ -1098,6 +1115,7 @@ bool Window::attach(Group &g, Buffer *b) {
     }
     chosen->used = ++view_clock;
     g.shown = target;
+    room_for_old(target);
     if (target && !target->setup_done) setup(chosen->edit, target);
     apply_look(g, false);
     set_margins(g);
@@ -1121,6 +1139,7 @@ void Window::save_state(Group &g) {
     t.state.caret = g.view->edit.send(SCI_GETCURRENTPOS);
     t.state.line = g.view->edit.send(SCI_GETFIRSTVISIBLELINE);
     t.state.x = g.view->edit.send(SCI_GETXOFFSET);
+    t.state.folds = folds_of(g.view->edit);
     t.placed = true;
 }
 
@@ -1151,6 +1170,7 @@ void Window::restore_state(Group &g, Tab &t) {
         t.placed = true;
         return;
     }
+    restore_folds(g.view->edit, t.state.folds);
     g.view->edit.select(t.state.caret, t.state.anchor);
     g.view->edit.send(SCI_SETFIRSTVISIBLELINE, t.state.line);
     g.view->edit.send(SCI_SETXOFFSET, t.state.x);
@@ -1571,6 +1591,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             sync_vbar(g);
         }
         if (n->updated & SC_UPDATE_SELECTION) {
+            show_folded_caret(g);
             minimap_selection(g);
             if (g.index == focus) mark_words(g);
         }
@@ -1601,7 +1622,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (!b->results) changed = true;
             journal_record(b, n);
             last_typed_us = g_get_monotonic_time();
-            if (b->base) schedule_changes(false);
+            if (b->base || !b->open_hunks.empty()) schedule_changes(false);
             if (b->user_settings || (b->lang == Language::Csv && !b->diagnostics.empty())) recheck_soon();
             if (b->workspace) lsp_record(b, view.edit, n);
             else if (!b->diagnostics.empty() || !b->fields.empty()) shift_positions(b, n);
@@ -1625,6 +1646,15 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
                     });
             }
         }
+        break;
+    case SCN_MARGINCLICK: {
+        const sptr_t line = view.edit.line_of(n->position);
+        if (n->margin == fold_margin) fold_line(g, line, view.edit.send(SCI_GETFOLDEXPANDED, line));
+        else if (n->margin == change_margin && (view.edit.send(SCI_MARKERGET, line) & change_marks)) toggle_inline_diff(line);
+        break;
+    }
+    case kCopied:
+        note_copy(std::string(n->text, static_cast<size_t>(n->length)));
         break;
     case SCN_CHARADDED:
         if (g.shown && g.shown->hard_wrap && n->characterSource != SC_CHARACTERSOURCE_TENTATIVE_INPUT) hard_wrap_typed(g.shown, view.edit, n->ch);
@@ -1672,15 +1702,18 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
                 view.edit.send(SCI_CALLTIPSHOW, n->position, tip);
                 if (trace) std::fprintf(stderr, "hover tip %s\n", tip.c_str());
             }
-        } else if (n->position >= 0 && g.shown && !g.shown->diagnostics.empty()) {
+        } else if (n->position >= 0 && g.shown) {
             // Build problems in LaTeX and BibTeX files.
+            bool told = false;
             for (const auto &d : g.shown->diagnostics) {
                 if (n->position < d.start || n->position > std::max(d.end, d.start + 1)) continue;
                 const std::string tip = d.message + "  (" + d.source + ")";
                 view.edit.send(SCI_CALLTIPSHOW, n->position, tip);
                 if (trace) std::fprintf(stderr, "hover tip %s\n", tip.c_str());
+                told = true;
                 break;
             }
+            if (!told && gtk_window_has_toplevel_focus(GTK_WINDOW(window))) show_preview(g, n->position, true);
         }
         break;
     case SCN_DWELLEND:

@@ -1,0 +1,40 @@
+#pragma once
+
+#include "io/disk.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Copies of files as they were at each save, compressed, in STC's state folder.
+// Each file has a folder of its own there, named by a hash of its path. Every
+// function may run on any thread, and two STC windows may write at once.
+namespace stc::history {
+
+struct Limits {
+    int days = 30;                      // Older versions go.
+    size_t versions = 200;              // Of one file.
+    uint64_t file_bytes = 10u << 20;    // Larger files are not kept.
+    uint64_t total_bytes = 500u << 20;  // Of all of them, compressed.
+};
+
+struct Version {
+    int64_t when_ms = 0;  // Since 1970.
+    uint64_t size = 0;    // Of the text.
+    fs::path file;
+};
+
+// Text equal to the newest version is not kept again.
+bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits = {});
+// What is on the disk before STC first saves a file, if nothing is kept of it.
+void keep_first(const fs::path &root, const fs::path &path, const Limits &limits = {});
+bool any(const fs::path &root, const fs::path &path);
+std::vector<Version> list(const fs::path &root, const fs::path &path);  // The newest first.
+bool read(const Version &version, std::string &out);
+void forget(const fs::path &root, const fs::path &path);
+// A file or a folder has another name now.
+void moved(const fs::path &root, const fs::path &from, const fs::path &to);
+// Removes what is over the limits, also of files that no longer exist.
+void prune(const fs::path &root, int64_t now_ms, const Limits &limits = {});
+
+}  // namespace stc::history

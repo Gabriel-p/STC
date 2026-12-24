@@ -1,0 +1,16 @@
+Tells the container what Copy and Cut put on the clipboard, with a notification of
+STC's own, for Paste from History.
+--- a/gtk/ScintillaGTK.cxx
++++ b/gtk/ScintillaGTK.cxx
+@@ -1364,6 +1364,11 @@
+ 		SelectionText *clipText = new SelectionText();
+ 		CopySelectionRange(clipText);
+ 		RememberCopy(*clipText);
++		NotificationData scn = {};
++		scn.nmhdr.code = static_cast<Notification>(2900);	// STC: SCN_COPIED.
++		scn.text = clipText->Data();
++		scn.length = clipText->Length();
++		NotifyParent(scn);
+ 		StoreOnClipboard(clipText);
+ #if PLAT_GTK_WIN32
+ 		if (sel.IsRectangular()) {

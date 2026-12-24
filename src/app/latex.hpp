@@ -67,6 +67,7 @@ struct LatexIndex {
     std::vector<std::pair<tex::Label, fs::path>> labels;
     std::vector<std::pair<tex::BibEntry, fs::path>> entries;
     std::vector<std::string> environments;
+    std::vector<fs::path> bibliographies;  // As the document names them.
 };
 
 // The misspelled word that suggestions were shown for.

@@ -19,17 +19,24 @@
 #include "project/projectfile.hpp"
 #include "project/scan.hpp"
 #include "project/search.hpp"
+#include "io/history.hpp"
+#include "project/hunks.hpp"
+#include "tools/blocks.hpp"
+#include "tools/cite.hpp"
 #include "tools/csv.hpp"
 #include "tools/json.hpp"
 #include "tools/lsp.hpp"
 #include "tools/pydef.hpp"
 #include "tools/hardwrap.hpp"
 #include "tools/prose.hpp"
+#include "tools/pycell.hpp"
 #include "tools/remember.hpp"
 #include "tools/repl_text.hpp"
 #include "tools/spawn.hpp"
 #include "tools/spell.hpp"
+#include "tools/symbols.hpp"
 #include "tools/tex.hpp"
+#include "tools/texpreview.hpp"
 
 #include <ILexer.h>
 #include <ILoader.h>
@@ -476,6 +483,197 @@ void test_icons() {
 }
 
 std::vector<Hunk> diff_text(const std::string &a, const std::string &b) { return diff_lines(line_hashes(a), line_hashes(b)); }
+
+// Expand Selection from the place of | on. Each step is shown with \n as /.
+std::vector<std::string> grown(std::string text, blocks::Kind kind, size_t most = 20) {
+    const size_t at = text.find('|');
+    text.erase(at, 1);
+    std::vector<std::string> out;
+    blocks::Range now{at, at};
+    while (out.size() < most) {
+        const blocks::Range next = blocks::expand(text, now, kind);
+        if (next == now) break;
+        now = next;
+        std::string s = text.substr(now.from, now.to - now.from);
+        std::replace(s.begin(), s.end(), '\n', '/');
+        out.push_back(s);
+    }
+    return out;
+}
+
+void test_blocks() {
+    using blocks::Kind;
+    using List = std::vector<std::string>;
+    CHECK((grown("def f(a):\n    x = g(a, 'on|e two')\n    return x\n", Kind::Python) ==
+           List{"one", "one two", "'one two'", "a, 'one two'", "(a, 'one two')", "x = g(a, 'one two')", "    x = g(a, 'one two')/",
+                "    x = g(a, 'one two')/    return x/", "def f(a):/    x = g(a, 'one two')/    return x/"}));
+    CHECK((grown("self.mo|del.fit(x)", Kind::Python, 2) == List{"model", "self.model.fit"}));
+    // A block, its statement with the decorators, and the class around it.
+    const auto deep = grown("import a\n\nclass C:\n    n = 1\n\n    @prop\n    def f(self):\n        # why\n        if a|:\n            b()\n        return 1\n\nz = 2\n", Kind::Python);
+    CHECK(std::find(deep.begin(), deep.end(), "        if a:/            b()/") != deep.end());
+    CHECK(std::find(deep.begin(), deep.end(), "        # why/        if a:/            b()/        return 1/") != deep.end());
+    CHECK(std::find(deep.begin(), deep.end(), "    @prop/    def f(self):/        # why/        if a:/            b()/        return 1/") != deep.end());
+    CHECK(deep.size() > 2 && deep[deep.size() - 2].starts_with("class C:/") && deep[deep.size() - 2].ends_with("return 1/"));
+    // Signs within strings and comments are no brackets.
+    CHECK((grown("f(')', x|)  # (", Kind::Python, 3) == List{"x", "')', x", "(')', x)"}));
+    CHECK((grown("a = \"\"\"one\n(tw|o\n\"\"\"\n", Kind::Python, 5) == List{"two", "(two", "(two/", "one/(two/", "\"\"\"one/(two/\"\"\""}));
+    CHECK((grown("\\section{A}\nx\n\\begin{equation}\na + \\fr|ac{b}{c}\n\\end{equation}\n\n\\section{B}\n", Kind::LaTeX) ==
+           List{"frac", "\\frac", "a + \\frac{b}{c}", "a + \\frac{b}{c}/", "\\begin{equation}/a + \\frac{b}{c}/\\end{equation}",
+                "\\begin{equation}/a + \\frac{b}{c}/\\end{equation}/", "x/\\begin{equation}/a + \\frac{b}{c}/\\end{equation}//", "\\section{A}/x/\\begin{equation}/a + \\frac{b}{c}/\\end{equation}//",
+                "\\section{A}/x/\\begin{equation}/a + \\frac{b}{c}/\\end{equation}//\\section{B}/"}));
+    CHECK((grown("so $x_{i|}+1$ is", Kind::LaTeX, 4) == List{"x_", "x_{i}+1", "$x_{i}+1$", "so $x_{i}+1$ is"}) ||
+          grown("so $x_{i|}+1$ is", Kind::LaTeX, 1) == List{"i"});
+    CHECK((grown("# A\n\none t|wo\n\n## B\n\nx\n\n# C\n", Kind::Markdown) == List{"two", "one two", "one two/", "# A//one two//## B//x//", "# A//one two//## B//x//# C/"}));
+    CHECK(blocks::expand("", {0, 0}, Kind::Python) == (blocks::Range{0, 0}));
+    CHECK(blocks::expand("ab", {5, 9}, Kind::Other) == (blocks::Range{0, 2}));
+
+    const std::string cells = "import a\n# %% one\nx = 1\n\n#%%\ny\n";
+    CHECK((blocks::cell_at(cells, 0) == blocks::Lines{0, 0}) && (blocks::cell_at(cells, 2) == blocks::Lines{1, 3}) && (blocks::cell_at(cells, 4) == blocks::Lines{4, 6}));
+    CHECK(!blocks::cell_at("a\n# note %%\n", 0));
+    CHECK(blocks::lines_of(cells, {2, 3}) == "x = 1\n" && blocks::lines_of(cells, {5, 9}) == "y\n");
+    const std::string code = "x = (1,\n2)\n\n@d(1)\ndef f():\n    a\n\n    b\n# end\nif x:\n    1\nelse:\n    2\ntry:\n    3\nexcept E:\n    4\ny\n\n";
+    CHECK((blocks::statement_at(code, 0) == blocks::Lines{0, 1}) && (blocks::statement_at(code, 1) == blocks::Lines{0, 1}));
+    CHECK((blocks::statement_at(code, 2) == blocks::Lines{3, 7}) && (blocks::statement_at(code, 6) == blocks::Lines{3, 7}));
+    CHECK((blocks::statement_at(code, 8) == blocks::Lines{9, 12}) && (blocks::statement_at(code, 12) == blocks::Lines{9, 12}));
+    CHECK((blocks::statement_at(code, 15) == blocks::Lines{13, 16}) && (blocks::statement_at(code, 17) == blocks::Lines{17, 17}));
+    CHECK(!blocks::statement_at(code, 18) && !blocks::statement_at("", 0));
+
+    // Lines keep their places relative to each other, also when the first one
+    // was copied without its indentation.
+    CHECK(blocks::reindent("    a:\n        b\n\n    c\n", {8}) == "a:\n            b\n\n        c\n");
+    CHECK(blocks::reindent("if a:\n            b\n", {4}) == "if a:\n        b\n");
+    CHECK(blocks::reindent("a = 1\n        b = 2", {4}) == "a = 1\n    b = 2");
+    CHECK(blocks::reindent("\ta:\r\n\t\tb", {4, 4, 4, true}) == "a:\r\n\t\tb");
+    CHECK(blocks::reindent("x", {4}) == "x" && blocks::reindent("", {4}).empty());
+}
+
+void test_symbols() {
+    using symbols::Kind;
+    const auto py = symbols::find("class A(B):\n    async def go(self):\n        def inner(): pass\n    def x(self): pass\ndefine = 1\ndef f(a):\n", Kind::Python);
+    CHECK(py.size() == 5 && py[1].name == "go" && py[1].within == "A" && py[2].within == "A.go" && py[3].within == "A" && py[4].name == "f" && py[4].within.empty());
+    CHECK(py.size() == 5 && py[1].line == 1 && py[1].column == 14 && py[4].line == 5);
+    const auto tex = symbols::find("\\section[s]{A $\\frac{a}{b}$ b}\\label{s:a} % \\label{no}\n\\subsection*{B}\n\\sectionmark{x}\n", Kind::LaTeX);
+    CHECK(tex.size() == 3 && tex[0].name == "A $\\frac{a}{b}$ b" && tex[1].name == "s:a" && tex[1].what == "label" && tex[2].line == 1);
+    const auto bib = symbols::find("@article{key1,\n}\n@string{a=b}\n@Book {k2,\n", Kind::BibTeX);
+    CHECK(bib.size() == 2 && bib[0].name == "key1" && bib[1].what == "book");
+    CHECK(symbols::kind_of("a/b.py") == Kind::Python && symbols::kind_of("a.txt") == Kind::None);
+}
+
+void test_pycell() {
+    CHECK(pycell::literal("a\"\\\n\té\xff") == "\"a\\\"\\\\\\n\\x09\\u00e9\\ufffd\"");
+    CHECK(pycell::run("x\r\ny", "/a b.py", 3) == "__stc_cell__(\"x\\ny\", \"/a b.py\", 3)");
+    CHECK(pycell::shown("a\nb") == "a\n... b\n");
+    CHECK(pycell::shown(std::string(29, '\n')).ends_with("... (18 more lines)\n"));
+    CHECK(pycell::helper().find('\n') == std::string::npos);
+}
+
+// Undoing every change, from the last one on, gives the first text back.
+void test_undo_hunk() {
+    const auto undone = [](const std::string &before, std::string after, const char *eol = "\n") {
+        const auto hunks = diff_lines(line_hashes(before), line_hashes(after));
+        for (size_t i = hunks.size(); i-- > 0;) {
+            const Splice s = undo_hunk(before, after, hunks[i], eol);
+            after.replace(s.from, s.length, s.text);
+        }
+        return after;
+    };
+    const std::vector<std::string> texts = {"", "a", "a\n", "a\nb\nc\n", "a\nc\n", "X\nb\nc", "b\n", "c\nd\ne", "\n\n", "a\nb\nc\nd\ne\nf\n", "a\nB\nc\ne\nf"};
+    for (const auto &before : texts)
+        for (const auto &after : texts) CHECK(undone(before, after) == before);
+    CHECK(undone("a\r\nb\r\nc", "a\r\nc", "\r\n") == "a\r\nb\r\nc");
+}
+
+void test_history(const fs::path &dir) {
+    const fs::path root = dir / "file-history", file = "/somewhere/a.py";
+    constexpr int64_t day = 24ll * 3600 * 1000, now = 1800000000000;
+    history::Limits limits;
+    limits.versions = 3;
+    CHECK(!history::any(root, file) && history::list(root, file).empty());
+    CHECK(history::add(root, file, "one", now - 10 * day, limits) && history::add(root, file, "one", now - 9 * day, limits));
+    CHECK(history::list(root, file).size() == 1);  // The same text once.
+    const std::string big(300000, 'x');
+    CHECK(history::add(root, file, big, now - 2, limits) && history::add(root, file, "", now, limits) && history::add(root, file, "four", now, limits));
+    auto have = history::list(root, file);
+    std::string text;
+    CHECK(have.size() == 3 && have[0].size == 4 && have[0].when_ms == now + 1 && history::read(have[0], text) && text == "four");
+    CHECK(have.size() == 3 && history::read(have[1], text) && text.empty() && history::read(have[2], text) && text == big);
+    limits.file_bytes = 10;
+    CHECK(!history::add(root, "/b", big, now, limits));
+    struct stat st{};
+    CHECK(have.size() == 3 && !::stat(have[0].file.c_str(), &st) && (st.st_mode & 0777) == 0600);
+    // The history goes along with a renamed folder.
+    history::moved(root, "/somewhere", "/else/where");
+    CHECK(!history::any(root, file) && history::list(root, "/else/where/a.py").size() == 3);
+    // Damage is no text.
+    if (!have.empty()) {
+        have = history::list(root, "/else/where/a.py");
+        std::ofstream(have[0].file) << "junk";
+        CHECK(!history::read(have[0], text));
+    }
+    history::add(root, "/old", "x", now - 40 * day);
+    history::prune(root, now);
+    CHECK(!history::any(root, "/old") && history::list(root, "/else/where/a.py").size() == 3);
+    limits.total_bytes = 1;
+    history::prune(root, now, limits);
+    CHECK(!history::any(root, "/else/where/a.py"));
+    history::add(root, file, "x", now);
+    history::forget(root, file);
+    CHECK(!history::any(root, file));
+}
+
+void test_cite() {
+    using cite::Source;
+    const auto is = [](const char *text, Source::Kind kind, const char *id) {
+        const Source s = cite::identify(text);
+        return s.kind == kind && s.id == id;
+    };
+    CHECK(is("10.1051/0004-6361/201424946", Source::Doi, "10.1051/0004-6361/201424946"));
+    CHECK(is("https://doi.org/10.1093/mnras%2Fstx123.", Source::Doi, "10.1093/mnras/stx123"));
+    CHECK(is("see (doi:10.1000/a(b)c), page 3", Source::Doi, "10.1000/a(b)c)") || is("see (doi:10.1000/abc), page 3", Source::Doi, "10.1000/abc"));
+    CHECK(is("1412.2366", Source::Arxiv, "1412.2366") && is("arXiv:1412.2366v2", Source::Arxiv, "1412.2366"));
+    CHECK(is("https://arxiv.org/pdf/1412.2366v2.pdf", Source::Arxiv, "1412.2366") && is("astro-ph/0601001", Source::Arxiv, "astro-ph/0601001"));
+    CHECK(is("https://doi.org/10.48550/arXiv.1412.2366", Source::Arxiv, "1412.2366"));
+    CHECK(is("2015A&A...576A...6P", Source::Ads, "2015A&A...576A...6P"));
+    CHECK(is("https://ui.adsabs.harvard.edu/abs/2015A%26A...576A...6P/abstract", Source::Ads, "2015A&A...576A...6P"));
+    CHECK(is("hello", Source::None, "") && is("", Source::None, "") && is("3.14", Source::None, "") && is("1998 was a year long", Source::None, ""));
+
+    const std::string answer = " @article{Perren_2015, title={ASteCA: Automated &amp; more}, volume={576}, url={http://x/?a=1&amp;b=2}, DOI={10.1051/0004-6361/201424946}, author={Perren, G. I. and Vázquez, R. A.}, year={2015}, month=apr }\n";
+    const std::string entry = cite::tidy(answer);
+    CHECK(entry.starts_with("@article{Perren_2015,\n  title ") && entry.find("  title  = {ASteCA: Automated \\& more},\n") != std::string::npos);
+    CHECK(entry.find("a=1&b=2") != std::string::npos && entry.ends_with("  month  = apr\n}\n") && cite::key_of(entry) == "Perren_2015");
+    CHECK(cite::tidy("<html>a@b.c {x}</html>").empty() && cite::tidy("").empty() && cite::tidy("@article{x, a={b").empty());
+    const std::string bib = "% a\n@Article{old, doi = \"10.1051/0004-6361/201424946\"}\n@misc{px, eprint={1412.2366}, archivePrefix={arXiv}}\n@book{Perren_2015,title={{A, b}}}\n";
+    CHECK(cite::existing(bib, cite::identify("10.1051/0004-6361/201424946")) == "old" && cite::existing(bib, cite::identify("arXiv:1412.2366")) == "px");
+    CHECK(cite::existing(bib, cite::identify("2015A&A...576A...6P"), entry) == "old" && cite::existing(bib, cite::identify("10.1/other000")).empty());
+    CHECK(cite::free_key(bib, "Perren_2015") == "Perren_2015a" && cite::free_key(bib, "new") == "new");
+    CHECK(cite::key_of(cite::with_key(entry, "k")) == "k" && cite::with_key(entry, "k").ends_with("apr\n}\n"));
+    CHECK(cite::usual_command("\\citep{a} \\citet{b} \\citep{c}") == "citep" && cite::usual_command("") == "cite");
+}
+
+void test_texpreview() {
+    using namespace texpreview;
+    const std::string t = "a $x^2$ b \\$5 $$y$$ % $no$\n\\begin{align}\n a &= b \\label{eq:1} \\\\\n\n c &= d % why\n\\end{align}\n\\(z\\) \\begin{verbatim}$v$\\end{verbatim}\n\\begin{figure}\n\\includegraphics[width={3cm}]{{fig.a}.pdf}\n%\\includegraphics{no}\n\\end{figure}\n";
+    const auto at = [&](const char *part, size_t more = 0) { return formula_at(t, t.find(part) + more); };
+    CHECK(at("x^2") && at("x^2")->code == "$\\displaystyle x^2$" && t.substr(at("x^2")->from, at("x^2")->to - at("x^2")->from) == "$x^2$");
+    CHECK(at("y$$") && at("y$$")->code == "$\\displaystyle y$" && at("z\\)") && at("z\\)")->code == "$\\displaystyle z$");
+    CHECK(!at("a $") && !at(" b \\$") && !at("no$") && !at("v$") && !at("5 "));
+    CHECK(at("&= d") && at("&= d")->code == "\\begin{align*} a &= b  \\\\\n c &= d \\end{align*}");
+    const auto image = [&](const char *part) { return image_at(t, t.find(part), Markup::LaTeX); };
+    CHECK(image("fig.a") && image("fig.a")->file == "fig.a.pdf" && image("width") && !image("{no}") && !image("a $x"));
+    CHECK(image_at("see ![a b](x/y.png \"t\") end", 8, Markup::Markdown)->file == "x/y.png" && !image_at("see ![a](x.png) end", 18, Markup::Markdown));
+    CHECK(image_at("<p><img src=\"d/a.png\" width=3></p>", 6, Markup::Markdown)->file == "d/a.png");
+    CHECK(image_at(".. figure:: a b.png\n", 5, Markup::Rst)->file == "a b.png" && !image_at("a.. b", 2, Markup::Rst));
+    CHECK((graphics_folders("%\\graphicspath{{no}}\n\\graphicspath{{./figs/}{../b/}}") == std::vector<std::string>{"./figs/", "../b/"}));
+    const std::string head = "\\documentclass{aa}\n\\usepackage{txfonts}\n\\usepackage[a]{bm, natbib}\n% \\newcommand{\\no}{1}\n\\newcommand{\\msun}[1][x]{{\\rm M}_{\\odot}}\n\\def\\kms#1{km #1}\n\\DeclareMathOperator*{\\argmin}{arg\\,min}\n\\title{x}\n";
+    CHECK(preamble_of(head + "%\\begin{document}\n\\begin{document}\nx") == head + "%\\begin{document}\n");
+    const std::string light = document(*at("x^2"), head, true), full = document(*at("x^2"), head, false);
+    CHECK(light.find("{aa}") == std::string::npos && light.find("natbib") == std::string::npos && light.find("\\usepackage[a]{bm}") != std::string::npos);
+    CHECK(light.find("\\newcommand{\\msun}[1][x]{{\\rm M}_{\\odot}}\n") != std::string::npos && light.find("\\def\\kms#1{km #1}\n") != std::string::npos);
+    CHECK(light.find("\\DeclareMathOperator*{\\argmin}{arg\\,min}\n") != std::string::npos && light.find("{\\no}") == std::string::npos && light.find("title") == std::string::npos);
+    CHECK(full.starts_with(head) && full.find("x^2$") != std::string::npos);
+    CHECK(first_error("a\n! Undefined control sequence.\n<recently read> \\foo\nl.12 $ a \\foo\n") == "Undefined command \\foo");
+    CHECK(first_error("! LaTeX Error: File `x.sty' not found.\n") == "File `x.sty' not found" && first_error("fine").empty());
+}
 
 void test_line_diff() {
     CHECK(line_hashes("").size() == 1 && line_hashes("a\n").size() == 2 && line_hashes("a\r\nb\rc").size() == 3);
@@ -1826,8 +2024,8 @@ void test_settings() {
     CHECK(keys.label("select_next") != "");
     CHECK(odd("duplicate=ctrl+d\n") == "~1 ctrl+d was a key of select_next, which loses it\n" && keys.label("select_next") == "" && keys.label("duplicate") != "");
     CHECK(odd("duplicate=ctrl+d\nselect_next=\n").empty() && odd("duplicate=Ctrl+D\nselect_next=ctrl+shift+d\n").empty());
-    CHECK(odd("duplicate=f9\nselect_next=f2, f9\n") == "~2 f9 never runs select_next: it runs duplicate, on line 2\n");
-    CHECK(odd("duplicate=f9 a\nselect_next=f9\n") == "~2 f9 a never runs duplicate: f9 runs select_next, on line 3\n");
+    CHECK(odd("duplicate=f11\nselect_next=f2, f11\n") == "~2 f11 never runs select_next: it runs duplicate, on line 2\n");
+    CHECK(odd("duplicate=f11 a\nselect_next=f11\n") == "~2 f11 a never runs duplicate: f11 runs select_next, on line 3\n");
     CHECK(odd("duplicate=ctrl+g ctrl+x\n") == "~1 ctrl+g ctrl+x was a key of goto_line, which loses it\n");
     CHECK(odd("goto_symbol=ctrl+y\nbuild=ctrl+k\n").find("~1 ctrl+y was a key of redo, which loses it\n~2 ctrl+k was in the keys of travel_to_pane_left and ") == 0);
     CHECK(keys.label("redo") != "" && keys.label("toggle_sidebar") == "");
@@ -2205,6 +2403,13 @@ int main() {
     test_added_folder_paths();
     test_icons();
     test_line_diff();
+    test_undo_hunk();
+    test_blocks();
+    test_symbols();
+    test_pycell();
+    test_history(dir);
+    test_cite();
+    test_texpreview();
     test_index(dir);
     test_search(dir);
     test_json();

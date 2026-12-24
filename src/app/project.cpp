@@ -1,4 +1,5 @@
 #include "app/window.hpp"
+#include "io/history.hpp"
 #include "project/icons.hpp"
 #include "theme.hpp"
 
@@ -1426,6 +1427,8 @@ bool Window::confirm(const std::string &title, const std::string &detail, const 
 
 // A file or folder was renamed in the side bar: open files follow it.
 void Window::moved_on_disk(const fs::path &from, const fs::path &to) {
+    if (!keeper) keeper = std::make_unique<Serial>();
+    keeper->post([root = history_folder(), from, to] { history::moved(root, from, to); });
     for (auto &b : buffers) {
         if (b->path.empty()) continue;
         fs::path now;

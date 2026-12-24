@@ -254,6 +254,9 @@ remember_session=true
 # Mark the lines that differ from the version in git, or from the file on disk
 # when git does not know it.
 mini_diff=true
+# Show arrows beside what can be folded, such as functions and sections, when
+# the pointer is at the line numbers, and always beside what is folded.
+fold_buttons=true
 
 [files]
 # Hidden from the side bar, Go to File and Find in Files, in addition to
@@ -265,6 +268,11 @@ exclude_patterns=
 binary_patterns=
 # Skip what .gitignore files and .git/info/exclude ignore.
 gitignore=true
+# Keep a copy of each file at every save, in ~/.local/state/stc/history.
+# "File: Local History" lists them and brings one back.
+local_history=true
+# For how many days, 1 to 3650.
+local_history_days=30
 
 [sidebar]
 # Size of the text in the side bar, in points, 6 to 32. 0 is the size the
@@ -345,6 +353,13 @@ viewer_command=
 view_after_build=true
 # Open the build output: always, errors or never.
 build_panel=errors
+# Show the formula or the figure under the pointer as it will look. Figures of
+# Markdown and reStructuredText files too.
+show_previews=true
+# Your token for ADS, the astronomy database, to add citations by bibcode. Get
+# it at https://ui.adsabs.harvard.edu/user/settings/token. With it, the entries
+# for a DOI or an arXiv number come from ADS too when ADS has the paper.
+ads_token=
 # Show lists after \cite{, \ref{ and \begin{ while typing.
 auto_complete=true
 
@@ -518,6 +533,7 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.flag("editor", "hot_exit", hot_exit);
     in.flag("editor", "remember_session", remember_session);
     in.flag("editor", "mini_diff", mini_diff);
+    in.flag("editor", "fold_buttons", fold_buttons);
     in.value("editor", "fallback_encoding", [&](const std::string &v) {
         if (!charset_known(v)) return std::string("must be the name of an encoding");
         if (!v.empty()) fallback_encoding = v;
@@ -526,6 +542,8 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.list("files", "exclude_patterns", exclude_patterns);
     in.list("files", "binary_patterns", binary_patterns);
     in.flag("files", "gitignore", gitignore);
+    in.flag("files", "local_history", local_history);
+    in.number("files", "local_history_days", history_days, 1, 3650);
     in.number("sidebar", "font_size", sidebar_font, 6, 32, true);
     in.flag("sidebar", "follow_file", follow_file);
 
@@ -562,6 +580,8 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.flag("LaTeX", "view_after_build", latex.view_after_build);
     in.choice("LaTeX", "build_panel", latex.build_panel, {"always", "errors", "never"});
     in.flag("LaTeX", "auto_complete", latex.auto_complete);
+    in.flag("LaTeX", "show_previews", latex.show_previews);
+    in.text("LaTeX", "ads_token", latex.ads_token);
 
     in.flag("CSV", "autodetect", csv.autodetect);
     in.text("CSV", "comment_prefix", csv.comment_prefix);

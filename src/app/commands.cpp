@@ -264,6 +264,14 @@ void Window::register_commands() {
         if (current().tabs.empty() && !terminal_focused()) new_file();  // As when typing into an empty group.
         clipboard("paste-clipboard", SCI_PASTE);
     });
+    add_command("paste_and_indent", "Edit: Paste and Indent", [this] { paste_and_indent(); });
+    add_command("paste_from_history", "Edit: Paste from History…", [this] { paste_from_history(); });
+    add_command("expand_selection", "Selection: Expand Selection", [this] { expand_selection(); });
+    add_command("shrink_selection", "Selection: Shrink Selection", [this] { shrink_selection(); });
+    add_command("fold", "View: Fold", [this] { fold_here(true); });
+    add_command("unfold", "View: Unfold", [this] { fold_here(false); });
+    add_command("fold_all", "View: Fold All", [this] { fold_all(true); });
+    add_command("unfold_all", "View: Unfold All", [this] { fold_all(false); });
     add_command("select_all", "Selection: Select All", [this, editor] {
         GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
         if (terminal_edit("select_all")) return;
@@ -346,6 +354,7 @@ void Window::register_commands() {
     add_command("goto_line", "Go to Line…", [this] { show_palette(PaletteMode::Line); });
     add_command("goto_anything", "Go to File…", [this] { show_palette(PaletteMode::Goto); });
     add_command("goto_symbol", "Go to Symbol…", [this] { show_palette(PaletteMode::Goto, "@"); });
+    add_command("goto_project_symbol", "Go to Symbol in Project…", [this] { goto_project_symbol(); });
     add_command("find_in_files", "Find: Find in Files…", [this] { show_search(); });
     add_command("cancel_search", "Find: Cancel Find in Files", [this] {
         if (file_search || search_waiting) cancel_search(true);
@@ -524,8 +533,13 @@ void Window::register_commands() {
         else complete(true);
     }, true);
     add_command("show_signature", "Python: Show Arguments of the Call", [this] { ask_signature(true); });
-    add_command("show_hover", "Python: Show Type and Documentation", [this] {
-        show_hover(current(), current().view->edit.send(SCI_GETCURRENTPOS), false);
+    add_command("run_cell", "Python: Run Selection or Cell", [this] { run_cell(false); });
+    add_command("run_cell_advance", "Python: Run Cell and Go to Next", [this] { run_cell(true); });
+    add_command("show_hover", "Show Type and Documentation, or Preview", [this] {
+        const sptr_t at = current().view->edit.send(SCI_GETCURRENTPOS);
+        const Buffer *b = current().shown;
+        if (b && b->lang == Language::Python) show_hover(current(), at, false);
+        else if (!show_preview(current(), at, false)) message("There is no name, formula or figure at the caret to show.");
     });
     add_command("goto_definition", "Go to Definition", [this, latex_shown] {
         if (latex_shown()) latex_goto_definition();
@@ -601,6 +615,7 @@ void Window::register_commands() {
             }
         });
     });
+    add_command("add_citation", "LaTeX: Add Citation from DOI, arXiv or ADS…", [this] { add_citation(); });
     add_command("inverse_search_setup", "LaTeX: Set Up Inverse Search (PDF to Source)", [this] { latex_inverse_setup(); });
     add_command("set_main_document", "LaTeX: Set Main Document", [this] { latex_choose_root(); });
     add_command("choose_engine", "LaTeX: Choose Engine", [this] { latex_choose_engine(); });
@@ -620,7 +635,14 @@ void Window::register_commands() {
     add_command("spelling_dictionaries", "Spelling: Choose Dictionaries…", [this] { choose_dictionaries(); });
     add_command("add_dictionary", "Spelling: Add Dictionary…", [this] { add_dictionary(); });
 
+    // Changes.
+    add_command("toggle_inline_diff", "Changes: Show or Hide the Old Text", [this] { toggle_inline_diff(); });
+    add_command("revert_hunk", "Changes: Revert Change", [this] { revert_hunk(); });
+    add_command("local_history", "File: Local History…", [this] { show_local_history(); });
+    add_command("forget_local_history", "File: Delete Local History of This File", [this] { forget_local_history(); });
+
     // Git.
+    add_command("blame_line", "Git: Who Changed This Line", [this] { blame_line(); });
     add_command("open_git_program", "Git: Open Repository in Program", [this] { open_git_program(); });
 
     // Preferences.

@@ -6,6 +6,7 @@
 #include <Scintilla.h>
 
 #include <filesystem>
+#include <deque>
 #include <memory>
 #include <string>
 
@@ -23,6 +24,13 @@ struct Repl {
     bool writing = false;      // STC is changing the text, not the user.
     std::filesystem::path cwd;
     std::string command;       // For the tab's tooltip.
+    // Code to run from a file, each once the prompt is back (cells.cpp).
+    struct Cell {
+        std::string code, file;
+        size_t line = 1;
+    };
+    std::deque<Cell> cells;
+    bool cells_known = false;  // Python has the function that runs them.
     int from_group = 0;        // Where it was started: traceback locations open there.
 };
 
