@@ -32,7 +32,7 @@ void Window::list_open_files() {
         for (const Tab &t : groups[i]->tabs)
             if (outside_folders(t.buf.get())) {
                 const Buffer *b = t.buf.get();
-                rows.push_back({i, b->serial, b->name(), b->repl ? b->repl->command : b->path.empty() ? "" : home_path(b->path)});
+                rows.push_back({i, b->serial, b->name(), b->repl ? b->repl->command : b->path.empty() ? "" : home_path(b->path), b->repl != nullptr});
             }
     const bool same = rows.size() == open_rows.size() && std::equal(rows.begin(), rows.end(), open_rows.begin(), [](const OpenRow &x, const OpenRow &y) {
         return x.pane == y.pane && x.serial == y.serial && x.name == y.name && x.tip == y.tip;
@@ -76,7 +76,7 @@ void Window::add_open_row(GtkWidget *box, OpenRow &r) {
     gtk_widget_set_margin_end(line, 10);
     gtk_widget_set_margin_top(line, 2);
     gtk_widget_set_margin_bottom(line, 3);
-    const std::string kind = r.name.starts_with("REPL") ? "a.py" : r.name;
+    const std::string kind = r.repl ? "a.py" : r.name;
     auto *picture = gtk_image_new_from_surface(tree_icon(std::string(icon_for(kind)), false, false, false));
     r.label = gtk_label_new(r.name.c_str());
     gtk_label_set_xalign(GTK_LABEL(r.label), 0);

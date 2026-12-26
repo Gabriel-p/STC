@@ -16,7 +16,7 @@ from latex import fake_tool
 from project import command, latencies, p95
 from display import wait_window
 from projects import focus, make, run_stc
-from workflow import configure, start, type_text
+from workflow import ALT, configure, start, type_text
 
 
 def git(v, folder, *args):
@@ -43,7 +43,7 @@ def expect(app, *want):
 
 def outline(v):
     """The bottom bar where the branch goes, in a file without misspelled words."""
-    return v.pixels((560, 578, 105, 18))
+    return v.pixels((395, 578, 105, 18))
 
 
 def shows(v, home):
@@ -67,7 +67,8 @@ def shows(v, home):
             assert last(other) == ("develop", 0)
             v.key(CTRL, "s")
             expect(other, "develop", 1)
-            sleep(0.2)
+            other.wait("message gone", timeout=12)  # The counts and the branch are back where they were.
+            sleep(0.3)
             assert outline(v) != clean, "no count drawn"
             (repo / "new.txt").write_text("n\n")
             # Another program commits; coming back to the window shows it.
@@ -91,6 +92,47 @@ def shows(v, home):
         sleep(1)
         assert last(app) is None, app.text()
     print("shows: branch, saved changes, commits and checkouts of others, a detached commit, none outside and off")
+
+
+def at_once(v, home):
+    """The branch comes and goes with the tab, before git has said anything, and follows what is done in a terminal."""
+    configure(home)
+    repo = repository(v, home)
+    outside = Path(tempfile.mkdtemp()) / "outside.txt"
+    outside.write_text("out\n")
+    # A git that takes two seconds.
+    slow = home / "slow"
+    fake_tool(slow / "git", 'sleep 2\nexec /usr/bin/git "$@"\n')
+    before = v.env["PATH"]
+    v.env["PATH"] = f"{slow}:{before}"
+    try:
+        with start(v, home, [outside, repo / "a.txt"], "a.txt", fresh=True) as app:
+            wait_for(lambda: last(app) == ("develop", 0), lambda: f"{last(app)}", 1.8)
+            v.key(ALT, "1")
+            wait_window(v, "outside.txt")
+            wait_for(lambda: last(app) == ("none", 0), lambda: f"{last(app)}", 0.6)
+            v.key(ALT, "2")
+            wait_for(lambda: last(app) == ("develop", 0), lambda: f"{last(app)}", 0.6)
+    finally:
+        v.env["PATH"] = before
+    with start(v, home, [repo / "a.txt"], "a.txt", name="fast", fresh=True) as app:
+        expect(app, "develop", 0)
+        type_text(v, "more ")
+        v.key(CTRL, "s")
+        expect(app, "develop", 1)
+        # Without leaving the window, as from its own terminal.
+        for args, want in ((("commit", "-qam", "second"), ("develop", 0)), (("checkout", "-qb", "side"), ("side", 0))):
+            sleep(0.6)
+            git(v, repo, *args)
+            wait_for(lambda: last(app) == want, lambda: f"{last(app)}, not {want}:\n{app.text()[-900:]}", 3)  # noqa: B023
+        # A worktree has its files elsewhere.
+        git(v, repo, "worktree", "add", "-q", "-b", "tree", str(home / "worktree"))
+    with start(v, home, [home / "worktree/a.txt"], "a.txt", name="wt", fresh=True) as app:
+        expect(app, "tree", 0)
+        sleep(0.6)
+        git(v, home / "worktree", "checkout", "-qb", "leaf")
+        wait_for(lambda: last(app) == ("leaf", 0), lambda: f"{last(app)}:\n{app.text()[-900:]}", 3)
+    print("at_once: with the tab, before a slow git; commits and checkouts while the window stays in front; worktrees")
 
 
 def marked(v, home):

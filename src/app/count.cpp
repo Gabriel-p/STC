@@ -20,26 +20,23 @@ void add_range(const Editor &e, sptr_t from, sptr_t to, TextCount &into) {
 }
 }  // namespace
 
-// Also shows the bar before the caret's place. A message takes the place of the
-// counts, for as long as it is there.
+// Also shows the bar between the caret's place and a message, while there is one.
 void Window::show_counts() {
     if (closed) return;
     Buffer *b = current().shown;
-    if (!message_shown) {
-        std::string text;
-        if (b) {
-            if (b->counted != b->revision || b->counted_doc != b->doc) count_text(b);
-            // Until a large file is counted: its lines, and the rest as it was before the last change.
-            text = many(static_cast<size_t>(current().view->edit.send(SCI_GETLINECOUNT)), "Line");
-            if (b->counted != SIZE_MAX) text += ", " + many(b->words, "Word") + ", " + many(b->chars, "Char");
-        }
-        // In a narrow window what the language tools say is shortened before this is.
-        set_shrinking(status, text, 16);
+    std::string text;
+    if (b) {
+        if (b->counted != b->revision || b->counted_doc != b->doc) count_text(b);
+        // Until a large file is counted: its lines, and the rest as it was before the last change.
+        text = many(static_cast<size_t>(current().view->edit.send(SCI_GETLINECOUNT)), "Line");
+        if (b->counted != SIZE_MAX) text += ", " + many(b->words, "Word") + ", " + many(b->chars, "Char");
     }
+    // In a narrow window what the language tools say is shortened before this is.
+    set_shrinking(counts, text, 16);
     gtk_widget_set_visible(place_rule, *gtk_label_get_text(GTK_LABEL(status)) && *gtk_label_get_text(GTK_LABEL(position)));
     if (trace) {
         static std::string last;
-        const std::string now = std::string(gtk_label_get_text(GTK_LABEL(status))) + " | " + gtk_label_get_text(GTK_LABEL(position));
+        const std::string now = std::string(gtk_label_get_text(GTK_LABEL(counts))) + " | " + gtk_label_get_text(GTK_LABEL(position));
         if (now != last) std::fprintf(stderr, "bottom %s\n", now.c_str());
         last = now;
     }

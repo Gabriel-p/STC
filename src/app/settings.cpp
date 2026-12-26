@@ -330,12 +330,12 @@ pyright_command=
 # the nearest .venv in the file's folder or above it, then python3 on PATH.
 # "Python: Select Interpreter" overrides both for one project.
 python_venv_path=
-# Where REPL tabs open: true for the next pane, if there is one, false for
+# Where tabs that run Python open: true for the next pane, if there is one, false for
 # the current pane, or a pane's number counted from 0.
 open_repl_in_group=true
-# Close a REPL tab as soon as its process ends.
+# Close a tab that runs Python as soon as it ends.
 view_auto_close=false
-# Up and Down step through a REPL's history. false: Alt+P and Alt+N do.
+# Up and Down step through a prompt's history. false: Alt+P and Alt+N do.
 history_arrows=true
 
 [LaTeX]
@@ -527,9 +527,6 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.list("editor", "added_words", added_words);
     in.list("editor", "ignored_words", ignored_words);
     in.text("editor", "theme", theme);
-    // As they were called up to 0.7.8.
-    if (theme == "dark") theme = "Mariana";
-    if (theme == "light") theme = "Solarized Light";
     in.flag("editor", "hot_exit", hot_exit);
     in.flag("editor", "remember_session", remember_session);
     in.flag("editor", "mini_diff", mini_diff);

@@ -103,6 +103,20 @@ std::string Window::split_settings() {
     return "settings-user.ini now has only the settings you changed. The file as it was is kept as " + kept.filename().string() + ".";
 }
 
+// Up to 0.7.8 the two themes were called dark and light, which no list shows.
+// Writes their names of today and returns what to tell the user, if anything.
+std::string Window::rename_theme() {
+    std::string text, old;
+    if (!read_file(settings_path(), text)) return {};
+    for (const IniLine &l : ini_lines(text))
+        if (!l.comment && l.section == "editor" && l.key == "theme") old = l.value;
+    std::error_code ec;
+    if ((old != "dark" && old != "light") || fs::exists(theme_path(old), ec)) return {};
+    const std::string now = theme::supplied[old == "dark" ? 0 : 1].name;
+    if (!write_file(settings_path(), Settings::with_value(text, "editor", "theme", now)).empty()) return {};
+    return "The theme \u201c" + old + "\u201d is now called " + now + " in your settings too.";
+}
+
 // Reads the file again and brings the window in line with it.
 void Window::apply_new_settings() {
     const Settings all = settings;

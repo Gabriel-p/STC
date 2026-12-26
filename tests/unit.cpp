@@ -1910,7 +1910,7 @@ void test_themes() {
     CHECK(all == "0 keyword is above the first [section]\n2 text must be a colour such as #6699cc, not “red”\n"
                  "3 caret must be a colour such as #6699cc, not “#12345”\n4 This is not a colour: write name=#rrggbb\n"
                  "5 [page] has no colour words\n6 There is no section [colours] in a theme\n");
-    CHECK(theme::supplied_as("Mariana") == theme::supplied && theme::supplied_as("light") == theme::supplied + 1 && !theme::supplied_as("Mine"));
+    CHECK(theme::supplied_as("Mariana") == theme::supplied && theme::supplied_as("Solarized Light") == theme::supplied + 1 && !theme::supplied_as("dark") && !theme::supplied_as("Mine"));
 }
 
 void test_unselected() {
@@ -1966,8 +1966,8 @@ void test_settings() {
     CHECK(problems.empty() && s.base.look.size == 14 && s.get(Language::Python).look.size == 10 && s.get(Language::LaTeX).look.size == 14);
     CHECK(s.python.ty_command == "/a b" && s.exclude_patterns == std::vector<std::string>({"*.o", "b;c"}));
 
-    const Settings words = load("[editor]\nadded_words=quikc;Ñandú\nignored_words=wrod\ntheme=light\n", &problems);
-    CHECK(problems.empty() && words.added_words == std::vector<std::string>({"quikc", "Ñandú"}) && words.ignored_words.size() == 1 && words.theme == "Solarized Light");
+    const Settings words = load("[editor]\nadded_words=quikc;Ñandú\nignored_words=wrod\ntheme=Nord\n", &problems);
+    CHECK(problems.empty() && words.added_words == std::vector<std::string>({"quikc", "Ñandú"}) && words.ignored_words.size() == 1 && words.theme == "Nord");
     CHECK(Settings::list_value({"a", "b;c", "d"}) == "a;b\\;c;d" && Settings::list_value({}).empty());
 
     const Settings bad = load("tab_size=2\n[editor]\nfont_size=big\ntab_size=99\nword_wrap=yes\nword_wrp=true\nhello\nruff=true\n"

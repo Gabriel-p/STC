@@ -745,3 +745,23 @@ Measured on 24 December 2026 in alternation with the 0.8.2-alpha release `fa1989
 For launch, over 40 pairs, the median of the paired differences was -0.6 ms to the first frame and -0.6 ms to the first edit.
 
 All suites and the Wayland tests passed on that binary. An AddressSanitizer build of the same code ran the unit tests, the three new suites and the tests of cells, prompts, settings and projects without memory errors. Its bracket test for LaTeX stopped at a debug check in Lexilla when `$$` was typed, since the lexer colors one character past the end it was asked for; release builds leave that check out, and without it the test passed, also without memory errors. The citation program was also tried once on doi.org and arXiv; ADS was tried only against the stand-in server, as it needs a token.
+
+## 0.8.4 Nine corrections
+
+Theme names of old settings files, lists that go round, the branch with the tab, the path in the title, the counts at the right, the colour of a selection that another program has replaced, Ctrl+T, longer descriptions in lists and the names of Python tabs.
+
+The branch used to wait 0.4 seconds and then for `git status`. With a stand-in for git that takes two seconds, `tests/branch.py at_once` now sees it come and go within 0.6 seconds of the tab.
+
+Measured on 26 December 2026 in alternation with the 0.8.3-alpha release `0e410b579e18`, with the binary `0916c824d24c`. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.8.4 p50 | 0.8.4 p95 | 0.8.3 p50 | 0.8.3 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.42–16.45 | 18.36–18.45 | 16.40–16.46 | 18.49–18.54 |
+| LaTeX edit | 1000 per run, 2 runs | 16.50–16.52 | 18.30–18.46 | 16.47–16.49 | 18.32–18.43 |
+| Tab switch | 480 | 10.7 | 17.6 | 13.0 | 18.3 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 128.8–131.0 | 144.6–148.9 | 126.7–132.3 | 144.7–145.9 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 128.0–133.2 | 140.8–143.9 | 128.2–136.4 | 144.4–145.9 |
+
+For launch, over 20 pairs, the median of the paired differences was -3.1 ms to the first frame and -2.5 ms to the first edit. None of these differences is larger than those between runs of one version.
+
+Then "REPL" became "Python" in the texts shown. That binary, `7123779bbed4`, was not measured again. All suites and the Wayland tests passed on it, the one for prompts after a test was given the new words. Before that change, an AddressSanitizer build ran the unit tests and those of the branch, lists, selection, themes, terminal keys, counts, messages and saved projects without memory errors.

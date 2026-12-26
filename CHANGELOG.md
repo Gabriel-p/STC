@@ -2,6 +2,18 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.4-alpha · 26 December 2026
+
+- Settings files from before 0.7.9 still called the theme `dark` or `light`, names that no list shows. STC now writes `Mariana` or `Solarized Light` in their place when it starts.
+- In the command palette and the other lists, one step past the last row goes to the first and the reverse, and Home and End go to the first and the last row.
+- The branch at the bottom comes and goes with the tab. How many files have changes follows as soon as git has counted them, also after a commit or a checkout in a terminal, without leaving the window.
+- The title of the window has the full path of the file.
+- The counts of lines, words and characters are on the right, before the misspelled words, and stay there while a message shows, if there is room for both.
+- Text selected by a search could not be read once another program had the desktop's selection, since a light grey was painted behind it. It now has the selection's own colour, and the other matches have a fainter fill and a clearer outline.
+- Ctrl+T hides the terminal wherever the caret is, not only from inside it.
+- The descriptions at the right of a list use the room that is free, so that fewer are cut.
+- "REPL" is now "Python" wherever it was shown: tabs are called `Python` and `Python >>`, and the commands "New Prompt", "Interrupt", "Stop" and "Clear Output". Typing "repl" in the command palette still finds them, and the names of settings and commands in the settings file are the same.
+
 ## 0.8.3-alpha · 24 December 2026
 
 - **Go to Symbol in Project** (Ctrl+Shift+R) lists every function, class, section, label and bibliography entry of the project.

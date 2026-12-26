@@ -346,9 +346,9 @@ void Window::close_terminal(Terminal *t, bool ask_first) {
     if (focused && !had) gtk_widget_grab_focus(focused);
 }
 
-// Shows them and goes there; from there, hides them.
+// Shows them and goes there, or hides them, wherever the focus is.
 void Window::show_terminal() {
-    if (terminal_focused()) return show_panel(terminal_box, false);
+    if (panel_showing(terminal_box)) return show_panel(terminal_box, false);
     if (terminals.empty()) return new_terminal(terminal_folder());
     show_panel(terminal_box, true);
     select_terminal(terminals[terminal_at].get());

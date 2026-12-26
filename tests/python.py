@@ -181,7 +181,7 @@ def sync_and_offsets(v, home):
 
 
 def dirty(v, name):
-    return any(t.startswith("* " + name) for t in titles(v))
+    return any(t.startswith("* ") and f"/{name}" in t for t in titles(v))
 
 
 def slow_server(v, home):
@@ -361,7 +361,7 @@ def python_scenario(v, home):
                  f"pdb did not save the object: {inspect.read_text() if inspect.exists() else None}", 10)
         shows(v, lambda t: t.endswith("save(data)\n(Pdb) "))
         type_text(v, "c\n")
-        shows(v, "done b\n\n***Repl Closed***\n")
+        shows(v, "done b\n\n***Python ended***\n")
         v.key(CTRL, "w")
         display.wait_window(v, "main.py")
         # A prompt in the file's folder imports it, and stops at the breakpoint again.
@@ -401,7 +401,7 @@ def python_scenario(v, home):
         app.save()
         assert (proj / "main.py").read_text().endswith("z = 1\n")
         app.wait("lsp ty ready", timeout=20, count=ready + 1)
-        while "REPL >>" not in " ".join(titles(v)):
+        while "Python >>" not in " ".join(titles(v)):
             v.key(CTRL, "Page_Down")
             sleep(0.2)
         type_text(v, "main.save(5)\n")
@@ -416,7 +416,7 @@ def python_scenario(v, home):
         display.wait_window(v, "crash.py")
         v.key("F5")
         started(app, 3)
-        shows(v, "RuntimeError: boom\n\n***Repl Closed***")
+        shows(v, "RuntimeError: boom\n\n***Python ended***")
         # Rows: the banner, an empty one, "Traceback (most recent call last):", then the first frame.
         y = int(re.findall(r"minimap group=0 .* at x=\d+ y=(\d+)", app.text())[-1])
         row = int(re.findall(r"repl ended killed=0 row=(\d+)", app.text())[-1])

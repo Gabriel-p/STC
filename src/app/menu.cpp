@@ -308,10 +308,10 @@ void Window::build_menu() {
         m.item(python, "Run File", "python_run");
         m.item(python, "Run Selection or Cell", "run_cell");
         m.item(python, "Run Cell and Go to Next", "run_cell_advance");
-        m.item(python, "New REPL", "python_repl");
-        m.item(python, "Interrupt REPL", "python_interrupt");
-        m.item(python, "Kill REPL", "python_kill");
-        m.item(python, "Clear REPL Output", "repl_clear");
+        m.item(python, "New Python Prompt", "python_repl");
+        m.item(python, "Interrupt Python", "python_interrupt");
+        m.item(python, "Stop Python", "python_kill");
+        m.item(python, "Clear Python Output", "repl_clear");
         m.item(python, "Go to Traceback Location", "traceback_location");
         m.separator(python);
         m.item(python, "Format File", "format_file");
@@ -678,8 +678,8 @@ void Window::repl_menu(View &v, GdkEventButton *event) {
         m.item(menu, "Select All", "select_all");
         m.separator(menu);
         m.item(menu, "Clear Output", "repl_clear");
-        m.item(menu, "Interrupt", "python_interrupt");
-        m.item(menu, "Kill REPL", "python_kill");
+        m.item(menu, "Interrupt Python", "python_interrupt");
+        m.item(menu, "Stop Python", "python_kill");
         gtk_widget_show_all(menu);
         gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
     }

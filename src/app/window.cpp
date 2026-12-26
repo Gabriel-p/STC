@@ -231,6 +231,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     if (const std::string note = rename_settings(); !note.empty()) startup_notes.push_back(note);
     if (const std::string note = Keymap::move_into_settings(config_dir); !note.empty()) startup_notes.push_back(note);
     if (const std::string note = split_settings(); !note.empty()) startup_notes.push_back(note);
+    if (const std::string note = rename_theme(); !note.empty()) startup_notes.push_back(note);
     session_enabled = kind == WindowKind::Session;
     own_state = state_dir;
     if (!project.empty()) load_project(project);
@@ -385,8 +386,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     gtk_widget_set_focus_on_click(terminal_button, false);
     gtk_button_set_relief(GTK_BUTTON(terminal_button), GTK_RELIEF_NONE);
     g_signal_connect(terminal_button, "clicked", callback([](GtkButton *, Window *w) {
-        if (w->panel_showing(w->terminal_box)) w->show_panel(w->terminal_box, false);
-        else w->show_terminal();
+        w->show_terminal();
     }), this);
     gtk_widget_set_tooltip_text(terminal_button, "Show or hide the terminal");
     if (kind == WindowKind::Settings) gtk_widget_set_no_show_all(terminal_button, true);
@@ -432,9 +432,12 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         w->toggle_build_panel();
         return true;
     }), this);
-    // The counts of the file or a message, and the caret's place after it.
+    // The caret's place, and a message after it.
     auto *where = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(bottom), where, true, true, 0);
+    position = label(where, "position", "");
+    place_rule = label(where, "place-rule", "|");
+    gtk_widget_set_no_show_all(place_rule, true);
     // A click on a message lists those before it.
     auto *said = gtk_event_box_new();
     gtk_event_box_set_visible_window(GTK_EVENT_BOX(said), false);
@@ -448,13 +451,12 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         if (ev->type == GDK_BUTTON_PRESS && ev->button == 1 && w->message_shown) w->show_messages(true);
         return true;
     }), this);
-    place_rule = label(where, "place-rule", "|");
-    gtk_widget_set_no_show_all(place_rule, true);
-    position = label(where, "position", "");
     if (trace) g_signal_connect(said, "size-allocate", callback([](GtkWidget *, GdkRectangle *a, gpointer) {
         std::fprintf(stderr, "said at x=%d\n", a->x);
     }), nullptr);
     build_branch(bottom);
+    counts = label(bottom, "counts", "");
+    gtk_label_set_ellipsize(GTK_LABEL(counts), PANGO_ELLIPSIZE_END);
     spell_label = gtk_event_box_new();
     gtk_widget_set_name(spell_label, "pylabel");
     auto *spell_text = gtk_label_new("");
@@ -573,7 +575,7 @@ void Window::stop_timers() {
                           &detail_timer, &name_timer, &hover_watch, &ruff_timer, &config_timer, &latex_idle, &inverse_timer,
                           &latex_settle_timer, &search_timer, &search_idle, &highlight_timer, &word_idle, &occurrence_timer,
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
-                          &branch_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
+                          &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
                           &message_timer, &count_timer, &notes_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
@@ -597,6 +599,10 @@ Window::~Window() {
     if (theme_monitor) {
         g_file_monitor_cancel(theme_monitor);
         g_object_unref(std::exchange(theme_monitor, nullptr));
+    }
+    if (git_monitor) {
+        g_file_monitor_cancel(git_monitor);
+        g_object_unref(std::exchange(git_monitor, nullptr));
     }
     unwatch_configs();
     if (editors_watch) g_dbus_connection_signal_unsubscribe(editors_bus, std::exchange(editors_watch, 0));
@@ -1460,7 +1466,7 @@ Group *Window::group_showing(Buffer *b) {
 
 void Window::title() {
     const Buffer *b = active_buffer();
-    std::string text = b ? b->name() : "";
+    std::string text = !b ? "" : b->path.empty() ? b->name() : home_path(b->path);
     if (b && b->dirty) text = "* " + text;
     if (!project_root.empty() || !project_file.empty()) {
         const std::string folder = project_file.empty() ? project_root.filename().string() : project_file::title(project_file);
@@ -1477,6 +1483,7 @@ void Window::refresh() {
     if (b != status_shown) {
         schedule_python_status();
         schedule_spell(60);
+        read_branch();
         schedule_branch(false);
     }
     if (!b) {
@@ -1490,7 +1497,7 @@ void Window::refresh() {
     note_place();
     std::string m = language_name(b->reduced || force_plain ? Language::Plain : b->lang);
     if (b->results) m = "Find Results";
-    else if (b->repl) m = b->repl->ended ? "Python REPL · ended" : "Python REPL";
+    else if (b->repl) m = b->repl->ended ? "Python · ended" : "Python";
     else if (b->preview) m += " · read-only";
     const bool table = b->lang == Language::Csv && !b->reduced && !force_plain;
     if (table) m += " · " + csv::separator_name(b->table.separator);
@@ -1523,6 +1530,13 @@ void Window::message(const std::string &text) {
     gtk_widget_set_tooltip_text(status, (text + "\nClick to list the messages before it.").c_str());
     message_shown = true;
     show_counts();
+    // Without room for both, the counts wait until the message is gone.
+    gtk_widget_show(counts);
+    int least = 0, wanted = 0, width = 0;
+    gtk_widget_get_preferred_width(gtk_widget_get_parent(counts), &least, &wanted);
+    gtk_window_get_size(GTK_WINDOW(window), &width, nullptr);
+    gtk_widget_set_visible(counts, wanted <= width);
+    if (trace && wanted > width) std::fputs("counts wait\n", stderr);
     if (trace) std::fprintf(stderr, "message %s\n", text.c_str());
     if (message_timer) g_source_remove(std::exchange(message_timer, 0));
     message_ms = 5000 + 60 * static_cast<int>(text.size());
@@ -1536,6 +1550,8 @@ void Window::clear_message() {
     message_ms = 0;
     if (!std::exchange(message_shown, false)) return;
     gtk_widget_set_tooltip_text(status, nullptr);
+    set_shrinking(status, "", 16);
+    gtk_widget_show(counts);
     show_counts();
 }
 
@@ -1740,6 +1756,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             }, this, nullptr);
             schedule_menu_fill();
             schedule_changes(false);
+            read_branch();
             schedule_branch(false);
             start_monitor();
             watch_settings(500);

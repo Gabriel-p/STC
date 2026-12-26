@@ -102,6 +102,14 @@ def command_from_text(v, name):
     command(v, name)
 
 
+def to_terminal(v):
+    """From the text to the terminal that shows: it is hidden and shown again."""
+    v.key(CTRL, "grave")
+    sleep(0.2)
+    v.key(CTRL, "grave")
+    sleep(0.2)
+
+
 def keys(v, home):
     """The terminal gets the keys that are commands elsewhere, and Ctrl+` hides it with what runs in it."""
     configure(home)
@@ -137,20 +145,25 @@ def keys(v, home):
         v.key(CTRL, "1")
         v.key(CTRL, "a")
         v.key(CTRL, "c")
-        v.key(CTRL, "grave")
+        to_terminal(v)
         type_text(v, "echo ")
         v.key(CTRL, SHIFT, "v")
         sleep(0.2)
         assert run_line(v, home, "") == "one two"
-        # From the text, Ctrl+` goes to the terminal that shows. Escape leaves it there.
+        # Escape in the text leaves the terminal there, and one Ctrl+` hides it.
         v.key(CTRL, "1")
         v.key("Escape")
         sleep(0.2)
-        assert app.text().count("panel hidden") == 1, app.text()[-800:]
+        assert app.text().count("panel hidden") == 2, app.text()[-800:]
+        v.key(CTRL, "grave")
+        app.wait("panel hidden", count=3)
+        type_text(v, "in the text ")
+        app.wait("edit us=")
+        # The next one shows it and goes there.
         v.key(CTRL, "grave")
         assert run_line(v, home, "echo back") == "back"
-        assert app.text().count("panel hidden") == 1
-    print("keys: shell keys reach the shell; Ctrl+` shows, enters and hides; Escape does not close it")
+        assert app.text().count("panel hidden") == 3
+    print("keys: shell keys reach the shell; Ctrl+` shows and hides from anywhere; Escape does not close it")
 
 
 def closing(v, home):
@@ -206,7 +219,7 @@ def flood(v, home):
         sleep(0.3)
         times = latencies(app.text(), since)
         assert p95(times) < 60, sorted(times)[-10:]
-        v.key(CTRL, "grave")
+        to_terminal(v)
         v.key(CTRL, "c")
         app.wait("terminal name ~\n", count=2)
     print(f"flood: typing p95 {p95(times):.1f} ms over {len(times)} keys beside `yes`")
@@ -223,13 +236,13 @@ def build(v, home):
         command(v, "show or hide build output")
         sleep(0.3)
         v.key(CTRL, "1")
-        v.key(CTRL, "grave")
+        to_terminal(v)
         assert run_line(v, home, "echo still") == "still"
     print("build: the terminal stays usable around it")
 
 
 def counts(v, home):
-    """The bottom has the lines, words and characters, and messages take their place for a while."""
+    """The bottom has the lines, words and characters, and a message leaves them there."""
     configure(home)
     body = "one two\r\nthrée\r\n"
     (home / "a.txt").write_bytes(body.encode())
@@ -244,6 +257,10 @@ def counts(v, home):
         app.wait("bottom 1 Line, 0 Words, 0 Chars | Ln 1, Col 1")
         v.key("x")
         app.wait("bottom 1 Line, 1 Word, 1 Char | Ln 1, Col 2")
+        command(v, "reopen closed")
+        app.wait("message No recently closed files.")
+        type_text(v, "y")
+        app.wait("bottom 1 Line, 1 Word, 2 Chars | Ln 1, Col 3")
         command(v, "line endings unix")
     with start(v, home, [home / "big.txt"], "big.txt", fresh=True) as app:
         app.wait("counted words=400000 chars=2000000")

@@ -90,9 +90,9 @@ def run_file(v, home):
         pid, python, source, cwd, args = started(app)
         assert (source, cwd, args) == ("from PATH", str(proj), str(proj / "main.py")), app.text()
         assert (proj / "helper.py").read_text() == "value = 1\nvalue = 2\n"
-        display.wait_window(v, "REPL")
-        text = shows(v, "***Repl Closed***")
-        assert text == f"[Python interpreter (from PATH): {python}]\n\né 2 {proj}\nerr\n\n***Repl Closed***\n", text
+        display.wait_window(v, "Python")
+        text = shows(v, "***Python ended***")
+        assert text == f"[Python interpreter (from PATH): {python}]\n\né 2 {proj}\nerr\n\n***Python ended***\n", text
         # The ended tab is read-only, is not a changed file and closes without a question.
         type_text(v, "x")
         v.key("Return")
@@ -104,7 +104,7 @@ def run_file(v, home):
         started(app, 2)
         assert "dialog" not in app.text() and "panel shown" not in app.text(), app.text()
         # A traceback line opens its file with a double click or the command.
-        shows(v, "***Repl Closed***")
+        shows(v, "***Python ended***")
         v.key(CTRL, "w")
         display.wait_window(v, "main.py")
         v.key(CTRL, "End")
@@ -127,9 +127,9 @@ def prompt(v, home):
         v.key(CTRL, "F4")
         pid, _, source, cwd, args = started(app)
         assert (source, cwd, args) == ("from PATH", str(home), "-i"), app.text()
-        display.wait_window(v, "REPL >>")
+        display.wait_window(v, "Python >>")
         head = shows(v, lambda t: t.endswith(PROMPT))
-        assert re.search(r"^minimap group=0 REPL.* at x=\d+", app.text(), re.M), app.text()  # As beside a file.
+        assert re.search(r"^minimap group=0 Python.* at x=\d+", app.text(), re.M), app.text()  # As beside a file.
         type_text(v, "x = 41\n")
         shows(v, lambda t: t.endswith("41\n" + PROMPT))
         type_text(v, "print(x)\n")
@@ -209,12 +209,12 @@ def prompt(v, home):
         sleep(0.5)
         command(v, "interrupt repl")
         shows(v, lambda t: t.endswith("KeyboardInterrupt\n" + PROMPT))
-        v.click(500, 300, 3)  # The context menu; its last entry is Kill REPL.
+        v.click(500, 300, 3)  # The context menu; its last entry is Stop Python.
         app.wait("repl menu")
         sleep(0.3)
         v.key("Up")
         v.key("Return")
-        shows(v, "\n***Repl Killed***\n")
+        shows(v, "\n***Python stopped***\n")
         assert not alive(pid)
         # Closing a tab stops its process.
         v.key(CTRL, "F4")
@@ -225,14 +225,14 @@ def prompt(v, home):
         v.key(CTRL, "F4")
         pid = started(app, 3)[0]
         v.key(CTRL, "s")
-        app.wait("message A REPL tab is not a file")
+        app.wait("message A tab that runs Python is not a file")
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
         wait_for(lambda: not alive(pid), "the process outlived STC", 5)
         assert "dialog" not in app.text() and not list((home / ".local/state/stc").rglob("*.meta"))
     with start(v, home, [], "a.txt") as app:
         sleep(0.5)
-        assert "REPL" not in app.text(), app.text()
+        assert "repl opened" not in app.text(), app.text()
     print("prompt: input, history, protected output, clear, interrupt, kill, close and quit")
 
 
@@ -265,7 +265,7 @@ def discovery(v, home):
             v.key("F5")
             got = started(app)
             assert got[1:3] == (str(python), source), (got, python, source)
-            text = shows(v, "***Repl Closed***")
+            text = shows(v, "***Python ended***")
             assert f"[Python interpreter ({source}): {python}]\n\n" in text, text
             env = python.parent.parent if source != "from PATH" else None
             assert f"\n{env} yes\n" in text, text
@@ -297,7 +297,7 @@ def panes(v, home):
                 started(app, n + 1)
                 got = re.findall(r"repl opened group=(\d)", app.text())[-1]
                 assert got == str(group), (value, n, got, group)
-                shows(v, "ran\n\n***Repl Closed***")
+                shows(v, "ran\n\n***Python ended***")
     print("panes: next pane, fixed group, same pane")
 
 
@@ -340,12 +340,12 @@ def output(v, home):
         v.key(CTRL, "Page_Up")  # The output comes while another tab is in front.
         sleep(1)
         command(v, "Next")
-        while "REPL" not in " ".join(display.titles(v)):
+        while "Python" not in " ".join(display.titles(v)):
             v.key(CTRL, "Page_Down")
             sleep(0.2)
         shows(v, lambda t: t.endswith("]\n\ndone\nName? "))
         type_text(v, "Ada\n")
-        shows(v, "Name? Ada\nHi Ada\n\n***Repl Closed***")
+        shows(v, "Name? Ada\nHi Ada\n\n***Python ended***")
         v.key(CTRL, "w")
         sleep(0.2)
         while "flood.py" not in " ".join(display.titles(v)):

@@ -260,6 +260,7 @@ struct PaletteItem {
     sptr_t at = -1;    // Problems: the position to go to while the list is open.
     std::function<void()> show = {};  // Themes: what to do while the item is selected.
     bool start = false;               // The list opens with this one selected.
+    std::string also = {};            // Another name to find it by, not shown.
 };
 
 // One cached Go to File ranking, for refining and for Backspace.
@@ -295,7 +296,7 @@ struct Window {
     bool layout_building = false;
     gint64 layout_settle_us = 0;  // Until then panes may be at passing sizes.
     GtkWidget *mode = nullptr, *mode_button = nullptr, *status = nullptr, *indent_label = nullptr, *position = nullptr,
-              *encoding = nullptr, *place_rule = nullptr;
+              *encoding = nullptr, *place_rule = nullptr, *counts = nullptr;
     Settings settings;
     Keymap keymap;
     std::vector<Command> commands;
@@ -619,6 +620,7 @@ struct Window {
     Stamp settings_stamp;
     std::string rename_settings();
     std::string split_settings();
+    std::string rename_theme();
     void apply_new_settings();
     bool has_setting(const std::string &section, const std::string &key) const;  // In the user's file.
     bool change_setting(const std::string &section, const std::string &key, const std::string &value);
@@ -910,6 +912,7 @@ struct Window {
         int pane;
         uint64_t serial;  // Of its buffer.
         std::string name, tip;
+        bool repl;
         GtkWidget *box = nullptr, *label = nullptr, *mark = nullptr;
     };
     std::vector<OpenRow> open_rows;
@@ -1352,13 +1355,22 @@ struct Window {
     };
     std::map<std::string, RepoPlace> repo_places;
     std::map<std::string, git::Status> repos;
+    // Of a folder that is not among them yet: its repository and branch, read
+    // without git. No top outside a repository.
+    std::string branch_near;
+    git::Status branch_read;
+    GFileMonitor *git_monitor = nullptr;  // Of the .git of the branch shown.
+    fs::path git_watched;
+    guint git_timer = 0;
     bool branch_stale = true, branch_busy = false;
     guint branch_timer = 0;
     gint64 branch_after = 0, branch_due = 0;
     void build_branch(GtkWidget *bar);
+    void read_branch();
+    void watch_git(const fs::path &top);
     fs::path branch_folder();
     std::vector<std::string> git_folders();  // Of the file shown, first, and those listed in the side bar.
-    void schedule_branch(bool stale, guint delay_ms = 400);  // A file just opened is on the screen by then.
+    void schedule_branch(bool stale, guint delay_ms = 200);  // A file just opened is on the screen by then.
     void update_branch();
     void show_branch(long took_us);
     void open_git_program();

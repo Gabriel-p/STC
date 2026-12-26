@@ -100,9 +100,9 @@ duplicate=ctrl+shift+d
 
 
 def windows(v):
-    """The titles of the STC windows on the screen."""
+    """The titles of the STC windows on the screen, without the folders."""
     out = sp.run(["xwininfo", "-root", "-tree"], env=v.env, capture_output=True, text=True).stdout
-    return re.findall(r'"([^"]* - STC)"', out)
+    return [re.sub(r"^(\* )?~?/(.*/)?", r"\1", title) for title in re.findall(r'"([^"]* - STC)"', out)]
 
 
 def side_by_side(v, home):

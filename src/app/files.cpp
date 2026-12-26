@@ -393,7 +393,7 @@ void Window::save(const BufferPtr &b, bool as) {
         return abandon();
     }
     if (b->preview || b->repl) {
-        message(b->repl ? "A REPL tab is not a file. Copy its text to a new tab to save it."
+        message(b->repl ? "A tab that runs Python is not a file. Copy its text to a new tab to save it."
                         : "Read-only previews cannot be saved.");
         return abandon();
     }

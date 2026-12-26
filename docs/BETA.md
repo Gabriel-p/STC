@@ -13,7 +13,7 @@ Sublime Text stays installed and untouched. STC reads none of its files.
 
 ## Use it
 
-Do a normal week's editing in the copies: Python runs and REPLs, type and lint fixes, formatting, Find in Files and replace, LaTeX builds with a broken chapter, citations, SyncTeX in both directions, and two columns. Close STC in every way you normally would: Ctrl+Q, the window's close button, logging out, and a `kill -9` once or twice. Each time the unsaved text should come back on the next start.
+Do a normal week's editing in the copies: Python runs and prompts, type and lint fixes, formatting, Find in Files and replace, LaTeX builds with a broken chapter, citations, SyncTeX in both directions, and two columns. Close STC in every way you normally would: Ctrl+Q, the window's close button, logging out, and a `kill -9` once or twice. Each time the unsaved text should come back on the next start.
 
 Compare the copies with the originals now and then (`diff -r` or `git diff`). Any change you did not make is a bug.
 

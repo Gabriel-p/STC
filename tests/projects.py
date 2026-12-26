@@ -27,7 +27,7 @@ ALT = "Alt_L"
 def shown(v, title):
     """Whether a window with this title is on the screen."""
     out = sp.run(["xwininfo", "-root", "-tree"], env=v.env, capture_output=True, text=True).stdout
-    return f'"{title}' in out
+    return bool(re.search(r'"(\* )?(~?/([^"]*/)?)?' + re.escape(title), out))  # With or without the folder.
 
 
 def focus(v, title):
@@ -256,7 +256,8 @@ def side_by_side(v, home):
             command(v, "stc: restart")
             again.wait("STC restarted.", timeout=15)
             focus(v, "b.py (two) - STC")
-            assert again.process.pid == pid_of(v, files[two])
+            # A program it starts has its files for a moment.
+            wait_for(lambda: again.process.pid == pid_of(v, files[two]), "not the same process", 5)
             v.key(CTRL, "q")
             assert again.process.wait(timeout=10) == 0
         focus(v, "x.py (one) - STC")
@@ -490,38 +491,38 @@ def save_as_again(v, home):
         type_text(v, "b")
         save_as(v, app, home / "third.project.stc")
         app.wait("project taken")
-        focus(v, "* a.py (third) - STC")
+        focus(v, "/a.py (third) - STC")
         assert not (state / "session.ini").exists()
         # A project open in another window is not replaced.
         with start(v, home, [second], "(second) - STC", name="second") as other:
-            focus(v, "* a.py (third) - STC")
+            focus(v, "/a.py (third) - STC")
             save_as(v, app, second)
             app.wait("dialog Replace second.project.stc?")
-            focus(v, "* a.py (third) - STC")  # GTK hands its keys to the question.
+            focus(v, "/a.py (third) - STC")  # GTK hands its keys to the question.
             v.key(ALT, "r")
             app.wait("message second.project.stc is open in another window.")
             focus(v, "(second) - STC")
             v.key(CTRL, "q")
             assert other.process.wait(timeout=10) == 0
-        focus(v, "* a.py (third) - STC")
+        focus(v, "/a.py (third) - STC")
         save_as(v, app, home / "fourth")
         app.wait("project taken", count=2)
-        focus(v, "* a.py (fourth) - STC")
+        focus(v, "/a.py (fourth) - STC")
         # The third is free to open again, without the text that went along.
         with start(v, home, [home / "third.project.stc"], "a.py (third) - STC", name="third") as other:
             assert other.clipboard() == b"a = 1\n"
             assert other.process.poll() is None
             v.key(CTRL, "q")
             assert other.process.wait(timeout=10) == 0
-        focus(v, "* a.py (fourth) - STC")
+        focus(v, "/a.py (fourth) - STC")
         # So is the plain window, and Open Folder leaves the project's folders.
         with start(v, home, ["--no-project"], "untitled - STC", name="plain") as other:
             v.key(CTRL, "q")
             assert other.process.wait(timeout=10) == 0
-        focus(v, "* a.py (fourth) - STC")
+        focus(v, "/a.py (fourth) - STC")
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
-    with start(v, home, [home / "fourth.project.stc"], "* a.py (fourth) - STC", name="fourth") as app:
+    with start(v, home, [home / "fourth.project.stc"], "/a.py (fourth) - STC", name="fourth") as app:
         app.wait("session restored=1 recovered=0")
         assert app.clipboard() == b"a = 1\nb"
         v.key(CTRL, "q")

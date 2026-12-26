@@ -84,7 +84,7 @@ void Window::open_repl(bool interactive, const fs::path &file, int from) {
     if (from >= columns) from = focus;
     const bool runs_file = !interactive && !file.empty();
     BufferPtr b = make_buffer();
-    b->label = runs_file ? "REPL" : "REPL >>";
+    b->label = runs_file ? "Python" : "Python >>";
     b->lang = Language::Python;
     b->wrap = settings.get(Language::Python).wrap || force_wrap;
     b->doc = util.send(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT);
@@ -260,7 +260,7 @@ void Window::repl_ended(Buffer *b) {
     Repl &r = *b->repl;
     repl_output(b, r.text.feed({}, true));
     r.ended = true;
-    repl_write(b, r.killed ? "\n***Repl Killed***\n" : "\n***Repl Closed***\n");
+    repl_write(b, r.killed ? "\n***Python stopped***\n" : "\n***Python ended***\n");
     if (trace) std::fprintf(stderr, "repl ended killed=%d row=%ld\n", int(r.killed),
                             long(current().view->edit.send(SCI_TEXTHEIGHT, 0)));
     refresh();
@@ -394,7 +394,7 @@ BufferPtr Window::command_repl() {
         for (auto &other : buffers)
             if (other.get() == b) return other;
     BufferPtr b = last_repl.lock();
-    if (!b) message("No REPL is open.");
+    if (!b) message("No Python tab is open.");
     return b;
 }
 

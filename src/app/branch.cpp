@@ -10,7 +10,7 @@
 
 namespace stc {
 namespace {
-constexpr gint64 kEvery = 10;  // git runs at most this part of the time.
+constexpr gint64 kEvery = 5;  // git runs at most this part of the time.
 constexpr size_t kMostFolders = 1000, kMostRepositories = 32;  // Looked at, of those in the side bar.
 
 gboolean draw_branch(GtkWidget *w, cairo_t *cr, gpointer) {
@@ -101,11 +101,74 @@ void Window::schedule_branch(bool stale, guint delay_ms) {
     }, this, nullptr);
 }
 
+// What can be known of the file shown without asking git, as soon as it is
+// shown: whether it is in a repository, and the branch.
+void Window::read_branch() {
+    if (closed || !first_paint || !settings.git_status) return;
+    const std::string folder = branch_folder().string();
+    if (folder.empty() || repo_places.count(folder) || folder == branch_near) return show_branch(0);
+    struct Look {
+        git::Status status;
+    };
+    auto look = std::make_shared<Look>();
+    background([look, folder] {
+        std::error_code ec;
+        const fs::path real = fs::canonical(folder, ec);
+        if (!ec) look->status = git::head(real);
+    }, [this, look, folder] {
+        if (closed || folder != branch_folder().string()) return;
+        if (!look->status.top.empty() && look->status.branch.empty()) return;  // Git will say.
+        branch_near = folder;
+        branch_read = std::move(look->status);
+        show_branch(0);
+    });
+}
+
+// Another program may commit, add files or change the branch, also in the
+// terminal of STC. That changes few files of .git, once each.
+void Window::watch_git(const fs::path &top) {
+    const fs::path folder = top.empty() ? fs::path() : git::folder_of(top);
+    if (folder == git_watched) return;
+    git_watched = folder;
+    if (git_monitor) {
+        g_file_monitor_cancel(git_monitor);
+        g_object_unref(std::exchange(git_monitor, nullptr));
+    }
+    if (folder.empty()) return;
+    GFile *file = g_file_new_for_path(folder.c_str());
+    git_monitor = g_file_monitor_directory(file, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
+    g_object_unref(file);
+    if (!git_monitor) return;
+    g_signal_connect(git_monitor, "changed", callback([](GFileMonitor *, GFile *one, GFile *to, GFileMonitorEvent, Window *w) {
+        const auto matters = [](GFile *f) {
+            if (!f) return false;
+            char *name = g_file_get_basename(f);
+            const std::string_view n = name ? name : "";
+            const bool yes = n == "HEAD" || n == "index" || n == "packed-refs" || n == "COMMIT_EDITMSG";
+            g_free(name);
+            return yes;
+        };
+        if (!matters(one) && !matters(to)) return;
+        // Once it is quiet, as one command writes several of them.
+        if (w->git_timer) g_source_remove(w->git_timer);
+        w->git_timer = g_timeout_add_full(G_PRIORITY_LOW, 150, [](gpointer data) -> gboolean {
+            auto *win = static_cast<Window *>(data);
+            win->git_timer = 0;
+            if (win->trace) std::fputs("git changed\n", stderr);
+            win->schedule_changes(true);
+            win->schedule_branch(true, 0);
+            return G_SOURCE_REMOVE;
+        }, w, nullptr);
+    }), this);
+}
+
 // Asks git about the repositories of the file shown and of the folders in the
 // side bar, unless it has said so already.
 void Window::update_branch() {
     if (closed || branch_busy) return;  // It looks again when it is done.
     if (!settings.git_status) {
+        branch_near.clear();
+        watch_git({});
         repo_places.clear();
         repos.clear();
         branch_stale = true;
@@ -158,11 +221,15 @@ void Window::update_branch() {
 void Window::show_branch(long took_us) {
     mark_tree_soon();
     git::Status now;
-    if (const auto place = repo_places.find(branch_folder().string()); place != repo_places.end())
-        if (const auto repo = repos.find(place->second.top.string()); repo != repos.end()) {
-            const git::Status &s = repo->second;
-            now = {s.top, s.branch, s.detached, s.counted, s.changes, {}};
-        }
+    const std::string folder = branch_folder().string();
+    const auto place = repo_places.find(folder);
+    if (place == repo_places.end() && folder == branch_near && !folder.empty()) now = branch_read;
+    else if (place == repo_places.end() && !folder.empty() && settings.git_status) return;  // Not known yet.
+    if (const auto repo = repos.find(place == repo_places.end() ? now.top.string() : place->second.top.string()); repo != repos.end()) {
+        const git::Status &s = repo->second;
+        now = {s.top, s.branch, s.detached, s.counted, s.changes, {}};
+    }
+    watch_git(now.top);
     const bool same = now == branch_status;
     if (trace && (took_us || !same))
         std::fprintf(stderr, "branch %s changes=%zu top=%s us=%ld\n", now.branch.empty() ? "none" : now.branch.c_str(), now.changes, now.top.c_str(), took_us);

@@ -2,6 +2,7 @@
 #include "tools/spawn.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <set>
 
 namespace fs = std::filesystem;
@@ -15,6 +16,35 @@ fs::path top_of(fs::path folder) {
         if (fs::exists(folder / ".git", ec)) return folder;
         if (!folder.has_relative_path()) return {};
     }
+}
+
+fs::path folder_of(const fs::path &top) {
+    std::error_code ec;
+    const fs::path here = top / ".git";
+    if (!fs::is_regular_file(here, ec)) return here;
+    std::ifstream in(here);
+    std::string line;
+    std::getline(in, line);
+    if (!line.starts_with("gitdir: ")) return here;
+    return (top / line.substr(8)).lexically_normal();  // An absolute one replaces top.
+}
+
+Status head(const fs::path &folder) {
+    Status out;
+    out.top = top_of(folder);
+    if (out.top.empty()) return out;
+    std::ifstream in(folder_of(out.top) / "HEAD");
+    std::string line;
+    std::getline(in, line);
+    constexpr std::string_view branch = "ref: refs/heads/";
+    if (line.starts_with(branch)) {
+        out.branch = line.substr(branch.size());
+        if (out.branch == ".invalid") out.branch.clear();  // With reftable, HEAD is elsewhere.
+    } else if (line.size() >= 40 && line.find_first_not_of("0123456789abcdef") == std::string::npos) {
+        out.branch = line.substr(0, 7);
+        out.detached = true;
+    }
+    return out;
 }
 
 std::string run(const fs::path &folder, std::vector<std::string> args, int timeout_ms, std::string &error) {

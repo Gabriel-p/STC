@@ -141,8 +141,8 @@ font_size=13
 | `venv_tools` | `ask` | Whether ty, Ruff and Pyright copies inside a project's folder, such as `.venv/bin/ruff`, may run. `ask`: after you allow that project, from the Python status or "Python: Select Interpreter". `always`: in every project, including ones you have just downloaded. Tools on PATH, in `~/.local/bin` or named above always run. |
 | `python_venv_path` | empty | A virtual environment, for every file: its folder, such as `~/work/.venv`, or the `python` in it. ty and Ruff installed in it run without asking, because you named it. Empty: the nearest `.venv` in the file's folder or above it, then `python3` on PATH. "Python: Select Interpreter" overrides both for one project. |
 | `open_repl_in_group` | `true` | Where F5 and Ctrl+F4 open their tab: `true` for the next pane, if there is one, `false` for the current one, or a pane's number counted from 0. |
-| `view_auto_close` | `false` | Close a REPL tab as soon as its process ends. |
-| `history_arrows` | `true` | Up and Down step through a REPL's history. With `false`, Alt+P and Alt+N do. |
+| `view_auto_close` | `false` | Close a tab that runs Python as soon as it ends. |
+| `history_arrows` | `true` | Up and Down step through a prompt's history. With `false`, Alt+P and Alt+N do. |
 | **[LaTeX]** | | |
 | `engine` | `pdflatex` | `pdflatex`, `xelatex` or `lualatex`. A `% !TEX program =` line or "LaTeX: Choose Engine" overrides it. |
 | `latexmk_command` | empty | Full path, when latexmk is not on PATH. |
@@ -175,7 +175,7 @@ The gear button at the bottom left, or F10, opens the menu, with the commands by
 | Terminal | Hidden. Below the editors, in tabs, with the shell that `$SHELL` names and the last 10,000 lines of each. | `show_terminal` (Ctrl+T or Ctrl+\`), `new_terminal`, `open_terminal_here`; the button beside the gear |
 | Messages | Hidden. In the terminal's place: the last 1,000 messages of this window, until it closes. | `show_messages`, or a click on a message at the bottom |
 | Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
-| Minimap | Shown, beside the text of each pane at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results and REPL tabs have one too; large files have none. | `toggle_minimap` |
+| Minimap | Shown, beside the text of each pane at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results and tabs that run Python have one too; large files have none. | `toggle_minimap` |
 | Panes | One. Up to eight, as in Sublime's Origami package: a new pane splits the focused one in half on the chosen side and starts with an empty tab, and the focus stays. Going to, moving or cloning a file to a side with no pane makes one. Closing a pane moves its tabs into its neighbour. A pane left without tabs is still empty after a restart. The dividers' positions are remembered. | `create_pane_left`/`right`/`up`/`down` (Ctrl+K Ctrl+arrow), `travel_to_pane_*` (Ctrl+K arrow), `carry_file_to_pane_*` (Ctrl+K Shift+arrow), `clone_file_to_pane_*` (Ctrl+K Alt+arrow), `create_pane_with_file_*` (Ctrl+K Ctrl+Alt+arrow), `destroy_pane_*` (Ctrl+K Ctrl+Shift+arrow), `close_group`, `zoom_pane`, `unzoom_pane`. The presets `layout_single` … `layout_grid` remain on Alt+Shift+1–5, 8 and 9 and in the palette. |
 
 Typing or pasting into a pane that has no tabs starts a new untitled file there, as in Sublime Text. The + at the right of each tab bar, or a double click on its empty part, opens a new tab in that pane.
@@ -439,10 +439,10 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `line_endings_lf` | Line Endings: Unix (LF) |  |
 | `line_endings_crlf` | Line Endings: Windows (CRLF) |  |
 | `python_run` | Python: Run File | `f5`, `ctrl+f5` |
-| `python_repl` | Python: New REPL | `f4`, `ctrl+f4` |
-| `python_interrupt` | Python: Interrupt REPL |  |
-| `python_kill` | Python: Kill REPL |  |
-| `repl_clear` | Python: Clear REPL Output |  |
+| `python_repl` | Python: New Prompt | `f4`, `ctrl+f4` |
+| `python_interrupt` | Python: Interrupt |  |
+| `python_kill` | Python: Stop |  |
+| `repl_clear` | Python: Clear Output |  |
 | `traceback_location` | Python: Go to Traceback Location |  |
 | `complete` | Complete | `ctrl+space` |
 | `show_signature` | Python: Show Arguments of the Call | `ctrl+shift+space` |

@@ -121,8 +121,9 @@ void Editor::configure(const Look &look, bool paper) {
     send(SCI_SETCARETLINEBACK, rgb(page.caret_line));
     send(SCI_SETSELBACK, 1, rgb(page.selected));
     send(SCI_SETADDITIONALSELBACK, rgb(page.selected));
-    // The same while the find bar has the focus: Scintilla's own grey hides the text.
-    for (int part : {SC_ELEMENT_SELECTION_INACTIVE_BACK, SC_ELEMENT_SELECTION_INACTIVE_ADDITIONAL_BACK})
+    // The same while the find bar has the focus, and when another program has the
+    // selection of the desktop: Scintilla's own greys hide the text.
+    for (int part : {SC_ELEMENT_SELECTION_INACTIVE_BACK, SC_ELEMENT_SELECTION_INACTIVE_ADDITIONAL_BACK, SC_ELEMENT_SELECTION_SECONDARY_BACK})
         send(SCI_SETELEMENTCOLOUR, part, 0xff000000 | rgb(page.selected));
     // Scintilla has editing commands of its own on these keys, such as swapping
     // two lines with Ctrl+T. Only the keys that [keys] shows do something.
@@ -143,8 +144,8 @@ void Editor::configure(const Look &look, bool paper) {
     send(SCI_SETENDATLASTLINE, !look.past_end);
     send(SCI_INDICSETSTYLE, find_indicator, INDIC_ROUNDBOX);
     send(SCI_INDICSETFORE, find_indicator, rgb(page.found));
-    send(SCI_INDICSETALPHA, find_indicator, page.light() ? 150 : 60);
-    send(SCI_INDICSETOUTLINEALPHA, find_indicator, 150);
+    send(SCI_INDICSETALPHA, find_indicator, page.light() ? 150 : 40);
+    send(SCI_INDICSETOUTLINEALPHA, find_indicator, page.light() ? 150 : 190);
     send(SCI_INDICSETUNDER, find_indicator, 1);
     send(SCI_INDICSETSTYLE, word_indicator, INDIC_ROUNDBOX);
     send(SCI_INDICSETFORE, word_indicator, rgb(page.word));

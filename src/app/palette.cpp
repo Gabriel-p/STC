@@ -156,8 +156,15 @@ void Window::build_palette() {
     g_signal_connect(palette_entry, "activate", callback([](GtkEntry *, Window *w) { w->activate_palette(); }), this);
     g_signal_connect(palette_entry, "key-press-event", callback([](GtkWidget *, GdkEventKey *ev, Window *w) -> gboolean {
         switch (ev->keyval) {
-        case GDK_KEY_Up: w->move_palette(-1); return true;
-        case GDK_KEY_Down: w->move_palette(1); return true;
+        case GDK_KEY_Up: case GDK_KEY_KP_Up: w->move_palette(-1); return true;
+        case GDK_KEY_Down: case GDK_KEY_KP_Down: w->move_palette(1); return true;
+        // With Shift or Ctrl they are about the text that was typed.
+        case GDK_KEY_Home: case GDK_KEY_KP_Home: case GDK_KEY_End: case GDK_KEY_KP_End: {
+            if ((ev->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK)) || w->palette_mode == PaletteMode::Line) return false;
+            const int all = static_cast<int>(w->palette_markup.size());
+            w->move_palette(ev->keyval == GDK_KEY_Home || ev->keyval == GDK_KEY_KP_Home ? -all : all);
+            return true;
+        }
         case GDK_KEY_Page_Up: w->move_palette(-8); return true;
         case GDK_KEY_Page_Down: w->move_palette(8); return true;
         default: return false;
@@ -204,7 +211,7 @@ void Window::draw_palette_list(cairo_t *cr) {
     pango_layout_set_ellipsize(hint, PANGO_ELLIPSIZE_START);
     pango_layout_set_single_paragraph_mode(title, true);
     pango_layout_set_single_paragraph_mode(hint, true);
-    // Hints take at most 40 average characters.
+    // Hints take at most 40 average characters from a long title.
     PangoFontMetrics *metrics = pango_context_get_metrics(gtk_widget_get_pango_context(palette_list), nullptr, nullptr);
     const int hint_max = std::min(width / 2, 40 * pango_font_metrics_get_approximate_char_width(metrics) / PANGO_SCALE);
     pango_font_metrics_unref(metrics);
@@ -225,6 +232,14 @@ void Window::draw_palette_list(cairo_t *cr) {
             int hw = 0, hh = 0;
             pango_layout_get_pixel_size(hint, &hw, &hh);
             hint_width = std::min(hw, hint_max);
+            if (hw > hint_max) {
+                // More of it when the title is short.
+                int tw = 0;
+                pango_layout_set_markup(title, t.c_str(), -1);
+                pango_layout_set_width(title, -1);
+                pango_layout_get_pixel_size(title, &tw, nullptr);
+                hint_width = std::clamp(width - 2 * kPad - 12 - tw, hint_width, hw);
+            }
             pango_layout_set_width(hint, hint_width * PANGO_SCALE);
             set_color(cr, theme::now.faint);
             cairo_move_to(cr, width - kPad - hint_width, y + (rh - hh) / 2);
@@ -281,6 +296,10 @@ void Window::show_palette(PaletteMode mode, const std::string &initial) {
             if (c.id.starts_with("select_tab_")) continue;
             const std::string id = c.id;
             palette_items.push_back({c.title, keymap.label(c.id), [this, id] { run_command(id); }});
+            // As they were called up to 0.8.3.
+            for (const auto &[command, before] : {std::pair{"python_repl", "Python: New REPL"}, {"python_interrupt", "Python: Interrupt REPL"},
+                                                  {"python_kill", "Python: Kill REPL"}, {"repl_clear", "Python: Clear REPL Output"}})
+                if (id == command) palette_items.back().also = before;
         }
         gtk_entry_set_placeholder_text(GTK_ENTRY(palette_entry), "Run a command");
     } else if (mode == PaletteMode::Goto) {
@@ -376,9 +395,10 @@ void Window::filter_palette() {
     for (size_t i = 0; i < palette_items.size(); ++i) {
         int score = fuzzy_score(q, palette_items[i].title);
         if (score < 0 && !q.empty() && palette_mode == PaletteMode::Commands) {
-            // Also find commands by their key binding, below title matches.
-            if (fuzzy_score(q, palette_items[i].hint) < 0) continue;
-            score = 0;
+            // Also find commands by a former name, and by their key binding, below title matches.
+            score = palette_items[i].also.empty() ? -1 : fuzzy_score(q, palette_items[i].also);
+            if (score < 0 && fuzzy_score(q, palette_items[i].hint) < 0) continue;
+            score = std::max(score, 0);
         }
         if (score < 0) continue;
         ranked.emplace_back(score, i);
@@ -663,8 +683,11 @@ void Window::move_palette(int step) {
     const size_t count = palette_mode == PaletteMode::Goto && goto_kind == GotoKind::Files ? goto_shown.size()
                                                                                           : palette_shown.size();
     if (!count) return;
-    int index = std::max(palette_selected, 0);
-    index = std::clamp(index + step, 0, static_cast<int>(count) - 1);
+    const int last = static_cast<int>(count) - 1, from = std::max(palette_selected, 0);
+    int index = std::clamp(from + step, 0, last);
+    // A single step goes round at either end.
+    if (step == 1 && from == last) index = 0;
+    else if (step == -1 && !from) index = last;
     palette_selected = index;
     scroll_palette_to(index);
     gtk_widget_queue_draw(palette_list);

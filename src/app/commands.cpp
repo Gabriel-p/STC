@@ -519,10 +519,10 @@ void Window::register_commands() {
 
     // Python.
     add_command("python_run", "Python: Run File", [this] { python_run(false); });
-    add_command("python_repl", "Python: New REPL", [this] { python_run(true); });
-    add_command("python_interrupt", "Python: Interrupt REPL", [this] { python_interrupt(); });
-    add_command("python_kill", "Python: Kill REPL", [this] { python_kill(); });
-    add_command("repl_clear", "Python: Clear REPL Output", [this] { repl_clear(); });
+    add_command("python_repl", "Python: New Prompt", [this] { python_run(true); });
+    add_command("python_interrupt", "Python: Interrupt", [this] { python_interrupt(); });
+    add_command("python_kill", "Python: Stop", [this] { python_kill(); });
+    add_command("repl_clear", "Python: Clear Output", [this] { repl_clear(); });
     add_command("traceback_location", "Python: Go to Traceback Location", [this] { repl_traceback(); });
     auto latex_shown = [this] {
         Buffer *b = current().shown;

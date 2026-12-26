@@ -114,8 +114,6 @@ const Palette &base(bool light) {
 }  // namespace
 
 const Supplied *supplied_as(const std::string &name) {
-    if (name == "dark") return &supplied[0];
-    if (name == "light") return &supplied[1];
     for (const Supplied &s : supplied)
         if (name == s.name) return &s;
     return nullptr;

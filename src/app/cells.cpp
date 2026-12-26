@@ -29,7 +29,7 @@ void Window::run_cell(bool advance) {
     Group &g = current();
     Buffer *b = g.shown;
     if (!b) return;
-    if (b->lang != Language::Python || b->repl) return message(way_to("run_cell") + " runs Python code of a file in a REPL.");
+    if (b->lang != Language::Python || b->repl) return message(way_to("run_cell") + " runs Python code of a file in a prompt.");
     const Editor &e = g.view->edit;
     const std::string text = e.text();
     const sptr_t from = e.send(SCI_GETSELECTIONSTART), to = e.send(SCI_GETSELECTIONEND);

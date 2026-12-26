@@ -178,7 +178,6 @@ def history(v, home):
             sleep(0.3)
 
         listed(3, 1)
-        v.key("End")
         v.key("Down")
         v.key("Return")  # The second one.
         sleep(0.3)

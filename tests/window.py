@@ -1781,8 +1781,7 @@ def themes(v, home):
         assert not any(sum(luminance(c) < 100 for c in row) > 200 for row in rows)
         v.key("Escape")
         # The other way by hand in the file, as another window would.
-        # The names of 0.7.8 are good still.
-        ini.write_text(ini.read_text().replace("theme=Solarized Light", "theme=dark"))
+        ini.write_text(ini.read_text().replace("theme=Solarized Light", "theme=Mariana"))
         app.wait("theme Mariana", count=2)
         sleep(0.2)
         assert near(look()["side"], dark["side"], 3), look()
@@ -1796,6 +1795,17 @@ def themes(v, home):
         app.wait("theme Solarized Light")
         assert "theme Mariana" not in app.text(), app.text()
         is_(light)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    # The names of 0.7.8 are those of today after a start, and nothing else in the file changes.
+    for old, now in (("dark", "Mariana"), ("light", "Solarized Light")):
+        ini.write_text(f"# mine\n[editor]\ntheme={old}\nfont_size=12\n")
+        with start(v, home, title="b.md") as app:
+            app.wait(f"theme {now}")
+            app.wait(f"message The theme \u201c{old}\u201d is now called {now}")
+            assert ini.read_text() == f"# mine\n[editor]\ntheme={now}\nfont_size=12\n", ini.read_text()
+            v.key(CTRL, "q")
+            app.process.wait(timeout=10)
     print("themes: light and dark from the palette, the file and after a restart")
 
 
@@ -1891,8 +1901,10 @@ def unlisted_keys(v, home):
         app.save()
         assert f.read_text() == "One two\nx\n", f.read_text()
         v.key(CTRL, "t")
-        app.wait("terminal")
+        app.wait("terminal started")
+        v.key(CTRL, "1")
         v.key(CTRL, "t")
+        app.wait("panel hidden")
         type_text(v, "y")
         app.save()
         assert f.read_text() == "One two\nxy\n", f.read_text()
@@ -1979,7 +1991,74 @@ def copy_selections(v, home):
     print("copy_selections: from Ctrl+D and Alt+F3, whole lines, cut, pasted in parts, and with CRLF")
 
 
-TESTS = [copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
+def lists(v, home):
+    """In a list, one step past either end goes round, and Home and End go to the first and the last row."""
+    configure(home, "theme=Nord\n")
+    (home / "a.py").write_text("x = 1\n")
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("menus filled")
+
+        def shown():
+            return re.findall(r"^theme (?!written)(.*?)(?: read_us=.*)?$", app.text(), re.M)[-1]
+
+        def press(want, *keys):
+            v.key(*keys)
+            wait_for(lambda: shown() == want, lambda: f"{shown()} after {keys}, not {want}", 5)
+
+        command(v, "ui: select theme")
+        app.wait("themes 16")
+        names = sorted(p.stem for p in (Path(__file__).resolve().parents[1] / "data/themes").glob("*.ini"))
+        first, last = names[0], names[-1]
+        press(first, "Home")
+        press(last, "Up")
+        press(first, "Down")
+        press(last, "End")
+        press(first, "Down")
+        press(names[8], "Next")
+        press(first, "Prior")
+        # A page stops at the end, and typing goes on in the field.
+        press(last, "End")
+        v.key("Next")
+        sleep(0.2)
+        assert shown() == last, shown()
+        type_text(v, "nord")
+        wait_for(lambda: shown() == "Nord", lambda: shown(), 5)
+        v.key("Escape")
+    print("lists: round at both ends, Home and End")
+
+
+def lost_selection(v, home):
+    """The selected text can be read when another program has the selection of the desktop, and in a search."""
+    configure(home)
+    (home / "a.py").write_text("name = 'value'\n")
+    spot = (326, 40, 40, 18)
+
+    def back():
+        data = v.pixels(spot)
+        pixels = [data[i:i + 3][::-1] for i in range(0, len(data), 4)]
+        return max(set(pixels), key=pixels.count)
+
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        v.key(CTRL, "d")
+        sleep(0.4)
+        mine = back()
+        assert luminance(mine) < 110, mine
+        sp.run(["xclip", "-selection", "primary"], input=b"other", env=v.env, check=True)
+        sleep(0.4)
+        assert back() == mine, (back(), mine)
+        v.key(CTRL, "f")
+        sleep(0.5)
+        assert luminance(back()) < 125, back()
+        v.key("Return")
+        v.key("Escape")
+        sp.run(["xclip", "-selection", "primary"], input=b"again", env=v.env, check=True)
+        sleep(0.4)
+        assert luminance(back()) < 125, back()
+    print("lost_selection: the colour of the selection stays dark behind the text")
+
+
+TESTS = [lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

@@ -12,6 +12,10 @@ namespace stc::git {
 // The folder at or above `folder` that holds .git, or empty.
 std::filesystem::path top_of(std::filesystem::path folder);
 
+// Where the repository at `top` keeps its files: .git, or what a file of that
+// name points to, in worktrees and submodules.
+std::filesystem::path folder_of(const std::filesystem::path &top);
+
 // Any thread: runs git in a folder and returns its output. Never takes locks,
 // asks for a password or starts the programs a repository names for watching files.
 std::string run(const std::filesystem::path &folder, std::vector<std::string> args, int timeout_ms, std::string &error);
@@ -27,6 +31,11 @@ struct Status {
     std::vector<std::pair<std::string, char>> files;
     bool operator==(const Status &) const = default;
 };
+
+// The repository and branch of a folder, from the files of git alone: at once,
+// where asking git takes some hundredths of a second. No branch if they are
+// kept in a way that this does not read.
+Status head(const std::filesystem::path &folder);
 
 // Any thread. A repository may name programs that convert files as git compares
 // them. Those are not run, since opening a file must not run what came with it.
