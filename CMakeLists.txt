@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(stc VERSION 0.8.5 LANGUAGES C CXX)
+project(stc VERSION 0.8.6 LANGUAGES C CXX)
 set(STC_STAGE "-alpha")  # Follows the number in --version; empty for a stable release.
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -5,6 +5,8 @@
 
 namespace stc {
 namespace {
+constexpr size_t kMostKeptTerminals = 30;  // A project file may come from anywhere.
+
 void set_list(GKeyFile *key, const char *group, const char *name, const std::vector<std::string> &items) {
     std::vector<const char *> raw;
     for (const auto &item : items) raw.push_back(item.c_str());
@@ -126,6 +128,19 @@ std::string Window::session_data(bool with_tabs) {
         if (!more.empty()) set_list(key, "project", "more_folders", more);
         if (!tree_root.empty() && tree_root != project_root)
             g_key_file_set_string(key, "project", "browsing", saved(tree_root).c_str());
+    }
+    size_t front = 0;
+    bool shown = false;
+    if (const auto kept = terminals_to_keep(front, shown); everything && with_tabs && !kept.empty()) {
+        std::vector<std::string> places, names;
+        for (const auto &t : kept) {
+            places.push_back(saved(t.folder));
+            names.push_back(t.given);
+        }
+        set_list(key, "terminals", "folders", places);
+        set_list(key, "terminals", "names", names);
+        g_key_file_set_integer(key, "terminals", "active", static_cast<int>(front));
+        g_key_file_set_boolean(key, "terminals", "shown", shown);
     }
     g_key_file_set_boolean(key, "project", "sidebar", !sidebar_hidden);
     g_key_file_set_boolean(key, "project", "sidebar_right", sidebar_right);
@@ -318,6 +333,11 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                 for (const auto &p : get_list(plain, "history", "folders")) recent_folders.emplace_back(p);
             g_key_file_free(plain);
         }
+        const auto places = get_list(key, "terminals", "folders"), given = get_list(key, "terminals", "names");
+        for (size_t i = 0; i < places.size() && i < kMostKeptTerminals; ++i)
+            kept_terminals.push_back({resolve(places[i]), i < given.size() ? given[i] : ""});
+        kept_front = static_cast<size_t>(std::max(0, g_key_file_get_integer(key, "terminals", "active", nullptr)));
+        kept_shown = !tabs_skipped && g_key_file_get_boolean(key, "terminals", "shown", nullptr);
         const bool was_hidden = sidebar_hidden;
         std::vector<std::string> wanted_folders = get_list(key, "project", "more_folders");
         if (char *folder = g_key_file_get_string(key, "project", "folder", nullptr)) {

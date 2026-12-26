@@ -41,6 +41,8 @@ struct Window::Terminal {
     GPid pid = 0;
     fs::path folder;  // Where it started, and then where its shell is.
     std::string name;
+    std::string given;  // A name the user chose, instead of the folder and program.
+    bool started = false;  // Its shell was asked for.
     guint look = 0;
 
     // The command being typed, for suggestions (suggest.cpp).

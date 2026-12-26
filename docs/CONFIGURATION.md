@@ -41,7 +41,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.config/stc/themes/` | Starting STC, and you | The [themes](#themes), a file each: those of STC and your own |
 | `~/.config/stc/dictionary.txt` | STC up to 0.7.8 | Words you added then, one per line. They still count; new ones go to `added_words` in the settings. |
 | `~/.config/stc/dictionaries/` | "Spelling: Add Dictionary…", or you | Your own [spelling dictionaries](#spelling), a `.dic` and an `.aff` file each |
-| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files and the minimap of each tab are shown |
+| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, terminals, recent files and folders, and whether the side bar, its side, its hidden files and the minimap of each tab are shown |
 | `NAME.project.stc`, where you save it | Changes in a project's window, and closing it | The same for one [project](GUIDE.md#projects), except the recent folders. It can be edited by hand while the project is closed; `format=1` and `folder=.` under `[project]` are enough for a new one. |
 | `~/.local/state/stc/projects/ID/` | Projects | What a project has on this computer only: its unsaved text in `recovery/`, where its file was last, and `open` while it is. ID is the `id` in the file. |
 | `~/.local/state/stc/last-project` | A project's window | The project that the next start without files opens again |
@@ -174,8 +174,8 @@ The gear button at the bottom left, or F10, opens the menu, with the commands by
 | Files of no folder | Listed above the folders, under the number of their pane, with a dot for unsaved changes. A click shows the tab, a middle click closes it and a right click has the tab's menu. They take at most two fifths of the side bar. | |
 | Project folders | "Project: Add Folder to Project…" or the + above the folders puts more of them in the side bar, as in Sublime Text; dropping a folder on the window does the same. Go to File and Find in Files cover all of them, and their files are listed under the folder's name. Right-click an added folder to take it out, which leaves the disk as it is. "File: Open Folder…" starts over with one folder. | `add_folder`, `open_folder`, `close_folder` |
 | Processor, memory and disk use | Shown at the foot of the side bar for the whole computer, read every two seconds. The disk is the one with the project, or the home folder without one: used and total space, read every half minute. The bars turn orange at 80% and red at 95%. | `toggle_monitor` |
-| Terminal | Hidden. Below the editors, in tabs, with the shell that `$SHELL` names and the last 10,000 lines of each. | `show_terminal` (Ctrl+T or Ctrl+\`), `new_terminal`, `open_terminal_here`; the button beside the gear |
-| Messages | Hidden. In the terminal's place: the last 1,000 messages of this window, until it closes. | `show_messages`, or a click on a message at the bottom |
+| Terminal | Hidden. Below the editors, in tabs, with the shell that `$SHELL` names and the last 10,000 lines of each. The tabs are remembered with the session or project, with their folders and names. | `show_terminal` (Ctrl+T or Ctrl+\`), `new_terminal`, `open_terminal_here`, `name_terminal`, `close_terminals`; the button beside the gear |
+| Messages | Hidden. In the terminal's place, or at its right while it is open: the last 1,000 messages of this window, until it closes. | `show_messages`, or a click on a message at the bottom |
 | Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
 | Minimap | Shown, or not, for each tab, beside the text of each pane at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results and tabs that run Python have one too; large files have none. | `toggle_minimap` |
 | Panes | One. Up to eight, as in Sublime's Origami package: a new pane splits the focused one in half on the chosen side and starts with an empty tab, and the focus stays. Going to, moving or cloning a file to a side with no pane makes one. Closing a pane moves its tabs into its neighbour. A pane left without tabs is still empty after a restart. The dividers' positions are remembered. | `create_pane_left`/`right`/`up`/`down` (Ctrl+K Ctrl+arrow), `travel_to_pane_*` (Ctrl+K arrow), `carry_file_to_pane_*` (Ctrl+K Shift+arrow), `clone_file_to_pane_*` (Ctrl+K Alt+arrow), `create_pane_with_file_*` (Ctrl+K Ctrl+Alt+arrow), `destroy_pane_*` (Ctrl+K Ctrl+Shift+arrow), `close_group`, `zoom_pane`, `unzoom_pane`. The presets `layout_single` … `layout_grid` remain on Alt+Shift+1–5, 8 and 9 and in the palette. |
@@ -418,6 +418,8 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `new_terminal` | View: New Terminal |  |
 | `open_terminal_here` | File: Open Terminal Here |  |
 | `toggle_terminal_tabs` | Terminal: Stack Tabs Vertically |  |
+| `name_terminal` | Terminal: Change Name… |  |
+| `close_terminals` | Terminal: Close All Tabs |  |
 | `forget_terminal_commands` | Terminal: Forget Remembered Commands |  |
 | `show_messages` | View: Show Messages |  |
 | `open_menu` | View: Open Menu | `f10` |
@@ -443,7 +445,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `line_endings_crlf` | Line Endings: Windows (CRLF) |  |
 | `python_run` | Python: Run File | `f5`, `ctrl+f5` |
 | `python_repl` | Python: New Prompt | `f4`, `ctrl+f4` |
-| `python_interrupt` | Python: Interrupt (like Ctrl+C) |  |
+| `python_interrupt` | Python: Interrupt (Ctrl+C) |  |
 | `python_kill` | Python: End Process |  |
 | `repl_clear` | Python: Clear Output |  |
 | `traceback_location` | Python: Go to Traceback Location |  |

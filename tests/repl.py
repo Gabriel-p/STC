@@ -41,7 +41,7 @@ def screen(v):
     """The text of the tab in front. Leaves the caret at its end."""
     sp.run(["xclip", "-selection", "clipboard"], input=b"", env=v.env, check=True)
     v.key(CTRL, "a")
-    v.key(CTRL, "c")
+    v.key(CTRL, "Insert")  # Ctrl+C would interrupt when there is no text yet.
     sleep(0.1)
     text = selected(v, "clipboard").decode()
     v.key(CTRL, "End")
@@ -207,6 +207,18 @@ def prompt(v, home):
         v.key("Return")
         text = shows(v, lambda t: t.endswith(PROMPT))
         assert "import threading" not in text, text
+        # Ctrl+C copies a selection, and interrupts when there is none.
+        type_text(v, "while True: pass\n\n")
+        sleep(0.5)
+        v.key(CTRL, "a")
+        v.key(CTRL, "c")
+        sleep(0.5)
+        copied = selected(v, "clipboard").decode()
+        assert copied.endswith(PROMPT + "while True: pass\n\n... "), repr(copied[-60:])
+        assert "KeyboardInterrupt" not in screen(v)
+        v.key(CTRL, "c")
+        shows(v, lambda t: t.endswith("KeyboardInterrupt\n" + PROMPT))
+        assert alive(pid)
         # An interrupt keeps the prompt; Kill ends it.
         type_text(v, "while True: pass\n\n")
         sleep(0.5)
@@ -219,6 +231,9 @@ def prompt(v, home):
         v.key("Return")
         shows(v, "\n***Python stopped***\n")
         assert not alive(pid)
+        v.key(CTRL, "c")  # Nothing to interrupt any more.
+        sleep(0.2)
+        assert "Nothing is running" not in app.text()
         # Closing a tab stops its process.
         v.key(CTRL, "F4")
         pid = started(app, 2)[0]

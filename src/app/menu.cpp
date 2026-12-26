@@ -309,7 +309,7 @@ void Window::build_menu() {
         m.item(python, "Run Selection or Cell", "run_cell");
         m.item(python, "Run Cell and Go to Next", "run_cell_advance");
         m.item(python, "New Python Prompt", "python_repl");
-        m.item(python, "Interrupt (like Ctrl+C)", "python_interrupt");
+        m.item(python, "Interrupt (Ctrl+C)", "python_interrupt");
         m.item(python, "End Python Process", "python_kill");
         m.item(python, "Clear Python Output", "repl_clear");
         m.item(python, "Go to Traceback Location", "traceback_location");
@@ -681,7 +681,7 @@ void Window::repl_menu(View &v, GdkEventButton *event) {
         m.item(menu, "Select All", "select_all");
         m.separator(menu);
         m.item(menu, "Clear Output", "repl_clear");
-        m.item(menu, "Interrupt (like Ctrl+C)", "python_interrupt");
+        m.item(menu, "Interrupt (Ctrl+C)", "python_interrupt");
         m.item(menu, "End Python Process", "python_kill");
         gtk_widget_show_all(menu);
         gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);

@@ -1175,7 +1175,7 @@ struct Window {
     bool completion_native = false;  // The completion list came from the LaTeX index.
     // Bottom panel, for the build output.
     GtkWidget *body_paned = nullptr;
-    GtkWidget *panel_stack = nullptr, *build_box = nullptr, *build_title = nullptr;
+    GtkWidget *panel_stack = nullptr, *panel_split = nullptr, *build_box = nullptr, *build_title = nullptr;
     std::unique_ptr<Editor> build_view;
     LatexRoot *build_shown = nullptr;
     std::vector<BuildLine> build_lines;
@@ -1249,9 +1249,27 @@ struct Window {
     void ensure_terminal_panel();
     void style_terminal(Terminal &t);
     void style_terminals();
+    Terminal &add_terminal(const fs::path &folder, const std::string &given = {});  // Its shell starts when it is first in front.
+    void start_shell(Terminal &t);
     void new_terminal(const fs::path &folder);
     void select_terminal(Terminal *t);
     void close_terminal(Terminal *t, bool ask_first);
+    void close_terminals();
+    void last_terminal_closed(bool had_focus);
+    void name_terminal(Terminal *t);
+    std::string terminal_programs(int &count) const;  // What runs in them, for a question.
+    // Those of the last session, until the panel is first shown.
+    struct KeptTerminal {
+        fs::path folder;
+        std::string given;
+    };
+    std::vector<KeptTerminal> kept_terminals;
+    size_t kept_front = 0;
+    bool kept_shown = false;
+    guint kept_timer = 0;
+    std::vector<KeptTerminal> terminals_to_keep(size_t &front, bool &shown);
+    void bring_terminals();
+    void bring_terminals_soon();
     void show_terminal();
     void open_terminal(const fs::path &folder);
     bool leave_terminals();  // Asks when programs still run in them.

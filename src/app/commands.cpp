@@ -423,6 +423,11 @@ void Window::register_commands() {
     add_command("toggle_terminal_tabs", "Terminal: Stack Tabs Vertically", [this] {
         change_setting("terminal", "vertical_tabs", settings.terminal_vertical ? "false" : "true");
     });
+    add_command("name_terminal", "Terminal: Change Name…", [this] {
+        if (Terminal *t = terminal_shown()) name_terminal(t);
+        else message("No terminal is shown.");
+    });
+    add_command("close_terminals", "Terminal: Close All Tabs", [this] { close_terminals(); });
     add_command("forget_terminal_commands", "Terminal: Forget Remembered Commands", [this] { forget_commands(); });
     add_command("show_messages", "View: Show Messages", [this] { show_messages(!panel_showing(notes_box)); });
     add_command("open_menu", "View: Open Menu", [this] { popup_gear(); });
@@ -526,7 +531,7 @@ void Window::register_commands() {
     // Python.
     add_command("python_run", "Python: Run File", [this] { python_run(false); });
     add_command("python_repl", "Python: New Prompt", [this] { python_run(true); });
-    add_command("python_interrupt", "Python: Interrupt (like Ctrl+C)", [this] { python_interrupt(); });
+    add_command("python_interrupt", "Python: Interrupt (Ctrl+C)", [this] { python_interrupt(); });
     add_command("python_kill", "Python: End Process", [this] { python_kill(); });
     add_command("repl_clear", "Python: Clear Output", [this] { repl_clear(); });
     add_command("traceback_location", "Python: Go to Traceback Location", [this] { repl_traceback(); });

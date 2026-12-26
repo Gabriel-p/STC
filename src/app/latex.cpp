@@ -980,35 +980,48 @@ void Window::latex_status() {
 
 // ── Bottom panel and build output ──────────────────────────────────────
 
+// It shows a build, or the terminals and the messages, which share it when both are open.
 void Window::ensure_panel() {
     if (panel_stack) return;
     panel_stack = gtk_stack_new();
     gtk_widget_set_name(panel_stack, "panel");
     gtk_widget_set_no_show_all(panel_stack, true);
+    panel_split = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_show(panel_split);
+    gtk_stack_add_named(GTK_STACK(panel_stack), panel_split, "split");
     gtk_paned_pack2(GTK_PANED(body_paned), panel_stack, false, true);
 }
 
 bool Window::panel_showing(GtkWidget *child) const {
-    return child && panel_stack && gtk_widget_get_visible(panel_stack) &&
-           gtk_stack_get_visible_child(GTK_STACK(panel_stack)) == child;
+    if (!child || !panel_stack || !gtk_widget_get_visible(panel_stack)) return false;
+    GtkWidget *shown = gtk_stack_get_visible_child(GTK_STACK(panel_stack));
+    return shown == child || (shown == panel_split && gtk_widget_get_parent(child) == panel_split && gtk_widget_get_visible(child));
 }
 
 void Window::show_panel(GtkWidget *child, bool visible) {
     if (!child || !panel_stack) return;
+    GtkWidget *other = child == terminal_box ? notes_box : child == notes_box ? terminal_box : nullptr;
+    const bool beside = panel_showing(other), was = panel_showing(child);
     if (!visible) {
-        if (panel_showing(child)) {
-            gtk_widget_hide(panel_stack);
-            if (trace) std::fprintf(stderr, "panel hidden\n");
-            gtk_widget_queue_draw(terminal_button);
-            gtk_widget_grab_focus(current().view->edit.widget);
-        }
+        if (!was) return;
+        GtkWidget *had = gtk_window_get_focus(GTK_WINDOW(window));
+        const bool stays = beside && had && gtk_widget_is_ancestor(had, other);
+        gtk_widget_hide(beside ? child : panel_stack);
+        if (trace) std::fprintf(stderr, "panel hidden\n");
+        gtk_widget_queue_draw(terminal_button);
+        if (!stays) gtk_widget_grab_focus(current().view->edit.widget);
+        if (child == terminal_box) schedule_session();
         return;
     }
+    // What was open before a build took the place does not come back with this.
+    if (other && !beside) gtk_widget_hide(other);
     gtk_widget_show_all(child);
-    gtk_stack_set_visible_child(GTK_STACK(panel_stack), child);
+    gtk_stack_set_visible_child(GTK_STACK(panel_stack), gtk_widget_get_parent(child) == panel_split ? panel_split : child);
     gtk_widget_show(panel_stack);
+    if (beside && !was) gtk_paned_set_position(GTK_PANED(panel_split), gtk_widget_get_allocated_width(panel_split) / 2);
     if (trace) std::fprintf(stderr, "panel shown\n");
     gtk_widget_queue_draw(terminal_button);
+    if (child == terminal_box && !was) schedule_session();
     GtkAllocation a;
     gtk_widget_get_allocation(body_paned, &a);
     const int height = a.height > 100 ? a.height : 600;

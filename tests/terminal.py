@@ -407,9 +407,9 @@ def suggest(v, home, sh="bash"):
         assert "GTK-CRITICAL" not in app.text() and "Gtk-CRITICAL" not in app.text(), app.text()[-1500:]
     # Remembered after a restart, and forgotten on request.
     with start(v, home, [proj, proj / "b.txt"], "b.txt") as app:
-        v.key(CTRL, "grave")
-        app.wait("terminal started")
+        app.wait("terminal started")  # It was open when STC closed.
         sleep(0.6)
+        to_terminal(v)
         type_text(v, "echo k")
         ghost(app, "ey")
         command(v, "forget remembered")
@@ -427,9 +427,9 @@ def suggest(v, home, sh="bash"):
     # Off by its setting: nothing is suggested or kept.
     configure(home, "\n[terminal]\nsuggest_commands=false\n")
     with start(v, home, [proj, proj / "b.txt"], "b.txt") as app:
-        v.key(CTRL, "grave")
         app.wait("terminal started")
         sleep(0.6)
+        to_terminal(v)
         assert run_line(v, home, "echo quiet") == "quiet"
         type_text(v, "echo ")
         sleep(0.3)
@@ -541,6 +541,133 @@ def stacked(v, home):
     print("stacked: a column and back, remembered; Duplicate and New Terminal from the bar")
 
 
+def tab_menu(v, app, downs):
+    """Runs an entry of the menu of the tab placed last."""
+    x, y = map(int, re.findall(r"terminal tab at x=(\d+) y=(\d+)", app.text())[-1])
+    count = app.text().count("terminal menu bar=1 tab=1")
+    v.click(x, y, 3)
+    app.wait("terminal menu bar=1 tab=1", count=count + 1)
+    sleep(0.2)
+    for _ in range(downs):
+        v.key("Down")
+    v.key("Return")
+
+
+def names(v, home):
+    """A tab's menu gives it a name that stays, and closes all of them, after asking about what runs."""
+    configure(home)
+    shell(home)
+    proj = make(home)
+    with start(v, home, [proj, proj / "b.txt"], "b.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, "grave")
+        app.wait("terminal name proj")
+        app.wait("terminal started")
+        tab_menu(v, app, 2)
+        app.wait("prompt Change Name")
+        sleep(0.3)
+        type_text(v, " tests \n")
+        app.wait("terminal name tests")
+        sleep(0.3)
+        type_text(v, "cd sub\n")
+        assert run_line(v, home, "pwd") == str(proj / "sub")
+        sleep(0.6)
+        assert app.text().rstrip().count("terminal name") == 2, app.text()[-1500:]
+        # Emptied, it follows the folder again. Accepted as it is, it goes on doing so.
+        for count, typed in enumerate(["\b\n", "\n"]):
+            tab_menu(v, app, 2)
+            app.wait("prompt Change Name", count=count + 2)
+            sleep(0.3)
+            if typed[0] == "\b":
+                v.key("BackSpace")
+            v.key("Return")
+            app.wait("terminal name sub")
+            sleep(0.3)
+        type_text(v, "cd ..\n")
+        app.wait("terminal name proj", count=2)
+        # All of them, once a program is no reason to stay.
+        tab_menu(v, app, 1)
+        app.wait("terminal started", count=2)
+        type_text(v, "sleep 60\n")
+        app.wait("· sleep")
+        pids = re.findall(r"terminal started pid=(\d+)", app.text())
+        tab_menu(v, app, 4)
+        app.wait("confirm Close all terminals?")
+        sleep(0.3)
+        v.key("Escape")
+        sleep(0.4)
+        assert all(Path(f"/proc/{pid}").exists() for pid in pids)
+        tab_menu(v, app, 4)
+        app.wait("confirm Close all terminals?", count=2)
+        sleep(0.3)
+        v.key(ALT, "a")
+        app.wait("terminal closed count=0 all=2")
+        app.wait("panel hidden")
+        wait_for(lambda: not any(Path(f"/proc/{pid}").exists() for pid in pids), "a shell still runs")
+        type_text(v, "yy")
+        app.wait("edit us=")
+        command(v, "terminal close all tabs")
+        app.wait("message No terminal is open.")
+        assert "CRITICAL" not in app.text(), app.text()[-1500:]
+    print("names: given, kept in another folder, taken back; Close All Tabs asks once")
+
+
+def beside(v, home):
+    """The messages share the panel with a terminal, half each, and have all of it without one."""
+    configure(home)
+    shell(home)
+    proj = make(home)
+
+    def place(share, at_right):
+        def there():
+            found = re.findall(r"messages at x=(\d+) width=(\d+) of (\d+)", app.text())
+            if not found:
+                return False
+            x, width, whole = map(int, found[-1])
+            return abs(width - whole * share) < 12 and (x > whole * 0.4) == at_right
+        wait_for(there, lambda: str(re.findall(r"messages at.*", app.text())[-3:]))
+
+    with start(v, home, [proj, proj / "b.txt"], "b.txt", fresh=True) as app:
+        app.wait("menus filled")
+        command(v, "show messages")
+        place(1, False)
+        # A terminal opened after them goes to their left.
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        place(0.5, True)
+        assert run_line(v, home, "echo left") == "left"
+        columns = int(run_line(v, home, "tput cols"))
+        # Without the messages it has the whole panel, and keeps the keyboard.
+        width, _ = geometry(v, "b.txt")
+        v.click(width - 16, int(re.findall(r"terminal tab at x=\d+ y=(\d+)", app.text())[-1]))
+        app.wait("panel hidden")
+        assert int(run_line(v, home, "tput cols")) > columns * 1.8
+        command(v, "show messages")
+        place(0.5, True)
+        to_terminal(v)
+        assert abs(int(run_line(v, home, "tput cols")) - columns) < 2
+        if len(sys.argv) > 2:
+            v.shot(sys.argv[2])
+        # The terminal hidden or closed, they have it all.
+        v.key(CTRL, "t")
+        app.wait("panel hidden", count=2)
+        place(1, False)
+        v.key(CTRL, "t")
+        place(0.5, True)
+        v.key(CTRL, "d")
+        app.wait("terminal closed count=0")
+        place(1, False)
+        # Escape in the text hides them, and a terminal alone does not bring them back.
+        v.key(CTRL, "1")
+        v.key("Escape")
+        app.wait("panel hidden", count=4)
+        v.key(CTRL, "t")
+        app.wait("terminal started", count=2)
+        assert int(run_line(v, home, "tput cols")) > columns * 1.8
+        assert "CRITICAL" not in app.text(), app.text()[-1500:]
+    print("beside: messages at the right half of a terminal, in either order, and all of it without one")
+
+
 def messages(v, home):
     """The panel lists what was said at the bottom and what the tools did."""
     configure(home)
@@ -572,7 +699,7 @@ def messages(v, home):
 
 
 def run():
-    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, messages]
+    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, names, beside, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

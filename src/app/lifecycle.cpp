@@ -140,7 +140,7 @@ void Window::start_guard(std::vector<std::string> &notes) {
         auto *w = static_cast<Window *>(data);
         // Settled once the active tabs have loaded and one more check has
         // passed, which leaves time to paint them.
-        bool settled = w->first_paint;
+        bool settled = w->first_paint && !w->kept_timer;
         for (auto &g : w->groups) {
             if (g->index >= w->columns || g->active < 0 || g->active >= static_cast<int>(g->tabs.size())) continue;
             const Buffer *b = g->tabs[g->active].buf.get();

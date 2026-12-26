@@ -86,7 +86,7 @@ const char *css = R"(
   #pylabel:hover label {color:@white;}
   #panel-bar {background:@chrome; color:@soft; padding:3px 12px; border-top:1px solid @line;}
   #panel-hint {color:@faint;}
-  #terminal-bar {background:@chrome; color:@soft; padding:3px 8px; border-top:1px solid @line;}
+  #terminal-bar {background:@chrome; color:@soft; min-height:26px; padding:3px 8px; border-top:1px solid @line;}
   #terminal-tab {border-radius:4px;}
   #terminal-tab.on {background:@row;}
   #terminal-name {color:@soft; background:none; border:none; box-shadow:none; text-shadow:none; padding:1px 2px 1px 9px; min-height:22px;}
@@ -516,6 +516,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
                                 display_path(journal->kept_folders.front().parent_path()) + ".");
     crash_reports(startup_notes);
     restore_session(std::move(orphans), with_files);
+    bring_terminals_soon();
     mark_project();
     if (!project_file.empty()) remember_last();
     if (kind == WindowKind::Settings) {
@@ -578,7 +579,7 @@ void Window::stop_timers() {
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
-                          &message_timer, &count_timer, &notes_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
+                          &message_timer, &count_timer, &notes_timer, &kept_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)

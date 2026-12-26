@@ -785,3 +785,23 @@ For launch, over 20 pairs, the median of the paired differences was -0.1 ms to t
 All suites and the Wayland tests passed on that binary. The LaTeX and stress suites failed first, on a loaded computer where 0.8.4 failed at the same steps, and passed once it was quiet. An AddressSanitizer build ran the unit tests and those of searches, the minimap, panes, terminals, prompts, About and saved projects without memory errors.
 
 Two menu entries were renamed after that. The released binary, `ce34590bdf0a`, differs only in those words; the unit tests and the tests of prompts, lists, settings and interpreters were run again on it.
+
+## 0.8.6 Ctrl+C in Python tabs, and terminals that come back
+
+Ctrl+C interrupts Python when nothing is selected, terminal tabs can be named and closed all at once, terminals come back with their project or session, and the messages share the panel with a terminal.
+
+`tests/projects.py terminals` checks that the folders, names, order and the tab in front come back, that this happens after the first frame, that only the shell in front runs, and that VTE is not loaded while the terminals are hidden.
+
+Measured on 26 December 2026 in alternation with the 0.8.5-alpha release `ce34590bdf0a`, with the binary `25de4d3fa7bb` and no terminals open. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.8.6 p50 | 0.8.6 p95 | 0.8.5 p50 | 0.8.5 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.58–16.59 | 17.96–18.03 | 16.56–16.60 | 17.95–18.07 |
+| LaTeX edit | 1000 per run, 2 runs | 16.44–16.50 | 17.86–18.02 | 16.48–16.51 | 17.78–17.85 |
+| Tab switch | 480 | 14.4 | 17.2 | 13.9 | 16.1 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 139.0–140.2 | 148.6–149.6 | 137.8–139.5 | 145.6–149.2 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 138.9–139.5 | 147.9–151.8 | 140.4–140.5 | 150.7–155.2 |
+
+For launch, over 20 pairs, the median of the paired differences was 0.9 ms to the first frame and -0.1 ms to the first edit. The four runs of tab switches had a p95 of 15.6 to 18.0 ms with 0.8.6 and of 15.6 to 18.3 ms with 0.8.5, so the difference in the table is within that between runs.
+
+All suites and the Wayland tests passed on that binary. In the first run a test of terminal suggestions failed, since it expected no terminal after a restart; it was corrected, and all terminal tests ran again. An AddressSanitizer build ran the unit tests and those of prompts, terminals, messages and saved projects without memory errors.

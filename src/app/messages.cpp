@@ -89,7 +89,12 @@ void Window::ensure_messages_panel() {
         return true;
     }), this);
     gtk_box_pack_start(GTK_BOX(notes_box), e.widget, true, true, 0);
-    gtk_stack_add_named(GTK_STACK(panel_stack), notes_box, "messages");
+    gtk_paned_pack2(GTK_PANED(panel_split), notes_box, true, true);
+    if (trace) g_signal_connect(notes_box, "size-allocate", callback([](GtkWidget *box, GdkRectangle *a, Window *w) {
+        int x = 0;
+        gtk_widget_translate_coordinates(box, w->panel_split, 0, 0, &x, nullptr);
+        std::fprintf(stderr, "messages at x=%d width=%d of %d\n", x, a->width, gtk_widget_get_allocated_width(w->panel_split));
+    }), this);
 }
 
 void Window::fill_messages() {

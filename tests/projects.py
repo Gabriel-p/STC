@@ -177,6 +177,117 @@ def save_and_reopen(v, home):
     print("save_and_reopen: folders, panes, tabs, caret and unsaved text")
 
 
+def terminals(v, home):
+    """The terminals of a project come back with it: folders, names, the one in front, and whether they show."""
+    configure(home)
+    v.env["SHELL"] = "/bin/bash"
+    (home / ".bashrc").write_text("PS1='$ '\n")
+    (home / ".hushlogin").touch()
+    paper = make(home, "paper", {"main.py": "a = 1\n", "src/tools.py": "t = 1\n"})
+    file = paper / "paper.project.stc"
+    shells = lambda app: re.findall(r"terminal started pid=\d+ folder=(.*)", app.text())
+
+    def section():
+        return file.read_text().partition("[terminals]\n")[2].partition("\n\n")[0]
+
+    def quits(app):
+        v.key(CTRL, "1")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+        assert "CRITICAL" not in app.text(), app.text()[-1500:]
+
+    with start(v, home, [paper, paper / "main.py"], "main.py (paper)", fresh=True) as app:
+        app.wait("load main.py")
+        save_as(v, app, paper / "paper")
+        app.wait("message Saved as")
+        focus(v, "main.py (paper) - STC")
+        assert "[terminals]" not in file.read_text()
+        v.key(CTRL, "t")
+        app.wait("terminal started")
+        command(v, "terminal change name")
+        app.wait("prompt Change Name")
+        sleep(0.3)
+        type_text(v, "my tests\n")
+        app.wait("terminal name my tests")
+        command(v, "new terminal")
+        app.wait("terminal started", count=2)
+        sleep(0.3)
+        type_text(v, "cd src\n")
+        app.wait("terminal name src")
+        command(v, "new terminal")
+        app.wait("terminal started", count=3)
+        sleep(0.3)
+        type_text(v, "cd /usr/share\n")
+        app.wait("terminal name share")
+        # Kept in the file a moment later, not only when it closes.
+        wait_for(lambda: "folders=.;src;/usr/share;" in section(), section, 8)
+        assert "names=my tests;;;" in section() and "active=2" in section() and "shown=true" in section(), section()
+        quits(app)
+    kept = section()
+
+    # They are there again, without the keyboard, and only the shell in front runs.
+    with start(v, home, [file], "main.py (paper) - STC", name="again") as app:
+        app.wait("terminals back count=3 front=2")
+        app.wait("terminal started")
+        app.wait("start guard cleared")
+        assert "libvte" in Path(f"/proc/{app.process.pid}/maps").read_text()
+        assert app.text().index("frame ") < app.text().index("terminals back"), "before the first frame"
+        sleep(0.4)
+        type_text(v, "3")
+        assert app.clipboard() == b"3a = 1\n", app.clipboard()
+        v.key(CTRL, "z")
+        assert shells(app) == ["/usr/share"], shells(app)
+        assert section() == kept, section()
+        # The end of the shell in front starts the one that comes there.
+        v.key(CTRL, "t")
+        app.wait("panel hidden")
+        v.key(CTRL, "t")
+        sleep(0.3)
+        v.key(CTRL, "d")
+        app.wait("terminal closed count=2")
+        app.wait("terminal started", count=2)
+        assert shells(app)[1] == str(paper / "src"), shells(app)
+        v.key(CTRL, "t")
+        app.wait("panel hidden", count=2)
+        quits(app)
+    assert "folders=.;src;\n" in section() and "shown=false" in section(), section()
+
+    # Hidden ones wait, and cost nothing before they are asked for. One folder went meanwhile.
+    (paper / "src").rename(paper / "code")
+    with start(v, home, [file], "main.py (paper) - STC", name="hidden") as app:
+        app.wait("start guard cleared")
+        sleep(0.5)
+        assert "terminals back" not in app.text()
+        assert "libvte" not in Path(f"/proc/{app.process.pid}/maps").read_text()
+        type_text(v, "5")
+        sleep(2.5)
+        assert "folders=.;src;\n" in section(), section()
+        v.key(CTRL, "z")
+        v.key(CTRL, "t")
+        app.wait("terminals back count=2 front=1")
+        app.wait("terminal started")
+        assert shells(app) == [str(paper)], shells(app)
+        command(v, "terminal close all tabs")
+        app.wait("terminal closed count=0 all=2")
+        quits(app)
+    assert "[terminals]" not in file.read_text()
+
+    # A window without a project keeps its own.
+    with start(v, home, ["--no-project"], "untitled - STC", name="plain") as app:
+        app.wait("start guard cleared")
+        v.key(CTRL, "t")
+        app.wait("terminal started")
+        sleep(0.3)
+        type_text(v, "cd /usr\n")
+        app.wait("terminal name usr")
+        quits(app)
+    with start(v, home, ["--no-project"], "untitled - STC", name="plain2") as app:
+        app.wait("terminal started")
+        assert shells(app) == ["/usr"], shells(app)
+        quits(app)
+    print("terminals: folders, names, the one in front and whether they show; shells start when seen")
+
+
 def side_by_side(v, home):
     configure(home)
     one = make(home, "one", {"a.py": "one = 1\n", "x.py": "x = 1\n"})
@@ -689,7 +800,7 @@ def opened_last(v, home):
     print("opened_last: after closing and a crash, not once closed or replaced, and told when it is gone")
 
 
-TESTS = [opened_last, new_project, other_ways_in, save_and_reopen, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
+TESTS = [opened_last, new_project, other_ways_in, save_and_reopen, terminals, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
 
 
 def run():

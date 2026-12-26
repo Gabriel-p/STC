@@ -2,6 +2,14 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.6-alpha · 26 December 2026
+
+- Ctrl+C in a tab that runs Python interrupts it when nothing is selected, as in a terminal. With text selected it still copies. The menu entry is now "Interrupt (Ctrl+C)".
+- The menu of a terminal's tab has "Change Name…", for a name that stays instead of the folder and program, and "Close All Tabs", which asks once if programs still run.
+- Terminals come back with their project, or with the last session of the plain window: their tabs, folders and names, and whether they were shown. Their programs and output do not. A shell starts when its tab is first in front, so opening a project does not wait for them.
+- The messages open at the right of the terminal, in half of its space. Without a terminal they have all of it, as before.
+- Keys typed at the very moment a hidden terminal was shown could be lost.
+
 ## 0.8.5-alpha · 26 December 2026
 
 - A search shows its matches as Sublime Text does: the one it is at is filled in yellow with dark letters, and the others have a line in teal around them.

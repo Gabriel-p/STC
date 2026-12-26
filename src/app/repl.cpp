@@ -376,6 +376,11 @@ bool Window::repl_key(guint key, unsigned mods) {
         if (!control) return false;
         repl_clear();
         return true;
+    case GDK_KEY_c:
+        // As in a terminal, but a selection is copied.
+        if (!control || has_selection(e) || !r.process.running()) return false;
+        python_interrupt();
+        return true;
     }
     return false;
 }

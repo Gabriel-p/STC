@@ -106,10 +106,14 @@ void Window::Terminal::find_folder() {
 }
 
 void Window::Terminal::rename() {
+    const fs::path before = folder;
     find_folder();
+    if (folder != before) win->schedule_session();
     std::string text = folder == fs::path(g_get_home_dir()) ? "~" : folder.filename().empty() ? folder.string() : folder.filename().string();
     if (const std::string program = running(); !program.empty()) text += " · " + program;
-    gtk_widget_set_tooltip_text(tab, home_path(folder).c_str());
+    // A chosen name takes the place of both, which the tooltip then says.
+    gtk_widget_set_tooltip_text(tab, (home_path(folder) + (given.empty() ? "" : "\n" + text)).c_str());
+    if (!given.empty()) text = given;
     if (text == name) return;
     name = text;
     gtk_label_set_text(GTK_LABEL(label), text.c_str());
@@ -177,7 +181,7 @@ void Window::ensure_terminal_panel() {
     terminal_pages = gtk_stack_new();
     gtk_box_pack_start(GTK_BOX(below), terminal_pages, true, true, 0);
     gtk_box_pack_start(GTK_BOX(terminal_box), below, true, true, 0);
-    gtk_stack_add_named(GTK_STACK(panel_stack), terminal_box, "terminal");
+    gtk_paned_pack1(GTK_PANED(panel_split), terminal_box, true, true);
     place_terminal_tabs();
 }
 
@@ -261,14 +265,13 @@ void Window::style_terminals() {
     for (auto &t : terminals) style_terminal(*t);
 }
 
-void Window::new_terminal(const fs::path &folder) {
-    if (!vte()) return message("The terminal needs the library VTE: sudo apt install libvte-2.91-0");
-    const gint64 began = g_get_monotonic_time();
+Window::Terminal &Window::add_terminal(const fs::path &folder, const std::string &given) {
     ensure_terminal_panel();
     terminals.push_back(std::unique_ptr<Terminal, TerminalDelete>(new Terminal));
     Terminal &t = *terminals.back();
     t.win = this;
     t.folder = folder;
+    t.given = given;
     t.view = vte()->create();
     vte()->keep_lines(t.view, kKeptLines);
     vte()->bell(t.view, false);
@@ -328,7 +331,16 @@ void Window::new_terminal(const fs::path &folder) {
         t->win->terminal_menu(t, ev, false);
         return true;
     }), &t);
+    return t;
+}
 
+void Window::start_shell(Terminal &t) {
+    if (std::exchange(t.started, true)) return;
+    std::error_code ec;
+    if (!fs::is_directory(t.folder, ec)) {  // Of one from the last session.
+        t.folder = terminal_folder();
+        t.rename();
+    }
     // $SHELL, or that of the account.
     std::string program = g_getenv("SHELL") ? g_getenv("SHELL") : "";
     if (!is_executable(program)) {
@@ -338,7 +350,7 @@ void Window::new_terminal(const fs::path &folder) {
     }
     char *argv[] = {program.data(), nullptr};
     // The answer may come after the terminal was closed, and then without a widget.
-    vte()->spawn(t.view, 0, folder.c_str(), argv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, -1, nullptr,
+    vte()->spawn(t.view, 0, t.folder.c_str(), argv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, -1, nullptr,
                  [](GtkWidget *view, GPid pid, GError *error, gpointer data) {
                      if (!view) return;
                      auto *w = static_cast<Window *>(data);
@@ -355,6 +367,13 @@ void Window::new_terminal(const fs::path &folder) {
                          return;
                      }
                  }, this);
+}
+
+void Window::new_terminal(const fs::path &folder) {
+    if (!vte()) return message("The terminal needs the library VTE: sudo apt install libvte-2.91-0");
+    const gint64 began = g_get_monotonic_time();
+    bring_terminals();
+    Terminal &t = add_terminal(folder);
     show_panel(terminal_box, true);
     select_terminal(&t);
     if (trace) std::fprintf(stderr, "terminal opened count=%zu us=%ld\n", terminals.size(), long(g_get_monotonic_time() - began));
@@ -371,7 +390,11 @@ void Window::select_terminal(Terminal *t) {
         gtk_style_context_add_class(context, "on");
     }
     gtk_stack_set_visible_child(GTK_STACK(terminal_pages), t->page);
+    start_shell(*t);
+    // A panel that was hidden is laid out later. The keys typed until then would be lost.
+    gtk_widget_realize(t->view);
     gtk_widget_grab_focus(t->view);
+    schedule_session();
 }
 
 void Window::close_terminal(Terminal *t, bool ask_first) {
@@ -387,14 +410,8 @@ void Window::close_terminal(Terminal *t, bool ask_first) {
     const size_t at = static_cast<size_t>(it - terminals.begin());
     terminals.erase(it);
     if (trace) std::fprintf(stderr, "terminal closed count=%zu\n", terminals.size());
-    if (terminals.empty()) {
-        terminal_at = 0;
-        // Its own focus goes to the text. One that is elsewhere stays.
-        GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
-        show_panel(terminal_box, false);
-        if (focused && !had) gtk_widget_grab_focus(focused);
-        return;
-    }
+    schedule_session();
+    if (terminals.empty()) return last_terminal_closed(had);
     if (terminal_at > at || terminal_at >= terminals.size()) --terminal_at;
     if (!front) return;
     GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
@@ -402,9 +419,91 @@ void Window::close_terminal(Terminal *t, bool ask_first) {
     if (focused && !had) gtk_widget_grab_focus(focused);
 }
 
+// Its own focus goes to the text. One that is elsewhere stays.
+void Window::last_terminal_closed(bool had_focus) {
+    terminal_at = 0;
+    GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(window));
+    show_panel(terminal_box, false);
+    if (focused && !had_focus) gtk_widget_grab_focus(focused);
+}
+
+void Window::close_terminals() {
+    if (terminals.empty() && kept_terminals.empty()) return message("No terminal is open.");
+    int count = 0;
+    if (const std::string programs = terminal_programs(count);
+        count && !confirm("Close all terminals?", programs + (count > 1 ? " are" : " is") + " still running in them and will be stopped.", "Close _All"))
+        return;
+    const bool had = terminal_focused() != nullptr;
+    kept_terminals.clear();
+    const auto gone = std::exchange(terminals, {});
+    if (trace) std::fprintf(stderr, "terminal closed count=0 all=%zu\n", gone.size());
+    schedule_session();
+    last_terminal_closed(had);
+}
+
+void Window::name_terminal(Terminal *t) {
+    const auto name = ask_text("Change Name", "Name of the terminal, or nothing for its folder and program:", t->given.empty() ? t->name : t->given);
+    // It may have ended by itself meanwhile.
+    if (!name || std::none_of(terminals.begin(), terminals.end(), [t](const auto &each) { return each.get() == t; })) return;
+    const size_t from = name->find_first_not_of(" \t"), to = name->find_last_not_of(" \t");
+    const std::string given = from == std::string::npos ? "" : name->substr(from, to - from + 1);
+    if (t->given.empty() && given == t->name) return;  // Accepted as it was: it goes on following the folder.
+    t->given = given;
+    t->rename();
+    schedule_session();
+}
+
+// ── From one session to the next ────────────────────────────────────────
+
+// Folders and names, not what ran in them.
+std::vector<Window::KeptTerminal> Window::terminals_to_keep(size_t &front, bool &shown) {
+    if (!kept_terminals.empty()) {
+        front = kept_front;
+        shown = kept_shown;
+        return kept_terminals;
+    }
+    std::vector<KeptTerminal> out;
+    for (auto &t : terminals) {
+        t->find_folder();
+        out.push_back({t->folder, t->given});
+    }
+    front = terminal_at;
+    shown = panel_showing(terminal_box);
+    return out;
+}
+
+// Their tabs come at once. Each shell starts when its tab is first in front.
+void Window::bring_terminals() {
+    if (kept_terminals.empty() || !vte()) return;
+    const auto kept = std::exchange(kept_terminals, {});
+    for (const KeptTerminal &one : kept) add_terminal(one.folder, one.given);
+    terminal_at = std::min(kept_front, terminals.size() - 1);
+    if (trace) std::fprintf(stderr, "terminals back count=%zu front=%zu\n", terminals.size(), terminal_at);
+}
+
+// If they were open when the window closed, they are again, after its first
+// frame: loading VTE must not delay that.
+void Window::bring_terminals_soon() {
+    if (kept_terminals.empty() || !kept_shown) return;
+    kept_timer = g_timeout_add_full(G_PRIORITY_LOW, 30, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        if (!w->first_paint || w->typing_recently()) return G_SOURCE_CONTINUE;
+        w->kept_timer = 0;
+        w->bring_terminals();
+        if (w->terminals.empty() || w->panel_showing(w->terminal_box)) return G_SOURCE_REMOVE;
+        // The keyboard stays in the text.
+        GtkWidget *had = gtk_window_get_focus(GTK_WINDOW(w->window));
+        w->show_panel(w->terminal_box, true);
+        w->select_terminal(w->terminals[w->terminal_at].get());
+        gtk_widget_grab_focus(had ? had : w->current().view->edit.widget);
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
 // Shows them and goes there, or hides them, wherever the focus is.
 void Window::show_terminal() {
     if (panel_showing(terminal_box)) return show_panel(terminal_box, false);
+    bring_terminals();
     if (terminals.empty()) return new_terminal(terminal_folder());
     show_panel(terminal_box, true);
     select_terminal(terminals[terminal_at].get());
@@ -414,8 +513,9 @@ void Window::show_terminal() {
 void Window::open_terminal(const fs::path &folder) {
     std::error_code ec;
     if (!fs::is_directory(folder, ec)) return message(home_path(folder) + " is not there.");
+    bring_terminals();
     for (auto &t : terminals) {
-        if (!t->pid || !t->running().empty()) continue;
+        if ((t->started && !t->pid) || !t->running().empty()) continue;
         t->rename();
         if (!fs::equivalent(t->folder, folder, ec)) continue;
         show_panel(terminal_box, true);
@@ -424,14 +524,19 @@ void Window::open_terminal(const fs::path &folder) {
     new_terminal(folder);
 }
 
-// What runs in the terminals would end with the window.
-bool Window::leave_terminals() {
+std::string Window::terminal_programs(int &count) const {
     std::string programs;
-    int count = 0;
     for (auto &t : terminals)
         if (const std::string one = t->running(); !one.empty()) {
             programs += (count++ ? ", “" : "“") + one + "”";
         }
+    return programs;
+}
+
+// What runs in the terminals would end with the window.
+bool Window::leave_terminals() {
+    int count = 0;
+    const std::string programs = terminal_programs(count);
     if (!count) return true;
     return ask("Programs still run in the terminal", programs + " will be stopped if you quit.",
                {{"_Cancel", 0}, {"_Quit Anyway", 1}}, 0) == 1;
@@ -490,9 +595,11 @@ void Window::terminal_menu(Terminal *t, GdkEventButton *event, bool bar) {
         g_signal_connect(item, "activate", callback([](GtkMenuItem *item, Window *w) {
             const std::string_view id = static_cast<const char *>(g_object_get_data(G_OBJECT(item), "do"));
             if (id == "fresh") return w->new_terminal(w->terminal_folder());
+            if (id == "close all") return w->close_terminals();
             Terminal *t = w->terminal_shown();
             if (!t) return;
             if (id == "new") w->new_terminal(t->folder);
+            else if (id == "name") w->name_terminal(t);
             else if (id == "close") w->close_terminal(t, true);
             else gtk_widget_grab_focus(t->view), w->terminal_edit(id.data());
         }), this);
@@ -507,11 +614,13 @@ void Window::terminal_menu(Terminal *t, GdkEventButton *event, bool bar) {
     }
     if (t) {
         add("Duplicate", "new");
+        if (bar) add("Change Name…", "name");
         add("Close Terminal", "close");
     } else {
         add("New Terminal", "fresh");
     }
     if (bar) {
+        add("Close All Tabs", "close all");
         rule();
         auto *stack = gtk_check_menu_item_new_with_label("Stack Tabs Vertically");
         gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(stack), settings.terminal_vertical);
