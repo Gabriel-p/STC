@@ -135,8 +135,10 @@ void Window::apply_new_settings() {
     if (before.type_checker != now.type_checker || before.ruff != now.ruff || before.venv_tools != now.venv_tools ||
         before.ty_command != now.ty_command || before.ruff_command != now.ruff_command ||
         before.pyright_command != now.pyright_command || before.python_venv_path != now.python_venv_path)
-        for (auto &w : workspaces) restart_python_servers(*w);
+        for (auto &w : workspaces)
+            if (w->general.empty()) restart_python_servers(*w);
     apply_settings();
+    if (all.servers != settings.servers) retrack_servers();
 }
 
 bool Window::has_setting(const std::string &section, const std::string &key) const {
@@ -148,6 +150,10 @@ bool Window::has_setting(const std::string &section, const std::string &key) con
 
 // Writes one setting that was chosen in a list. The rest of the file stays as it is.
 bool Window::change_setting(const std::string &section, const std::string &key, const std::string &value) {
+    return change_settings({{section, key, value}});
+}
+
+bool Window::change_settings(const std::vector<std::array<std::string, 3>> &all) {
     if (const BufferPtr b = find_buffer(settings_path()); b && (b->dirty || b->saving)) {
         message("settings-user.ini has unsaved changes. Save or undo them first.");
         return false;
@@ -156,7 +162,8 @@ bool Window::change_setting(const std::string &section, const std::string &key, 
     fs::create_directories(config_dir, ec);
     std::string text;
     if (!read_file(settings_path(), text)) text = Settings::user_text();
-    if (const std::string error = write_file(settings_path(), Settings::with_value(text, section, key, value)); !error.empty()) {
+    for (const auto &[section, key, value] : all) text = Settings::with_value(text, section, key, value);
+    if (const std::string error = write_file(settings_path(), text); !error.empty()) {
         message("settings-user.ini could not be written: " + error);
         return false;
     }

@@ -504,6 +504,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
             schedule_changes(false);
             schedule_branch(true);
             latex_saved(b.get());
+            server_saved(b.get());
             update_tabs(b.get());
             title();
             refresh();

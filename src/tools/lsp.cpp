@@ -67,6 +67,8 @@ json::Value client_capabilities() {
         kinds.push(k);
     Value symbol_kinds = Value::array();
     for (int i = 1; i <= 26; ++i) symbol_kinds.push(i);
+    Value item_kinds = Value::array();  // Without them a server may call everything text.
+    for (int i = 1; i <= 25; ++i) item_kinds.push(i);
     Value formats = Value::array();
     formats.push("plaintext");
     formats.push("markdown");
@@ -95,6 +97,7 @@ json::Value client_capabilities() {
                     {"documentationFormat", formats},
                     {"labelDetailsSupport", true},
                 })},
+                {"completionItemKind", Value::object({{"valueSet", item_kinds}})},
                 {"contextSupport", true},
             })},
             {"hover", Value::object({{"contentFormat", rich}})},
@@ -206,6 +209,7 @@ void LspClient::stop() {
     }
     if (pipe) {
         note("Stopped.");
+        if (tracing) std::fprintf(stderr, "lsp %s stopped\n", spec.name.c_str());
         pipe->on_exit = nullptr;
         if (state_ == State::Ready) retire_gently(std::move(pipe), next_id++);
         else retire(std::move(pipe));

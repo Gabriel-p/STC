@@ -41,7 +41,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.config/stc/themes/` | Starting STC, and you | The [themes](#themes), a file each: those of STC and your own |
 | `~/.config/stc/dictionary.txt` | STC up to 0.7.8 | Words you added then, one per line. They still count; new ones go to `added_words` in the settings. |
 | `~/.config/stc/dictionaries/` | "Spelling: Add Dictionary…", or you | Your own [spelling dictionaries](#spelling), a `.dic` and an `.aff` file each |
-| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, terminals, recent files and folders, and whether the side bar, its side, its hidden files and the minimap of each tab are shown |
+| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, terminals, the size of the panel with them, recent files and folders, and whether the side bar, its side, its hidden files and the minimap of each tab are shown |
 | `NAME.project.stc`, where you save it | Changes in a project's window, and closing it | The same for one [project](GUIDE.md#projects), except the recent folders. It can be edited by hand while the project is closed; `format=1` and `folder=.` under `[project]` are enough for a new one. |
 | `~/.local/state/stc/projects/ID/` | Projects | What a project has on this computer only: its unsaved text in `recovery/`, where its file was last, and `open` while it is. ID is the `id` in the file. |
 | `~/.local/state/stc/last-project` | A project's window | The project that the next start without files opens again |
@@ -161,6 +161,31 @@ font_size=13
 | `allow_newlines_in_fields` | `false` | A field in double quotes may go on in the next line, as RFC 4180 allows. |
 | `show_hover` | `true` | Name the field under the pointer. |
 | `ruler` | `0` | Tables take no ruler and no trimming of trailing white space from `[editor]`, only from `[CSV]`. |
+
+### Language servers
+
+A section called `[server NAME]` has STC run a [language server](GUIDE.md#language-servers) for some kinds of files. There are none until you add them, by hand or with "Set Up Language Servers…". This one is for LaTeX:
+
+```ini
+[server texlab]
+command=texlab
+files=.tex;.bib;.sty;.cls
+settings={"texlab": {"chktex": {"onOpenAndSave": true}}}
+```
+
+NAME is yours to choose and is what STC shows. Only `command` and `files` are needed:
+
+| Setting | Meaning |
+| --- | --- |
+| `command` | The program and its arguments, with quotes as in a shell. A program without a path is looked for on `PATH` and in `~/.local/bin`, `~/.cargo/bin` and `~/go/bin`. It must speak LSP over its standard input and output. |
+| `files` | The endings of its files, separated by `;`, or whole names such as `Makefile`. Python files cannot be here: their servers are in `[Python]`. |
+| `language` | What the server calls these files (`languageId`). STC knows the usual ones; for others it sends the ending without its dot. |
+| `root_files` | Names separated by `;`. The server's folder is the nearest one, from the file's upwards, that has one of them. Without this, or if none is found, it is the project folder, a folder with `.git`, or that of the file. |
+| `auto_complete` | `false` leaves the list of names to Ctrl+Space. In LaTeX files, `auto_complete` of `[LaTeX]` counts too. |
+| `settings` | The server's own settings: JSON in one line, with the names its manual gives. |
+| `init_options` | The same, for servers that want them when they start (`initializationOptions`). |
+
+A file uses the first two sections that list it. Both add problems and corrections, and the first that can answers the rest. A change takes effect when you save the settings. A project cannot name a server: only your own settings do.
 
 ## The window
 
@@ -455,18 +480,19 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `run_cell_advance` | Python: Run Cell and Go to Next | `shift+f9` |
 | `show_hover` | Show Type and Documentation, or Preview | `ctrl+k ctrl+i` |
 | `goto_definition` | Go to Definition | `f12` |
-| `find_references` | Python: Find References | `shift+f12` |
+| `find_references` | Find References | `shift+f12` |
 | `show_problems` | Show Problems in File | `f8` |
 | `next_problem` | Next Problem in File | `shift+f8` |
 | `previous_problem` | Previous Problem in File |  |
 | `quick_fix` | Quick Fix or Spelling Suggestions | `ctrl+.` |
 | `organize_imports` | Python: Organize Imports |  |
-| `format_file` | Python: Format File | `ctrl+k ctrl+f` |
+| `format_file` | Format File | `ctrl+k ctrl+f` |
 | `select_interpreter` | Python: Select Interpreter |  |
 | `choose_type_checker` | Python: Choose Type Checker |  |
 | `install_python_tools` | Python: Install ty and Ruff… |  |
-| `restart_language_servers` | Python: Restart Language Servers |  |
-| `language_server_log` | Python: Show Language Server Log |  |
+| `restart_language_servers` | Restart Language Servers |  |
+| `language_server_log` | Show Language Server Log |  |
+| `set_up_servers` | Set Up Language Servers… |  |
 | `csv_separator` | CSV: Choose Separator… |  |
 | `csv_selected_separator` | CSV: Use Selected Text as Separator |  |
 | `csv_align` | CSV: Align Columns |  |

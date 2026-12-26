@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 
@@ -989,7 +990,30 @@ void Window::ensure_panel() {
     panel_split = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_widget_show(panel_split);
     gtk_stack_add_named(GTK_STACK(panel_stack), panel_split, "split");
+    for (GtkWidget *each : {panel_stack, panel_split})
+        g_signal_connect(each, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Window *w) { w->measure_panel(); }), this);
     gtk_paned_pack2(GTK_PANED(body_paned), panel_stack, false, true);
+}
+
+// Follows the dividers as they are dragged, for the session.
+void Window::measure_panel() {
+    if (closed || !gtk_widget_get_visible(panel_stack)) return;
+    const int height = gtk_widget_get_allocated_height(body_paned) - gtk_paned_get_position(GTK_PANED(body_paned));
+    const int width = gtk_widget_get_allocated_width(panel_split), at = gtk_paned_get_position(GTK_PANED(panel_split));
+    bool changed = false, wider = false;
+    if (panel_placed && height > 60 && height != panel_height) {
+        panel_height = height;
+        changed = true;
+    }
+    if (width > 100 && panel_showing(terminal_box) && panel_showing(notes_box)) {
+        wider = std::exchange(split_width, width) != width;
+        if (const double part = double(at) / width; std::abs(part - messages_at) * width >= 1) {
+            messages_at = part;
+            changed = true;
+        }
+    }
+    if (changed) schedule_session();
+    if (trace && (changed || wider)) std::fprintf(stderr, "panel height=%d split=%d of %d\n", panel_height, at, width);
 }
 
 bool Window::panel_showing(GtkWidget *child) const {
@@ -1010,7 +1034,7 @@ void Window::show_panel(GtkWidget *child, bool visible) {
         if (trace) std::fprintf(stderr, "panel hidden\n");
         gtk_widget_queue_draw(terminal_button);
         if (!stays) gtk_widget_grab_focus(current().view->edit.widget);
-        if (child == terminal_box) schedule_session();
+        if (other || child == terminal_box) schedule_session();
         return;
     }
     // What was open before a build took the place does not come back with this.
@@ -1018,15 +1042,20 @@ void Window::show_panel(GtkWidget *child, bool visible) {
     gtk_widget_show_all(child);
     gtk_stack_set_visible_child(GTK_STACK(panel_stack), gtk_widget_get_parent(child) == panel_split ? panel_split : child);
     gtk_widget_show(panel_stack);
-    if (beside && !was) gtk_paned_set_position(GTK_PANED(panel_split), gtk_widget_get_allocated_width(panel_split) / 2);
+    // GTK scales a position from the width it last had with both to the one it has now.
+    if (beside && !was) {
+        const int width = split_width ? split_width : gtk_widget_get_allocated_width(body_paned);
+        gtk_paned_set_position(GTK_PANED(panel_split), static_cast<int>(std::lround(width * std::clamp(messages_at, 0.1, 0.9))));
+    }
     if (trace) std::fprintf(stderr, "panel shown\n");
     gtk_widget_queue_draw(terminal_button);
-    if (child == terminal_box && !was) schedule_session();
+    if ((other || child == terminal_box) && !was) schedule_session();
     GtkAllocation a;
     gtk_widget_get_allocation(body_paned, &a);
     const int height = a.height > 100 ? a.height : 600;
-    if (gtk_paned_get_position(GTK_PANED(body_paned)) <= 0 || gtk_paned_get_position(GTK_PANED(body_paned)) >= height - 40)
-        gtk_paned_set_position(GTK_PANED(body_paned), height * 62 / 100);
+    const int at = gtk_paned_get_position(GTK_PANED(body_paned));
+    if (std::exchange(panel_placed, true) && at > 0 && at < height - 40) return;
+    gtk_paned_set_position(GTK_PANED(body_paned), panel_height ? std::clamp(height - panel_height, height / 10, height - 60) : height * 62 / 100);
 }
 
 // The look of the text in the panel: that of code, without numbers.
@@ -1661,6 +1690,7 @@ void Window::latex_goto_definition() {
     std::string command;
     const std::string key = key_at(e, e.send(SCI_GETCURRENTPOS), command);
     if (key.empty() || (!cite_command(command) && !ref_command(command))) {
+        if (server_for(b, "definitionProvider")) return goto_definition();
         message("Put the caret on a key in \\ref{…} or \\cite{…}.");
         return;
     }
@@ -1672,6 +1702,7 @@ void Window::latex_goto_definition() {
                     open_path(file, static_cast<sptr_t>(entry.line) + 1, 1);
                     return;
                 }
+            if (server_for(active_buffer(), "definitionProvider")) return goto_definition();
             message("No bibliography entry " + key + ".");
         } else {
             for (const auto &[label, file] : index.labels)
@@ -1679,6 +1710,7 @@ void Window::latex_goto_definition() {
                     open_path(file, static_cast<sptr_t>(label.line) + 1, 1);
                     return;
                 }
+            if (server_for(active_buffer(), "definitionProvider")) return goto_definition();
             message("No \\label{" + key + "}.");
         }
     });
@@ -1698,10 +1730,11 @@ void Window::latex_char_added(Group &g, int ch) {
             return;
         }
     }
-    if (ch != '{' && ch != ',') return;
+    // STC's own lists come first. A server has those of other commands.
+    if (ch != '{' && ch != ',') return server_char_added(g, ch);
     const ArgContext c = arg_context(e, e.send(SCI_GETCURRENTPOS));
     if (c.open < 0) return;
-    if (!cite_command(c.command) && !ref_command(c.command) && c.command != "begin" && c.command != "end") return;
+    if (!cite_command(c.command) && !ref_command(c.command) && c.command != "begin" && c.command != "end") return server_char_added(g, ch);
     if (ch == ',' && (c.command == "begin" || c.command == "end")) return;
     // After this keystroke's frame.
     if (completion_timer) g_source_remove(completion_timer);
@@ -1711,6 +1744,13 @@ void Window::latex_char_added(Group &g, int ch) {
         w->latex_complete(false);
         return G_SOURCE_REMOVE;
     }, this);
+}
+
+bool Window::latex_asks_server(Editor &e, sptr_t pos) {
+    sptr_t word = pos;
+    while (word > 0 && g_ascii_isalpha(static_cast<char>(e.send(SCI_GETCHARAT, word - 1)))) --word;
+    if (word > 0 && word < pos && e.send(SCI_GETCHARAT, word - 1) == '\\') return true;
+    return arg_context(e, pos).open >= 0;
 }
 
 void Window::latex_complete(bool asked) {
@@ -1727,6 +1767,7 @@ void Window::latex_complete(bool asked) {
     sptr_t word = pos;
     while (word > 0 && g_ascii_isalpha(static_cast<char>(e.send(SCI_GETCHARAT, word - 1)))) --word;
     const ArgContext c = arg_context(e, pos);
+    const bool more = server_for(b, "completionProvider") != nullptr;  // What STC does not know, a server may.
     auto finish = [&](const char *empty) {
         completion_items = std::move(items);
         completion_native = true;
@@ -1735,7 +1776,9 @@ void Window::latex_complete(bool asked) {
         completion_start = start;
         if (trace) std::fprintf(stderr, "completion items=%zu us=%ld\n", completion_items.size(),
                                 long(g_get_monotonic_time() - asked_at));
+        completion_incomplete = false;
         completion_typed(g);
+        if (completion_shown.empty() && more) return server_complete(asked);
         if (asked && completion_shown.empty()) message(empty);
     };
     if (word > 0 && e.send(SCI_GETCHARAT, word - 1) == '\\' && (c.open < 0 || word > c.open)) {
@@ -1745,6 +1788,7 @@ void Window::latex_complete(bool asked) {
         return;
     }
     if (c.open < 0) {
+        if (more) return server_complete(asked);
         if (asked) message("Completion works after \\ and inside \\cite{…}, \\ref{…} and \\begin{…}.");
         return;
     }
@@ -1783,6 +1827,7 @@ void Window::latex_complete(bool asked) {
         return;
     }
     if (!cite_command(c.command) && !ref_command(c.command)) {
+        if (more) return server_complete(asked);
         if (asked) message("No completions for \\" + c.command + ".");
         return;
     }
@@ -1814,6 +1859,7 @@ void Window::latex_complete(bool asked) {
         }
     });
     if (!rooted) {
+        if (more) return server_complete(asked);
         if (asked) {
             LatexLookup found = latex_lookup(b->path);
             message(!found.options.empty() ? "Several documents include this file: use LaTeX: Set Main Document."

@@ -418,7 +418,8 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     gtk_widget_set_no_show_all(python_label, true);
     gtk_box_pack_start(GTK_BOX(bottom), python_label, false, false, 0);
     g_signal_connect(python_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
-        w->choose_interpreter();
+        if (general(w->current().shown)) w->server_menu();
+        else w->choose_interpreter();
         return true;
     }), this);
     latex_label = gtk_event_box_new();
@@ -1695,8 +1696,10 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
                     return G_SOURCE_REMOVE;
                 }, this);
             }
-        } else if (g.shown && g.shown->lang == Language::LaTeX && settings.latex.auto_complete) {
-            latex_char_added(g, n->ch);
+        } else if (g.shown && g.shown->lang == Language::LaTeX) {
+            if (settings.latex.auto_complete) latex_char_added(g, n->ch);
+        } else if (general(g.shown)) {
+            server_char_added(g, n->ch);
         }
         break;
     case SCN_AUTOCSELECTION:
@@ -1722,6 +1725,14 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
                 view.edit.send(SCI_CALLTIPSHOW, n->position, tip);
                 if (trace) std::fprintf(stderr, "hover tip %s\n", tip.c_str());
             }
+        } else if (n->position >= 0 && general(g.shown)) {
+            // Problems first, then a formula or figure, then what the server knows.
+            const auto &all = g.shown->diagnostics;
+            const bool problem = std::any_of(all.begin(), all.end(), [&](const Diagnostic &d) {
+                return n->position >= d.start && n->position <= std::max(d.end, d.start + 1);
+            });
+            if (gtk_window_has_toplevel_focus(GTK_WINDOW(window)) && (problem || !show_preview(g, n->position, true)))
+                show_hover(g, n->position, true);
         } else if (n->position >= 0 && g.shown) {
             // Build problems in LaTeX and BibTeX files.
             bool told = false;
@@ -1906,8 +1917,8 @@ bool Window::key(GdkEventKey *event) {
     default:
         if (focused && focused == current().view->edit.widget && !(mods & ~GDK_SHIFT_MASK)) {
             if (event->keyval == GDK_KEY_BackSpace) return !mods && erase_pair();
-            if (const guint32 ch = gdk_keyval_to_unicode(event->keyval); (ch == '(' || ch == ',') && settings.python.show_signatures &&
-                current().shown && current().shown->workspace) {
+            if (const guint32 ch = gdk_keyval_to_unicode(event->keyval); (ch == '(' || ch == ',') && current().shown && current().shown->workspace &&
+                (settings.python.show_signatures || general(current().shown))) {
                 signature_refused = -1;
                 signature_soon(15);
             }

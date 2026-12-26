@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/settings.hpp"
 #include "tools/lsp.hpp"
 
 #include <Scintilla.h>
@@ -50,10 +51,12 @@ struct Diagnostic {
 };
 
 // Language servers for one root folder. Server 0 is the type checker (ty or
-// Pyright), server 1 is Ruff. Either may be absent.
+// Pyright), server 1 is Ruff. Either may be absent. For files that are not
+// Python they are the ones of `general`, in that order.
 struct PythonWorkspace {
     static constexpr int types = 0, lint = 1;
     fs::path root;
+    std::vector<ServerPrefs> general;  // As in the settings; empty for Python.
     PythonEnv env;
     std::string checker;  // ty, pyright or none.
     std::unique_ptr<LspClient> servers[2];

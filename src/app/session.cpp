@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "app/window.hpp"
 
+#include <cmath>
 #include <cstdio>
 
 namespace stc {
@@ -141,12 +142,16 @@ std::string Window::session_data(bool with_tabs) {
         set_list(key, "terminals", "names", names);
         g_key_file_set_integer(key, "terminals", "active", static_cast<int>(front));
         g_key_file_set_boolean(key, "terminals", "shown", shown);
+        if (kept_terminals.empty() ? shown && panel_showing(notes_box) : kept_messages) g_key_file_set_boolean(key, "terminals", "messages", true);
     }
     g_key_file_set_boolean(key, "project", "sidebar", !sidebar_hidden);
     g_key_file_set_boolean(key, "project", "sidebar_right", sidebar_right);
     g_key_file_set_boolean(key, "project", "hidden_files", hidden_files);
     g_key_file_set_boolean(key, "project", "monitor", monitor_visible);
     g_key_file_set_integer(key, "project", "sidebar_width", sidebar_width);
+    // Only once they were seen or changed. The part of the width is in ten thousandths.
+    if (panel_height) g_key_file_set_integer(key, "project", "panel_height", panel_height);
+    if (messages_at != 0.5) g_key_file_set_integer(key, "project", "messages_at", static_cast<int>(std::lround(messages_at * 10000)));
     if (project)
         g_key_file_set_comment(key, nullptr, nullptr,
                                " An STC project. Open it with STC, which keeps it up to date.", nullptr);
@@ -326,6 +331,8 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
             monitor_visible = g_key_file_get_boolean(key, "project", "monitor", nullptr);
         const int side = g_key_file_get_integer(key, "project", "sidebar_width", nullptr);
         if (side > 60) sidebar_width = side;
+        if (const int high = g_key_file_get_integer(key, "project", "panel_height", nullptr); high > 60 && high < 20000) panel_height = high;
+        if (const int at = g_key_file_get_integer(key, "project", "messages_at", nullptr); at > 0 && at < 10000) messages_at = at / 10000.0;
         if (project) {
             // The list of recent folders is the plain session's.
             GKeyFile *plain = g_key_file_new();
@@ -337,6 +344,7 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
         for (size_t i = 0; i < places.size() && i < kMostKeptTerminals; ++i)
             kept_terminals.push_back({resolve(places[i]), i < given.size() ? given[i] : ""});
         kept_front = static_cast<size_t>(std::max(0, g_key_file_get_integer(key, "terminals", "active", nullptr)));
+        kept_messages = g_key_file_get_boolean(key, "terminals", "messages", nullptr);
         kept_shown = !tabs_skipped && g_key_file_get_boolean(key, "terminals", "shown", nullptr);
         const bool was_hidden = sidebar_hidden;
         std::vector<std::string> wanted_folders = get_list(key, "project", "more_folders");

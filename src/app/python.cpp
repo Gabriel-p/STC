@@ -128,6 +128,9 @@ std::string version_of(const fs::path &python, const fs::path &cfg) {
     return "";
 }
 
+// Not a problem of a build, which stays while the servers restart.
+bool from_server(const Diagnostic &d) { return d.server < 2; }
+
 bool word_char(int c) {
     return g_ascii_isalnum(c) || c == '_' || c >= 0x80;
 }
@@ -349,7 +352,7 @@ fs::path Window::find_tool(const std::string &name, PythonWorkspace &ws, const s
 
 PythonWorkspace &Window::python_workspace(const fs::path &root) {
     for (auto &ws : workspaces)
-        if (ws->root == root) return *ws;
+        if (ws->root == root && ws->general.empty()) return *ws;
     auto ws = std::make_unique<PythonWorkspace>();
     ws->root = root;
     workspaces.push_back(std::move(ws));
@@ -358,7 +361,52 @@ PythonWorkspace &Window::python_workspace(const fs::path &root) {
     return w;
 }
 
+// Starts it and has its news arrive where they belong.
+void Window::launch_server(PythonWorkspace &ws, int which, const fs::path &tool, LspClient::Spec spec) {
+    ws.tool_path[which] = tool;
+    auto client = std::make_unique<LspClient>(std::move(spec));
+    LspClient *raw = client.get();
+    PythonWorkspace *w = &ws;
+    client->on_note = [this, raw, root = ws.root.filename().string()](const std::string &line) {
+        // A failure is also said at the bottom, in the same words.
+        if (line == raw->problem()) return;
+        const std::string said = line.starts_with("Started") ? line.substr(0, line.size() - 1) + " for " + root + "." : line;
+        note(raw->name(), said, line.find("exited") != std::string::npos || line.find("killed") != std::string::npos);
+    };
+    client->on_ready = [this, w, which, raw] {
+        w->opened[which].clear();
+        if (!w->general.empty() && !w->general[static_cast<size_t>(which)].settings.empty()) {
+            json::Value all;
+            json::parse(w->general[static_cast<size_t>(which)].settings, all);
+            raw->notify("workspace/didChangeConfiguration", json::Value::object({{"settings", all}}));
+        }
+        for (auto &b : buffers)
+            if (b->workspace == w) open_in_server(*w, which, b.get());
+        schedule_python_status();
+    };
+    client->on_state = [this, w, which, raw] {
+        if (!raw->ready()) w->opened[which].clear();
+        if (raw->state() == LspClient::State::Failed || raw->state() == LspClient::State::Off)
+            clear_diagnostics(*w, which);
+        if (raw->state() == LspClient::State::Failed && !raw->problem().empty()) message(raw->problem());
+        schedule_python_status();
+    };
+    client->on_notification = [this, w, which, raw](const std::string &method, const json::Value &params) {
+        if (method == "textDocument/publishDiagnostics") {
+            publish_diagnostics(*w, which, params);
+        } else if (method == "window/showMessage" && params["type"].integer() <= 2) {
+            message(raw->name() + ": " + first_line(params["message"].str()));
+        } else if (method == "window/showMessage" || (method == "window/logMessage" && params["type"].integer() <= 2)) {
+            note(raw->name(), first_line(params["message"].str()), params["type"].integer() == 1);
+        }
+    };
+    client->on_apply_edit = [this, raw](const json::Value &edit) { return apply_workspace_edit(edit, raw->utf8()); };
+    ws.servers[which] = std::move(client);
+    raw->start();
+}
+
 void Window::start_python_servers(PythonWorkspace &ws) {
+    if (!ws.general.empty()) return start_general_servers(ws);
     load_python_state();
     ws.env = resolve_python(ws.root);
     const std::string checker_choice = python_choice(ws.root, "checker");
@@ -406,41 +454,7 @@ void Window::start_python_servers(PythonWorkspace &ws) {
                 return json::Value::object({{"diagnosticMode", "openFilesOnly"}});
             return json::Value::object();
         };
-        ws.tool_path[which] = tool;
-        auto client = std::make_unique<LspClient>(std::move(spec));
-        LspClient *raw = client.get();
-        PythonWorkspace *w = &ws;
-        client->on_note = [this, raw, root = ws.root.filename().string()](const std::string &line) {
-            // A failure is also said at the bottom, in the same words.
-            if (line == raw->problem()) return;
-            const std::string said = line.starts_with("Started") ? line.substr(0, line.size() - 1) + " for " + root + "." : line;
-            note(raw->name(), said, line.find("exited") != std::string::npos || line.find("killed") != std::string::npos);
-        };
-        client->on_ready = [this, w, which] {
-            w->opened[which].clear();
-            for (auto &b : buffers)
-                if (b->workspace == w) open_in_server(*w, which, b.get());
-            schedule_python_status();
-        };
-        client->on_state = [this, w, which, raw] {
-            if (!raw->ready()) w->opened[which].clear();
-            if (raw->state() == LspClient::State::Failed || raw->state() == LspClient::State::Off)
-                clear_diagnostics(*w, which);
-            if (raw->state() == LspClient::State::Failed && !raw->problem().empty()) message(raw->problem());
-            schedule_python_status();
-        };
-        client->on_notification = [this, w, which, raw](const std::string &method, const json::Value &params) {
-            if (method == "textDocument/publishDiagnostics") {
-                publish_diagnostics(*w, which, params);
-            } else if (method == "window/showMessage" && params["type"].integer() <= 2) {
-                message(raw->name() + ": " + first_line(params["message"].str()));
-            } else if (method == "window/showMessage" || (method == "window/logMessage" && params["type"].integer() <= 2)) {
-                note(raw->name(), first_line(params["message"].str()), params["type"].integer() == 1);
-            }
-        };
-        client->on_apply_edit = [this, raw](const json::Value &edit) { return apply_workspace_edit(edit, raw->utf8()); };
-        ws.servers[which] = std::move(client);
-        raw->start();
+        launch_server(ws, which, tool, std::move(spec));
     };
     if (checker == "ty") {
         const fs::path tool = find_tool("ty", ws, settings.python.ty_command);
@@ -477,7 +491,7 @@ void Window::start_python_servers(PythonWorkspace &ws) {
 
 void Window::restart_python_servers(const fs::path &root) {
     for (auto &w : workspaces)
-        if (w->root == root) restart_python_servers(*w);
+        if (w->root == root && w->general.empty()) restart_python_servers(*w);
 }
 
 void Window::restart_python_servers(PythonWorkspace &ws) {
@@ -485,10 +499,7 @@ void Window::restart_python_servers(PythonWorkspace &ws) {
         if (b->workspace != &ws) continue;
         b->lsp_changes.clear();
         b->lsp_reset = false;
-        if (!b->diagnostics.empty()) {
-            b->diagnostics.clear();
-            draw_diagnostics(b.get());
-        }
+        if (std::erase_if(b->diagnostics, from_server)) draw_diagnostics(b.get());
     }
     hide_signature();
     signature_server = completion_server = hover_server = nullptr;
@@ -503,7 +514,7 @@ void Window::restart_python_servers(PythonWorkspace &ws) {
 // ── Document sync ───────────────────────────────────────────────────────
 
 void Window::python_track(Buffer *b) {
-    if (closed || b->workspace || b->lang != Language::Python || b->path.empty() || b->preview || b->reduced ||
+    if (closed || b->workspace || !has_servers(b) || b->path.empty() || b->preview || b->reduced ||
         b->results || !b->ready || !b->doc)
         return;
     // Language tools start after the first usable frame, off the startup path.
@@ -525,10 +536,12 @@ void Window::python_track(Buffer *b) {
 }
 
 void Window::python_track_now(Buffer *b) {
-    if (b->workspace || b->lang != Language::Python || b->path.empty() || b->preview || b->reduced ||
+    if (b->workspace || !has_servers(b) || b->path.empty() || b->preview || b->reduced ||
         b->results || !b->ready || !b->doc)
         return;
-    PythonWorkspace &ws = python_workspace(python_root(b->path));
+    auto servers = servers_for(b);
+    const fs::path root = servers.empty() ? python_root(b->path) : server_root(b->path, servers);
+    PythonWorkspace &ws = servers.empty() ? python_workspace(root) : general_workspace(root, std::move(servers));
     b->workspace = &ws;
     b->lsp_version = 1;
     b->lsp_changes.clear();
@@ -551,10 +564,7 @@ void Window::python_untrack(Buffer *b) {
     watch_configs_soon();
     b->lsp_changes.clear();
     b->lsp_reset = false;
-    if (!b->diagnostics.empty()) {
-        b->diagnostics.clear();
-        if (b->doc) draw_diagnostics(b);
-    }
+    if (std::erase_if(b->diagnostics, from_server) && b->doc) draw_diagnostics(b);
     if (completion_buffer == b) completion_buffer = nullptr;
     schedule_python_status();
 }
@@ -563,7 +573,7 @@ void Window::python_replaced(Buffer *b) {
     if (!b->workspace) return;
     b->lsp_changes.clear();
     b->lsp_reset = true;
-    b->diagnostics.clear();
+    std::erase_if(b->diagnostics, from_server);
     schedule_lsp_flush();
 }
 
@@ -573,20 +583,20 @@ void Window::open_in_server(PythonWorkspace &ws, int which, Buffer *b) {
     std::string text;
     with_doc(b, [&](Editor &e) { text = e.text(); });
     if (!g_utf8_validate(text.data(), static_cast<gssize>(text.size()), nullptr)) {
-        if (!b->utf8_warned) message(b->name() + " is not valid UTF-8, so Python language features are off for it.");
+        if (!b->utf8_warned) message(b->name() + " is not valid UTF-8, so language features are off for it.");
         b->utf8_warned = true;
         return;
     }
     ws.servers[which]->notify("textDocument/didOpen", json::Value::object({
         {"textDocument", json::Value::object({
             {"uri", file_uri(b->path.string())},
-            {"languageId", "python"},
+            {"languageId", ws.general.empty() ? "python" : ws.general[static_cast<size_t>(which)].language_id(b->path)},
             {"version", b->lsp_version},
             {"text", std::move(text)},
         })}}));
     ws.opened[which].insert(b);
     // It knows better than the text did which names are the same.
-    if (which == PythonWorkspace::types && word_marks.serial == b->serial && word_marks.indicator == name_indicator) mark_names();
+    if (ws.general.empty() && which == PythonWorkspace::types && word_marks.serial == b->serial && word_marks.indicator == name_indicator) mark_names();
 }
 
 void Window::lsp_record(Buffer *b, Editor &e, const SCNotification *n) {
@@ -677,7 +687,7 @@ void Window::lsp_flush(Buffer *b) {
                 have_full = true;
                 if (!g_utf8_validate(full.data(), static_cast<gssize>(full.size()), nullptr)) {
                     python_untrack(b);
-                    if (!b->utf8_warned) message(b->name() + " is no longer valid UTF-8; Python language features are off for it.");
+                    if (!b->utf8_warned) message(b->name() + " is no longer valid UTF-8; language features are off for it.");
                     b->utf8_warned = true;
                     return;
                 }
@@ -751,7 +761,7 @@ void Window::publish_diagnostics(PythonWorkspace &ws, int which, const json::Val
     if (params["version"].is_number() && params["version"].integer() != b->lsp_version) return;
     if (!b->lsp_changes.empty() || b->lsp_reset) return;
     const bool utf8 = ws.servers[which]->utf8();
-    const bool lint_running = ws.servers[PythonWorkspace::lint] != nullptr;
+    const bool lint_running = ws.general.empty() && ws.servers[PythonWorkspace::lint] != nullptr;
     std::vector<Diagnostic> next;
     for (const auto &d : b->diagnostics)
         if (d.server != which) next.push_back(d);
@@ -832,7 +842,7 @@ void Window::clear_diagnostics(PythonWorkspace &ws, int which) {
 
 // Room for the dots of the problems. Without it Scintilla paints the whole line.
 void Window::symbol_room(View &v, const Buffer *b) {
-    const int width = b && (b->lang == Language::Python || !b->diagnostics.empty()) ? 12 : 0;
+    const int width = b && (has_servers(b) || !b->diagnostics.empty()) ? 12 : 0;
     if (v.edit.send(SCI_GETMARGINWIDTHN, symbol_margin) != width) v.edit.send(SCI_SETMARGINWIDTHN, symbol_margin, width);
 }
 
@@ -888,22 +898,25 @@ void Window::python_status() {
         return;
     }
     const PythonWorkspace &ws = *b->workspace;
-    std::string text = ws.env.python.empty() ? "No Python" : ws.env.label(ws.root);
-    std::string tip = ws.env.python.empty() ? "No Python interpreter found on PATH."
-                                            : "Interpreter: " + ws.env.python.string() + " (" + ws.env.origin + ")";
-    tip += "\nRoot: " + ws.root.string();
+    std::string text, tip;
+    if (ws.general.empty()) {
+        text = ws.env.python.empty() ? "No Python" : ws.env.label(ws.root);
+        tip = (ws.env.python.empty() ? "No Python interpreter found on PATH."
+                                     : "Interpreter: " + ws.env.python.string() + " (" + ws.env.origin + ")") + "\n";
+    }
+    tip += "Root: " + ws.root.string();
     if (!ws.untrusted.empty())
         tip += "\nNot run until you allow this project's tools: " + ws.untrusted;
     for (int i = 0; i < 2; ++i) {
         const LspClient *s = ws.servers[i].get();
         if (!s && ws.missing[i].empty()) continue;
-        std::string name = s ? s->name() : i == 0 ? (ws.checker == "pyright" ? "Pyright" : "ty") : "Ruff";
+        std::string name = s ? s->name() : !ws.general.empty() ? ws.general[static_cast<size_t>(i)].name : i == 0 ? (ws.checker == "pyright" ? "Pyright" : "ty") : "Ruff";
         std::string state;
         if (!s) state = ws.blocked[i] ? ": allow…" : " missing";
         else if (s->state() == LspClient::State::Starting) state = "…";
         else if (s->state() == LspClient::State::Failed) state = " failed";
         else if (s->state() == LspClient::State::Off) state = " off";
-        text += "  " + name + state;
+        text += (text.empty() ? "" : "  ") + name + state;
         if (!s) tip += "\n" + ws.missing[i];
         else if (!s->problem().empty()) tip += "\n" + s->problem();
         else tip += "\n" + name + ": " + ws.tool_path[i].string();
@@ -921,17 +934,29 @@ void Window::python_status() {
     if (trace) std::fprintf(stderr, "python status %s\n", text.c_str());
 }
 
-Buffer *Window::python_buffer(LspClient **server, bool want_types) {
+// The file shown, when its servers can be asked, and the one to ask: for Python
+// the type checker or Ruff, for others the first that offers what is needed.
+Buffer *Window::python_buffer(LspClient **server, bool want_types, const char *needs) {
     Buffer *b = current().shown;
-    if (!b || b->lang != Language::Python) {
-        message("Not a Python file.");
+    if (!b || (!b->workspace && !has_servers(b))) {
+        message("No language server is set up for this kind of file: use “Set Up Language Servers”.");
         return nullptr;
     }
     if (!b->workspace) {
         message(b->preview ? "Read-only previews have no language features." : "Save the file to use language features.");
         return nullptr;
     }
-    const int which = want_types ? PythonWorkspace::types : PythonWorkspace::lint;
+    int which = want_types ? PythonWorkspace::types : PythonWorkspace::lint;
+    if (general(b)) {
+        which = 0;
+        const auto &all = b->workspace->servers;
+        for (int i = 1; i >= 0; --i)
+            if (needs && all[i] && all[i]->ready() && all[i]->supports(needs)) which = i;
+        if (LspClient *s = all[which].get(); needs && s && s->ready() && !s->supports(needs)) {
+            message(s->name() + " does not offer this.");
+            return nullptr;
+        }
+    }
     LspClient *s = b->workspace->servers[which].get();
     if (server) {
         if (!s) {
@@ -1042,6 +1067,7 @@ void Window::complete(bool asked) {
     if (!asked && !name_before(e, e.send(SCI_GETCURRENTPOS))) return;
     LspClient *s = nullptr;
     Buffer *b = g.shown;
+    if (b && b->lang != Language::Python && has_servers(b)) return server_complete(asked);
     if (b && b->lang == Language::Python && !b->repl && !b->preview) {
         s = b->workspace ? b->workspace->servers[PythonWorkspace::types].get() : nullptr;
         if (!s || !s->ready() || !s->supports("completionProvider")) return complete_from_words(g, asked);
@@ -1060,7 +1086,6 @@ void Window::complete(bool asked) {
         return;
     }
     if (e.send(SCI_GETSELECTIONS) > 1) return;
-    if (completion_server && completion_id) completion_server->cancel(completion_id);
     const sptr_t pos = e.send(SCI_GETCURRENTPOS);
     sptr_t start = pos;
     while (start > 0 && word_char(static_cast<unsigned char>(e.send(SCI_GETCHARAT, start - 1)))) --start;
@@ -1069,6 +1094,21 @@ void Window::complete(bool asked) {
     if (!asked && before == '.' && start == pos) {
         context = json::Value::object({{"triggerKind", 2}, {"triggerCharacter", "."}});
     }
+    request_completion(b, s, start, asked, std::move(context));
+}
+
+// Where a text edit begins, if the server gave one on the line of the caret.
+static std::optional<sptr_t> edit_start(const json::Value &item, const std::function<sptr_t(const json::Value &)> &offset) {
+    const json::Value &edit = item["textEdit"];
+    const json::Value &range = edit.has("range") ? edit["range"] : edit["insert"];
+    if (!range.is_object()) return {};
+    return offset(range["start"]);
+}
+
+void Window::request_completion(Buffer *b, LspClient *s, sptr_t start, bool asked, json::Value context) {
+    Editor &e = current().view->edit;
+    if (completion_server && completion_id) completion_server->cancel(completion_id);
+    const sptr_t pos = e.send(SCI_GETCURRENTPOS);
     const json::Value params = json::Value::object({
         {"textDocument", json::Value::object({{"uri", file_uri(b->path.string())}})},
         {"position", lsp_position(e, pos, s->utf8())},
@@ -1081,7 +1121,7 @@ void Window::complete(bool asked) {
     const gint64 asked_at = g_get_monotonic_time();
     auto id = std::make_shared<int64_t>(0);
     *id = s->request("textDocument/completion", params,
-        [this, id, b, start, asked, asked_at, s](const json::Value &result, const json::Value *error) {
+        [this, id, b, start, pos, asked, asked_at, s](const json::Value &result, const json::Value *error) {
             if (*id != completion_id || completion_buffer != b || completion_server != s) return;
             completion_id = 0;
             if (error) {
@@ -1093,12 +1133,21 @@ void Window::complete(bool asked) {
             Editor &e = g.view->edit;
             const sptr_t caret = e.send(SCI_GETCURRENTPOS);
             if (caret < start || e.send(SCI_GETSELECTIONS) > 1) return;
-            for (sptr_t p = start; p < caret; ++p)
+            for (sptr_t p = general(b) ? pos : start; p < caret; ++p)
                 if (!word_char(static_cast<unsigned char>(e.send(SCI_GETCHARAT, p)))) return;
             completion_items = result.is_array() ? result.a : result["items"].a;
             if (trace) std::fprintf(stderr, "completion items=%zu us=%ld\n", completion_items.size(),
                                     long(g_get_monotonic_time() - asked_at));
             completion_start = start;
+            completion_incomplete = general(b) && result["isIncomplete"].truthy();
+            if (general(b)) {
+                // What is typed of a key such as fig:one is more than a word.
+                for (const auto &item : completion_items)
+                    if (const auto from = edit_start(item, [&](const json::Value &p) { return lsp_offset(e, p, s->utf8()); })) {
+                        if (*from <= caret && e.line_of(*from) == e.line_of(caret)) completion_start = *from;
+                        break;
+                    }
+            }
             completion_typed(g);
             if (asked && completion_shown.empty()) message("No completions.");
         }, kRequestTimeoutMs);
@@ -1138,6 +1187,7 @@ void Window::completion_typed(Group &g) {
         if (completion_shown.size() >= kCompletionLimit) break;
         std::string label = completion_items[i]["label"].str();
         std::replace(label.begin(), label.end(), '\n', ' ');
+        label.erase(0, std::min(label.find_first_not_of(' '), label.size()));
         if (label.empty()) continue;
         if (!list.empty()) list += '\n';
         list += label + '\x1f' + std::to_string(std::clamp<int64_t>(completion_items[i]["kind"].integer(), 0, 25));
@@ -1160,6 +1210,23 @@ void Window::completion_typed(Group &g) {
     e.send(SCI_AUTOCSHOW, caret - completion_start, reinterpret_cast<sptr_t>(list.c_str()));
     completion_list();  // Scintilla's GTK list ignores element colours; its name lets the CSS style it.
     detail_soon();
+}
+
+// $1 as ${1}, which is how insert_snippet reads it.
+static std::string braced_fields(const std::string &snippet) {
+    std::string out;
+    for (size_t i = 0; i < snippet.size(); ++i) {
+        if (snippet[i] == '\\' && i + 1 < snippet.size() && std::strchr("$}\\", snippet[i + 1])) {
+            out += snippet[++i];
+        } else if (snippet[i] == '$' && i + 1 < snippet.size() && g_ascii_isdigit(snippet[i + 1])) {
+            out += "${";
+            while (i + 1 < snippet.size() && g_ascii_isdigit(snippet[i + 1])) out += snippet[++i];
+            out += '}';
+        } else {
+            out += snippet[i];
+        }
+    }
+    return out;
 }
 
 void Window::completion_selected(Group &g) {
@@ -1188,7 +1255,14 @@ void Window::completion_selected(Group &g) {
         sptr_t start, end;
         std::string text;
     };
-    std::vector<Edit> edits{{completion_start, caret, insert}};
+    if (general(b))
+        if (const auto from = edit_start(item, [&](const json::Value &p) { return lsp_offset(e, p, utf8); }); from && *from <= caret && e.line_of(*from) == e.line_of(caret))
+            completion_start = *from;
+    // Nor do all of them heed that STC did not ask for snippets.
+    const bool snippet = general(b) && item["insertTextFormat"].integer() == 2;
+    if (snippet) insert = braced_fields(insert);
+    std::vector<Edit> edits;
+    if (!snippet) edits.push_back({completion_start, caret, insert});
     for (const auto &extra : item["additionalTextEdits"].a)
         edits.push_back({lsp_offset(e, extra["range"]["start"], utf8), lsp_offset(e, extra["range"]["end"], utf8),
                          extra["newText"].str()});
@@ -1200,8 +1274,12 @@ void Window::completion_selected(Group &g) {
         e.send(SCI_REPLACETARGET, edit.text.size(), reinterpret_cast<sptr_t>(edit.text.data()));
         if (edit.start < completion_start) new_caret += static_cast<sptr_t>(edit.text.size()) - (edit.end - edit.start);
     }
+    if (snippet) {
+        const sptr_t from = new_caret - static_cast<sptr_t>(insert.size());
+        insert_snippet(e, b, from, from + caret - completion_start, insert);
+    }
     e.send(SCI_ENDUNDOACTION);
-    e.send(SCI_GOTOPOS, new_caret);
+    if (!snippet) e.send(SCI_GOTOPOS, new_caret);
     completion_items.clear();
     completion_shown.clear();
 }
@@ -1210,7 +1288,7 @@ void Window::completion_selected(Group &g) {
 
 void Window::show_hover(Group &g, sptr_t pos, bool from_mouse) {
     Buffer *b = g.shown;
-    if (!b || b->lang != Language::Python) return;
+    if (!b || (b->lang != Language::Python && !general(b))) return;
     if (from_mouse && hover_card && pointer_on_hover()) return;  // Its card is up.
     // A diagnostic under the pointer comes first.
     HoverProblems problems;
@@ -1235,19 +1313,26 @@ void Window::show_hover(Group &g, sptr_t pos, bool from_mouse) {
     });
 }
 
+// For a file whose servers know nothing about the place.
+void Window::hover_nothing(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse) {
+    if (!problems.text.empty()) show_hover_card(g, pos, problem_card(problems), from_mouse);
+    else if (!from_mouse) message("No information here.");
+}
+
 // The definition and documentation of the name at pos, under its problems.
 void Window::show_hover_text(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse) {
     Buffer *b = g.shown;
     Editor &e = g.view->edit;
     // A function's own name is where the card would lead: there is nothing to
     // show there but problems. The command still answers.
-    if (from_mouse && names_itself(e, pos)) {
+    const bool python = b->lang == Language::Python;
+    if (from_mouse && python && names_itself(e, pos)) {
         if (trace) std::fprintf(stderr, "hover on a definition\n");
         if (!problems.text.empty()) show_hover_card(g, pos, problem_card(problems), true);
         return;
     }
-    LspClient *s = b->workspace ? b->workspace->servers[PythonWorkspace::types].get() : nullptr;
-    if (!s || !s->ready() || !s->supports("hoverProvider")) return hover_by_name(g, pos, problems, from_mouse);
+    LspClient *s = server_for(b, "hoverProvider");
+    if (!s) return python ? hover_by_name(g, pos, problems, from_mouse) : hover_nothing(g, pos, problems, from_mouse);
     lsp_flush(b);
     if (hover_server && hover_id) hover_server->cancel(hover_id);
     hover_server = s;
@@ -1256,7 +1341,7 @@ void Window::show_hover_text(Group &g, sptr_t pos, const HoverProblems &problems
     *id = s->request("textDocument/hover", json::Value::object({
         {"textDocument", json::Value::object({{"uri", file_uri(b->path.string())}})},
         {"position", lsp_position(e, pos, s->utf8())},
-    }), [this, id, b, s, pos, revision, problems, from_mouse, index = g.index](const json::Value &result, const json::Value *error) {
+    }), [this, id, b, s, pos, revision, problems, from_mouse, python, index = g.index](const json::Value &result, const json::Value *error) {
         if (*id != hover_id) return;
         hover_id = 0;
         if (index >= columns) return;
@@ -1269,7 +1354,9 @@ void Window::show_hover_text(Group &g, sptr_t pos, const HoverProblems &problems
             card.docs = std::move(text.docs);
         }
         if (trace) std::fprintf(stderr, "hover %s\n", first_line(card.code.empty() ? card.docs : card.code).c_str());
-        if (card.code.empty() && card.docs.empty()) return hover_by_name(g, pos, problems, from_mouse);
+        if (card.code.empty() && card.docs.empty())
+            return python ? hover_by_name(g, pos, problems, from_mouse) : hover_nothing(g, pos, problems, from_mouse);
+        card.python = python;
         card.problems = problems;
         if (!name_at(g.view->edit, pos).empty()) {
             if (s->supports("definitionProvider")) card.definition = [this] { goto_definition(); };
@@ -1306,7 +1393,7 @@ void Window::goto_definition() {
             });
         }
     }
-    Buffer *b = python_buffer(&s);
+    Buffer *b = python_buffer(&s, true, "definitionProvider");
     if (!b) return;
     const bool utf8 = s->utf8();
     s->request("textDocument/definition", json::Value::object({
@@ -1356,7 +1443,7 @@ void Window::goto_definition() {
 
 void Window::find_references() {
     LspClient *s = nullptr;
-    Buffer *b = python_buffer(&s);
+    Buffer *b = python_buffer(&s, true, "referencesProvider");
     if (!b || !s->supports("referencesProvider")) {
         if (b) message(s->name() + " does not find references.");
         return;
@@ -1480,7 +1567,8 @@ bool Window::apply_workspace_edit(const json::Value &edit, bool utf8, const Buff
 }
 
 void Window::format_python(const BufferPtr &b, std::function<void(bool formatted, bool late)> done) {
-    LspClient *s = b->workspace ? b->workspace->servers[PythonWorkspace::lint].get() : nullptr;
+    LspClient *s = general(b.get()) ? server_for(b.get(), "documentFormattingProvider")
+                   : b->workspace  ? b->workspace->servers[PythonWorkspace::lint].get() : nullptr;
     if (!s || !s->ready() || !s->supports("documentFormattingProvider")) {
         done(false, false);
         return;
@@ -1488,12 +1576,16 @@ void Window::format_python(const BufferPtr &b, std::function<void(bool formatted
     lsp_flush(b.get());
     const size_t revision = b->revision;
     const bool utf8 = s->utf8();
-    const Values &v = settings.get(Language::Python);
+    const Values &v = settings.get(b->lang);
+    // Other servers go by this, so it is as the file is indented.
+    const bool known = general(b.get()) && b->indent.tabs >= 0;
+    const int width = known && b->indent.width ? b->indent.width : v.tab_size;
+    const bool spaces = known ? !b->indent.tabs : v.spaces;
     std::weak_ptr<Buffer> weak = b;
     s->request("textDocument/formatting", json::Value::object({
         {"textDocument", json::Value::object({{"uri", file_uri(b->path.string())}})},
-        {"options", json::Value::object({{"tabSize", v.tab_size}, {"insertSpaces", v.spaces}})},
-    }), [this, weak, revision, utf8, done](const json::Value &result, const json::Value *error) {
+        {"options", json::Value::object({{"tabSize", width}, {"insertSpaces", spaces}})},
+    }), [this, weak, revision, utf8, done, name = s->name()](const json::Value &result, const json::Value *error) {
         auto b = weak.lock();
         if (!b || closed) return;
         if (error) {
@@ -1508,17 +1600,17 @@ void Window::format_python(const BufferPtr &b, std::function<void(bool formatted
         }
         const bool changed = result.is_array() && !result.a.empty();
         // Ruff gives no reason when it cannot read the file; its diagnostics do.
-        if (!changed && std::any_of(b->diagnostics.begin(), b->diagnostics.end(), [](const Diagnostic &d) {
+        if (!changed && b->lang == Language::Python && std::any_of(b->diagnostics.begin(), b->diagnostics.end(), [](const Diagnostic &d) {
                 return d.server == PythonWorkspace::lint && (d.code == "invalid-syntax" || d.message.starts_with("SyntaxError"));
             }))
             b->save_note = "not formatted: it has a syntax error";
         if (changed && !apply_text_edits(b.get(), result, utf8)) {
-            b->save_note = "not formatted: Ruff returned overlapping edits";
+            b->save_note = "not formatted: " + name + " returned overlapping edits";
             done(false, false);
             return;
         }
         done(changed, false);
-    }, settings.python.format_timeout_ms);
+    }, general(b.get()) ? kRequestTimeoutMs : settings.python.format_timeout_ms);
 }
 
 void Window::sort_imports(const BufferPtr &b, std::function<void(bool sorted, bool late)> done) {
@@ -1706,7 +1798,8 @@ void Window::install_python_tools() {
 
 void Window::run_tool_install(std::vector<std::vector<std::string>> steps, size_t step, std::string names) {
     if (step == steps.size()) {
-        for (auto &w : workspaces) restart_python_servers(*w);
+        for (auto &w : workspaces)
+            if (w->general.empty()) restart_python_servers(*w);
         message(names + " installed.");
         return;
     }
@@ -1880,7 +1973,7 @@ void Window::organize_imports() {
 void Window::choose_interpreter() {
     Buffer *b = current().shown;
     fs::path root;
-    if (b && b->workspace) root = b->workspace->root;
+    if (b && b->workspace && !general(b)) root = b->workspace->root;
     else if (b && !b->path.empty() && b->lang == Language::Python) root = python_root(b->path);
     else if (!project_root.empty()) root = project_root;
     else return message("Open a Python file or a folder first.");
@@ -1905,7 +1998,7 @@ void Window::choose_interpreter() {
         }
     for (const char *name : {"python3", "python3.14", "python3.13", "python3.12", "python3.11", "python3.10", "python3.9"})
         if (auto p = find_on_path(name); !p.empty()) add(p, "on PATH");
-    PythonWorkspace *ws = b ? b->workspace : nullptr;
+    PythonWorkspace *ws = b && !general(b) ? b->workspace : nullptr;
     palette_items.clear();
     if (ws && !ws->untrusted.empty())
         palette_items.push_back({"Use this project's own tools", "run " + ws->untrusted, [this, root] {
@@ -1945,7 +2038,7 @@ void Window::choose_interpreter() {
 
 void Window::choose_checker() {
     Buffer *b = current().shown;
-    if (!b || !b->workspace) return message("Open a saved Python file first.");
+    if (!b || !b->workspace || general(b)) return message("Open a saved Python file first.");
     const fs::path root = b->workspace->root;
     palette_items.clear();
     const std::string now = b->workspace->checker;
@@ -1965,9 +2058,10 @@ void Window::choose_checker() {
 void Window::show_python_log() {
     Buffer *b = current().shown;
     PythonWorkspace *ws = b && b->workspace ? b->workspace : workspaces.empty() ? nullptr : workspaces.front().get();
-    if (!ws) return message("No Python language servers have started.");
-    std::string text = "Root: " + ws->root.string() + "\nInterpreter: " + ws->env.python.string() + " (" +
-                       ws->env.origin + ")\nType checker: " + ws->checker + "\n";
+    if (!ws) return message("No language servers have started.");
+    std::string text = "Root: " + ws->root.string() + "\n";
+    if (ws->general.empty())
+        text += "Interpreter: " + ws->env.python.string() + " (" + ws->env.origin + ")\nType checker: " + ws->checker + "\n";
     if (!ws->untrusted.empty())
         text += "Not run until you allow this project's tools (Python: Select Interpreter): " + ws->untrusted + "\n";
     for (int i = 0; i < 2; ++i) {

@@ -540,7 +540,7 @@ void Window::register_commands() {
         return b && (b->lang == Language::LaTeX || b->lang == Language::BibTeX);
     };
     add_command("complete", "Complete", [this, latex_shown] {
-        if (latex_shown()) latex_complete(true);
+        if (current().shown && current().shown->lang == Language::LaTeX) latex_complete(true);
         else complete(true);
     }, true);
     add_command("show_signature", "Python: Show Arguments of the Call", [this] { ask_signature(true); });
@@ -550,53 +550,56 @@ void Window::register_commands() {
         const sptr_t at = current().view->edit.send(SCI_GETCURRENTPOS);
         const Buffer *b = current().shown;
         if (b && b->lang == Language::Python) show_hover(current(), at, false);
-        else if (!show_preview(current(), at, false)) message("There is no name, formula or figure at the caret to show.");
+        else if (show_preview(current(), at, false)) return;
+        else if (general(b)) show_hover(current(), at, false);
+        else message("There is no name, formula or figure at the caret to show.");
     });
     add_command("goto_definition", "Go to Definition", [this, latex_shown] {
         if (latex_shown()) latex_goto_definition();
         else goto_definition();
     });
-    add_command("find_references", "Python: Find References", [this] { find_references(); });
+    add_command("find_references", "Find References", [this] { find_references(); });
     add_command("show_problems", "Show Problems in File", [this] { show_diagnostic_list(); });
     add_command("next_problem", "Next Problem in File", [this] { next_diagnostic(1); });
     add_command("previous_problem", "Previous Problem in File", [this] { next_diagnostic(-1); });
     add_command("quick_fix", "Quick Fix or Spelling Suggestions", [this, latex_shown] {
         const Buffer *b = current().shown;
         const Editor &e = current().view->edit;
-        const bool problem = b && b->lang == Language::Python && std::any_of(b->diagnostics.begin(), b->diagnostics.end(), [at = e.send(SCI_GETCURRENTPOS)](const auto &d) {
-            return d.start <= at && at <= std::max(d.end, d.start + 1);
+        const bool problem = b && (b->lang == Language::Python || general(b)) && std::any_of(b->diagnostics.begin(), b->diagnostics.end(), [at = e.send(SCI_GETCURRENTPOS)](const auto &d) {
+            return d.server < 2 && d.start <= at && at <= std::max(d.end, d.start + 1);
         });
         if (!problem && b && (b->lang != Language::Python || misspelled_at(e, e.send(SCI_GETCURRENTPOS)))) spell_suggest();
         else quick_fix();
     });
     add_command("organize_imports", "Python: Organize Imports", [this] { organize_imports(); });
-    add_command("format_file", "Python: Format File", [this, active] {
+    add_command("format_file", "Format File", [this, active] {
         LspClient *s = nullptr;
-        if (!python_buffer(&s, false)) return;
+        if (!python_buffer(&s, false, "documentFormattingProvider")) return;
         BufferPtr b = active();
         if (!b) return;
-        format_python(b, [this, b](bool formatted, bool late) {
+        format_python(b, [this, b, name = s->name()](bool formatted, bool late) {
             const std::string problem = std::exchange(b->save_note, {});
-            message(formatted ? "Formatted." : late ? "Ruff did not answer in time."
+            message(formatted ? "Formatted." : late ? name + " did not answer in time."
                     : !problem.empty() ? b->name() + " was " + problem : "Already formatted.");
         });
     });
     add_command("select_interpreter", "Python: Select Interpreter", [this] { choose_interpreter(); });
     add_command("choose_type_checker", "Python: Choose Type Checker", [this] { choose_checker(); });
     add_command("install_python_tools", "Python: Install ty and Ruff…", [this] { install_python_tools(); });
-    add_command("restart_language_servers", "Python: Restart Language Servers", [this] {
+    add_command("restart_language_servers", "Restart Language Servers", [this] {
         Buffer *b = current().shown;
         if (b && b->workspace) {
             restart_python_servers(*b->workspace);
-            message("Restarted the Python language servers.");
+            message("Restarted the language servers.");
         } else if (!workspaces.empty()) {
             for (auto &w : workspaces) restart_python_servers(*w);
-            message("Restarted the Python language servers.");
+            message("Restarted the language servers.");
         } else {
-            message("No Python language servers are running.");
+            message("No language servers are running.");
         }
     });
-    add_command("language_server_log", "Python: Show Language Server Log", [this] { show_python_log(); });
+    add_command("language_server_log", "Show Language Server Log", [this] { show_python_log(); });
+    add_command("set_up_servers", "Set Up Language Servers…", [this] { set_up_servers(); });
 
     // Tables.
     add_command("csv_separator", "CSV: Choose Separator…", [this] { csv_choose(); });

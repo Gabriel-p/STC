@@ -77,6 +77,21 @@ struct CsvPrefs {
     bool operator==(const CsvPrefs &) const = default;
 };
 
+// [server NAME]: a language server for files that are not Python. Only the user's
+// settings can name one, since STC runs its command.
+struct ServerPrefs {
+    std::string name;                // As in the section.
+    std::vector<std::string> argv;   // The program, or its path, and its arguments.
+    std::vector<std::string> files;  // Endings such as .tex, in lower case, or whole names such as Makefile.
+    std::string language;            // What the server calls these files, if not as language_id says.
+    std::vector<std::string> root_files;  // The nearest folder with one of them is the server's.
+    std::string settings, init_options;   // JSON objects.
+    bool auto_complete = true;
+    bool serves(const std::filesystem::path &file) const;
+    std::string language_id(const std::filesystem::path &file) const;
+    bool operator==(const ServerPrefs &) const = default;
+};
+
 // User preferences from settings-user.ini. [editor] holds defaults, and the
 // section of a language, such as [Python] or [Markdown], overrides them for it.
 struct Settings {
@@ -105,6 +120,7 @@ struct Settings {
     PythonPrefs python;
     LatexPrefs latex;
     CsvPrefs csv;
+    std::vector<ServerPrefs> servers;  // In the order of the file.
 
     // Takes over what the lines of settings-user.ini say. What is wrong with them is
     // returned, by line; those settings keep their defaults.

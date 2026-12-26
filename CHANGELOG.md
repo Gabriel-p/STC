@@ -2,6 +2,14 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.7-alpha · 26 December 2026
+
+- STC works with any language server that speaks LSP over its standard input and output, not only ty, Pyright and Ruff: problems, completion, documentation, arguments, definitions, references, corrections and formatting for LaTeX with texlab, C and C++ with clangd, Fortran with fortls and others. "Set Up Language Servers…", in Tools > Language Servers, adds the most used ones to your settings, and a `[server NAME]` section adds any other. None runs until you do. In LaTeX, STC's own lists, definitions and previews come first.
+- "Find References", "Format File", "Restart Language Servers" and "Show Language Server Log" are for every kind of file with a server, so their names no longer begin with "Python:".
+- The height of the panel below the editors, with the terminal, the messages or a build, is remembered with the project or session.
+- If the messages were open beside the terminal, both come back, divided as you left them. Messages that are hidden and shown again also keep their part of the width.
+- The README says why STC uses GTK 3.
+
 ## 0.8.6-alpha · 26 December 2026
 
 - Ctrl+C in a tab that runs Python interrupts it when nothing is selected, as in a terminal. With text selected it still copies. The menu entry is now "Interrupt (Ctrl+C)".

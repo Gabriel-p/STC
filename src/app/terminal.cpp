@@ -495,6 +495,7 @@ void Window::bring_terminals_soon() {
         GtkWidget *had = gtk_window_get_focus(GTK_WINDOW(w->window));
         w->show_panel(w->terminal_box, true);
         w->select_terminal(w->terminals[w->terminal_at].get());
+        if (w->kept_messages) w->show_messages(true);
         gtk_widget_grab_focus(had ? had : w->current().view->edit.widget);
         return G_SOURCE_REMOVE;
     }, this, nullptr);

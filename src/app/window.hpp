@@ -625,6 +625,7 @@ struct Window {
     void apply_new_settings();
     bool has_setting(const std::string &section, const std::string &key) const;  // In the user's file.
     bool change_setting(const std::string &section, const std::string &key, const std::string &value);
+    bool change_settings(const std::vector<std::array<std::string, 3>> &all);  // Each a section, a key and a value.
     bool settings_accepted(const BufferPtr &b);
     void mark_settings(Buffer *b, const std::vector<IniProblem> &problems);
     // The settings' window closes with the last window of the editor. Those have
@@ -994,6 +995,7 @@ struct Window {
     sptr_t completion_start = -1;
     Buffer *completion_buffer = nullptr;
     std::vector<json::Value> completion_items;
+    bool completion_incomplete = false;  // The server has more for a longer word.
     std::vector<size_t> completion_shown;
     int64_t hover_id = 0;
     LspClient *hover_server = nullptr;
@@ -1007,6 +1009,25 @@ struct Window {
     void python_replaced(Buffer *b);  // The document object changed (revert).
     fs::path python_root(const fs::path &file) const;
     PythonWorkspace &python_workspace(const fs::path &root);
+    void launch_server(PythonWorkspace &ws, int which, const fs::path &tool, LspClient::Spec spec);
+    // Servers for other files, as [server NAME] of the settings has them (servers.cpp).
+    static bool general(const Buffer *b) { return b && b->workspace && !b->workspace->general.empty(); }
+    std::vector<ServerPrefs> servers_for(const Buffer *b) const;  // The two at most that a file has.
+    bool has_servers(const Buffer *b) const;  // Python included.
+    fs::path server_root(const fs::path &file, const std::vector<ServerPrefs> &servers) const;
+    PythonWorkspace &general_workspace(const fs::path &root, std::vector<ServerPrefs> servers);
+    void start_general_servers(PythonWorkspace &ws);
+    void retrack_servers();  // After the settings changed.
+    // The server that answers for a file: the type checker of a Python one, or
+    // the first that can.
+    static LspClient *server_for(const Buffer *b, const char *needs);
+    void server_char_added(Group &g, int ch);
+    void server_complete(bool asked);
+    void request_completion(Buffer *b, LspClient *s, sptr_t start, bool asked, json::Value context);
+    bool latex_asks_server(Editor &e, sptr_t pos);  // Not for the words of the text.
+    void server_saved(Buffer *b);
+    void server_menu();
+    void set_up_servers();
     // The interpreter for files in a folder; search_path replaces STC's own PATH.
     PythonEnv resolve_python(const fs::path &folder, const std::string &search_path = {});
     std::string python_choice(const fs::path &root, const std::string &name) const;
@@ -1032,7 +1053,7 @@ struct Window {
     void symbol_room(View &v, const Buffer *b);
     void python_status();
     void schedule_python_status();
-    Buffer *python_buffer(LspClient **server = nullptr, bool want_types = true);
+    Buffer *python_buffer(LspClient **server = nullptr, bool want_types = true, const char *needs = nullptr);
     // Features.
     void complete(bool asked);
     void completion_typed(Group &g);
@@ -1082,6 +1103,7 @@ struct Window {
     struct HoverCard {
         HoverProblems problems;
         std::string code, docs, note;
+        bool python = true;  // The code, so that it is coloured.
         std::function<void()> definition, references;
         std::vector<std::pair<std::string, std::function<void()>>> places;  // When a name has several.
         // Or a picture (preview.cpp) or a text, about more than one word.
@@ -1113,6 +1135,7 @@ struct Window {
     void hide_hover();
     bool pointer_on_hover();
     void hover_by_name(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse);
+    void hover_nothing(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse);
     void show_hover_text(Group &g, sptr_t pos, const HoverProblems &problems, bool from_mouse);
     int hover_asked = 0;  // Counts the cards asked for: an answer for an earlier one is dropped.
     void find_by_name(const std::string &name, Buffer *from, bool project, std::function<void(std::vector<Found>)> done);
@@ -1210,6 +1233,11 @@ struct Window {
     void latex_mark(Buffer *b);
     bool latex_stale(const LatexRoot &r) const;
     void latex_status();
+    int panel_height = 0;  // Of the panel and its divider, as last seen; 0 until then.
+    bool panel_placed = false;
+    double messages_at = 0.5;  // The part of the width that the terminal has beside the messages,
+    int split_width = 0;       // and that width when both were last laid out.
+    void measure_panel();
     void ensure_panel();
     bool panel_showing(GtkWidget *child) const;
     void show_panel(GtkWidget *child, bool visible);
@@ -1265,7 +1293,7 @@ struct Window {
     };
     std::vector<KeptTerminal> kept_terminals;
     size_t kept_front = 0;
-    bool kept_shown = false;
+    bool kept_shown = false, kept_messages = false;
     guint kept_timer = 0;
     std::vector<KeptTerminal> terminals_to_keep(size_t &front, bool &shown);
     void bring_terminals();

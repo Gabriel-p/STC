@@ -326,6 +326,13 @@ void Window::build_menu() {
         m.item(python, "Install ty and Ruff…", "install_python_tools");
         m.item(python, "Restart Language Servers", "restart_language_servers");
         m.item(python, "Show Language Server Log", "language_server_log");
+        GtkWidget *servers = m.submenu(tools, "Language Servers");
+        m.item(servers, "Set Up…", "set_up_servers");
+        m.item(servers, "Restart", "restart_language_servers");
+        m.item(servers, "Show Log", "language_server_log");
+        m.separator(servers);
+        m.item(servers, "Format File", "format_file");
+        m.item(servers, "Find References", "find_references");
         m.table(m.submenu(tools, "CSV"));
         GtkWidget *latex = m.submenu(tools, "LaTeX");
         m.item(latex, "Build", "build");

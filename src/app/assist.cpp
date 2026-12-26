@@ -22,12 +22,12 @@ constexpr int kDetailWidth = 380, kDetailRoom = 180;
 bool word_char(int c) { return g_ascii_isalnum(c) || c == '_' || c >= 0x80; }
 
 // The bracket of the call around a position, or -1.
-sptr_t call_open(const Editor &e, sptr_t pos) {
+sptr_t call_open(const Editor &e, sptr_t pos, Language language) {
     int depth = 0;
     for (sptr_t p = pos - 1; p >= 0 && pos - p < kCallReach; --p) {
         const int c = static_cast<int>(e.send(SCI_GETCHARAT, p));
         if (c != '(' && c != '[' && c != '{' && c != ')' && c != ']' && c != '}') continue;
-        if (kind_of(Language::Python, static_cast<int>(e.send(SCI_GETSTYLEINDEXAT, p))) != TextKind::code) continue;
+        if (kind_of(language, static_cast<int>(e.send(SCI_GETSTYLEINDEXAT, p))) != TextKind::code) continue;
         if (c == ')' || c == ']' || c == '}') {
             ++depth;
         } else if (depth) {
@@ -159,11 +159,11 @@ void Window::ask_signature(bool asked) {
     Group &g = current();
     Editor &e = g.view->edit;
     LspClient *s = nullptr;
-    Buffer *b = asked ? python_buffer(&s) : g.shown;
-    if (!asked) s = b && b->workspace ? b->workspace->servers[PythonWorkspace::types].get() : nullptr;
+    Buffer *b = asked ? python_buffer(&s, true, "signatureHelpProvider") : g.shown;
+    if (!asked) s = server_for(b, "signatureHelpProvider");
     if (!b || !s || !s->ready() || !s->supports("signatureHelpProvider") || e.send(SCI_GETSELECTIONS) > 1) return hide_signature();
-    const sptr_t pos = e.send(SCI_GETCURRENTPOS), open = call_open(e, pos);
-    if (open < 0 || names_itself(e, open - 1)) {
+    const sptr_t pos = e.send(SCI_GETCURRENTPOS), open = call_open(e, pos, b->lang);
+    if (open < 0 || (b->lang == Language::Python && names_itself(e, open - 1))) {
         hide_signature();
         if (asked) message("The caret is not between the brackets of a call.");
         return;
@@ -239,7 +239,7 @@ void Window::show_signature(Group &g, sptr_t open, const json::Value &help) {
     }
     sptr_t start = open;
     while (start > 0 && word_char(static_cast<int>(e.send(SCI_GETCHARAT, start - 1)) & 0xff)) --start;
-    const std::string name = e.range(start, open);
+    const std::string name = label.starts_with("(") ? e.range(start, open) : "";  // Most have it in the label.
     std::string markup = "<b>" + escape_markup(name) + "</b>" + (first ? "(… " : "");
     const std::string_view view = label;
     if (marked && spans[static_cast<size_t>(active)].first >= first && spans[static_cast<size_t>(active)].second <= last) {
@@ -324,6 +324,7 @@ void Window::show_detail() {
     const Kind kind = kind_named(item["kind"].integer());
     std::string code = item["detail"].str(), docs = doc_text(item["documentation"]), note = kind.name;
     if (code == label) code.clear();
+    if (completion_server && item["kind"].integer() == 1) note.clear();  // Just text, wherever the server has it from.
     if (!completion_server && item["kind"].integer() == 1) {
         // A word: the open files may define it.
         find_by_name(label, g.shown, false, [&](std::vector<Found> found) {

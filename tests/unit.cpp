@@ -1948,6 +1948,32 @@ void test_addresses() {
         for (size_t at = 0; at <= std::strlen(none); ++at) CHECK(!prose::url_at(none, at).length);
 }
 
+void test_server_settings() {
+    Settings s;
+    auto load = [&](const std::string &text) { return s.load(ini_lines(text)); };
+    CHECK(load("[server texlab]\ncommand=texlab --log '~/a b'\nfiles=.TEX; *.bib ;Makefile\nsettings={\"a\": \"\\\\s\"}\n"
+               "[server x]\nfiles=.h\ncommand=~/x\nlanguage=c\nauto_complete=false\n").empty());
+    CHECK(s.servers.size() == 2 && s.servers[0].name == "texlab" && s.servers[1].name == "x");
+    CHECK((s.servers[0].argv == std::vector<std::string>{"texlab", "--log", "~/a b"}));
+    CHECK(s.servers[0].settings == "{\"a\": \"\\\\s\"}");  // JSON keeps its backslashes.
+    CHECK(s.servers[0].serves("/a/B.tex") && s.servers[0].serves("/a/b.BIB") && s.servers[0].serves("/a/Makefile"));
+    CHECK(!s.servers[0].serves("/a/tex") && !s.servers[0].serves("/a/b.texx") && !s.servers[0].serves("/a/makefile"));
+    CHECK(s.servers[0].language_id("/a/b.tex") == "latex" && s.servers[0].language_id("/a/b.xyz") == "xyz" && s.servers[1].language_id("/a/b.h") == "c");
+    CHECK(s.servers[0].auto_complete && !s.servers[1].auto_complete);
+    // What is wrong is said, and that server is left out.
+    for (const char *bad : {"command=bin/x\nfiles=.c", "command='x\nfiles=.c", "command=\nfiles=.c", "files=.c", "command=x", "command=x\nfiles=", "command=x\nfiles=.py",
+                            "command=x\nfiles=.c\nsettings=[1]", "command=x\nfiles=.c\ninit_options={", "command=x\nfiles=.c\nauto_complete=maybe"})
+        CHECK(!load(std::string("[server a]\n") + bad + "\n").empty() && s.servers.empty());
+    const auto odd = load("[server a]\ncommand=x\nfiles=.c\nfile=.d\n");
+    CHECK(odd.size() == 1 && odd[0].line == 3 && odd[0].text.ends_with("did you mean files?"));
+    CHECK(load("[server]\n").size() == 1);
+    // The example in the defaults is right once it is not a comment.
+    std::string example;
+    const std::string all = Settings::template_text();
+    for (size_t at = all.find("#   [server texlab]"), end = all.find("\n#\n", at); at < end; at = all.find('\n', at) + 1) example += all.substr(at + 4, all.find('\n', at) - at - 3);
+    CHECK(load(example).empty() && s.servers.size() == 1 && s.servers[0].serves("a.sty"));
+}
+
 void test_settings() {
     auto load = [](const std::string &text, std::vector<IniProblem> *problems = nullptr) {
         Settings s;
@@ -2383,6 +2409,7 @@ int main() {
     g_free(made);
     test_csv();
     test_settings();
+    test_server_settings();
     test_themes();
     test_unselected();
     test_count();

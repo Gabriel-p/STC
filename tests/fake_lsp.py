@@ -8,6 +8,11 @@ publishes one warning for each "TODO" with the document version. Organize import
 renames the first TODO to DONE with a versioned edit. The uses of a name are
 those of the same word, without lines that say "elsewhere". FAKE_LSP_DELAY_MS
 delays every reply and notification, as a slow server would.
+
+With the argument "general" it is a server of files that are not Python: it asks
+for its settings, completes keys such as fig:one, finds definitions (the first
+use of a word) and references, and has more names once "fig:t" is typed. With
+"checker" it only finds problems, those that say FIXME, when a file is opened or saved.
 """
 
 import json
@@ -22,6 +27,7 @@ ENCODING = os.environ.get("FAKE_LSP_ENCODING", "utf-16")
 DELAY = int(os.environ.get("FAKE_LSP_DELAY_MS", "0")) / 1000
 DUMP = os.environ.get("FAKE_LSP_DUMP")
 LOG = os.environ.get("FAKE_LSP_LOG")
+GENERAL, CHECKER = "general" in sys.argv, "checker" in sys.argv
 docs = {}  # uri -> [text, version]
 encoding = "utf-16"
 
@@ -122,7 +128,10 @@ def position(text, index):
 def publish(uri):
     text, version = docs[uri]
     diagnostics = []
-    at = text.find("TODO")
+    if CHECKER:
+        diagnostics = [{"range": {"start": position(text, m.start()), "end": position(text, m.end())}, "severity": 1, "code": 7,
+                        "message": "FIXME left in the text"} for m in re.finditer("FIXME", text)]
+    at = -1 if CHECKER else text.find("TODO")
     while at >= 0:
         diagnostics.append({
             "range": {"start": position(text, at), "end": position(text, at + 4)},
@@ -148,6 +157,7 @@ def main():
         method, params = m.get("method"), m.get("params") or {}
         log(method, json.dumps(params, ensure_ascii=False)[:300])
         if "id" in m and method is None:
+            log("reply", json.dumps(m.get("result"), ensure_ascii=False))
             continue  # A reply to one of our requests.
         if method == "initialize":
             offered = params["capabilities"].get("general", {}).get("positionEncodings", ["utf-16"])
@@ -164,7 +174,14 @@ def main():
                     "definitionProvider": True,
                     "documentHighlightProvider": True,
                     "codeActionProvider": True,
-                }}})
+                } | ({"completionProvider": {"triggerCharacters": [":", "{"]}, "referencesProvider": True} if GENERAL else {})
+                if not CHECKER else {"textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": True}}}}})
+        elif method == "initialized" and GENERAL:
+            send({"jsonrpc": "2.0", "id": 900, "method": "workspace/configuration",
+                  "params": {"items": [{"section": "fake"}, {"section": "fake.deep.key"}, {"section": "other"}]}})
+        elif method == "textDocument/didSave" and CHECKER:
+            docs[params["textDocument"]["uri"]][0] = params["text"]
+            publish(params["textDocument"]["uri"])
         elif method == "textDocument/didOpen":
             d = params["textDocument"]
             docs[d["uri"]] = [d["text"], d["version"]]
@@ -182,13 +199,32 @@ def main():
                     text = change["text"]
             docs[uri] = [text, params["textDocument"]["version"]]
             dump(uri)
-            publish(uri)
+            if not CHECKER:
+                publish(uri)
         elif method == "textDocument/didClose":
             docs.pop(params["textDocument"]["uri"], None)
         elif method == "textDocument/hover":
             p = params["position"]
             send({"jsonrpc": "2.0", "id": m["id"], "result": {
                 "contents": {"kind": "markdown", "value": f"**fake** hover at {p['line']}:{p['character']}"}}})
+        elif method == "textDocument/completion" and GENERAL:
+            text = docs[params["textDocument"]["uri"]][0]
+            at = offset(text, params["position"])
+            begin = at - len(re.search(r"[\w:]*$", text[:at])[0])
+            typed = text[begin:at]
+            names = ["fig:one", "fig:only", "forest"] + (["fig:two"] if "t" in typed else [])
+            edit = {"start": position(text, begin), "end": position(text, at)}
+            items = [{"label": " " + n, "filterText": n, "kind": 18, "textEdit": {"range": edit, "newText": n}} for n in names]
+            items.append({"label": "form", "insertTextFormat": 2, "textEdit": {"range": edit, "newText": "form(${1:a}, $2)$0"}})
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {"isIncomplete": True, "items": items}})
+        elif method in ("textDocument/definition", "textDocument/references") and GENERAL:
+            uri = params["textDocument"]["uri"]
+            text = docs[uri][0]
+            at = offset(text, params["position"])
+            word = next((w[0] for w in re.finditer(r"\w+", text) if w.start() <= at <= w.end()), None)
+            uses = [{"uri": uri, "range": {"start": position(text, w.start()), "end": position(text, w.end())}}
+                    for w in re.finditer(rf"\b{word}\b", text)] if word else []
+            send({"jsonrpc": "2.0", "id": m["id"], "result": uses[0] if uses and method.endswith("definition") else uses})
         elif method == "textDocument/completion":
             send({"jsonrpc": "2.0", "id": m["id"], "result": [
                 {"label": "fake_alpha", "sortText": "1", "kind": 3, "detail": "def fake_alpha(a: int) -> str",

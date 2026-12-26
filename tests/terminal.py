@@ -543,6 +543,7 @@ def stacked(v, home):
 
 def tab_menu(v, app, downs):
     """Runs an entry of the menu of the tab placed last."""
+    app.wait("terminal tab at x=")
     x, y = map(int, re.findall(r"terminal tab at x=(\d+) y=(\d+)", app.text())[-1])
     count = app.text().count("terminal menu bar=1 tab=1")
     v.click(x, y, 3)
@@ -668,6 +669,94 @@ def beside(v, home):
     print("beside: messages at the right half of a terminal, in either order, and all of it without one")
 
 
+def sizes(v, home):
+    """The height of the panel and its division come back at the next start, and stay while its parts go and come."""
+    from window import drag
+    configure(home)
+    shell(home)
+    proj = make(home)
+
+    def last(app):
+        return tuple(map(int, re.findall(r"panel height=(\d+) split=(\d+) of (\d+)", app.text())[-1]))
+
+    def near(app, height, share):
+        def there():
+            if "panel height=" not in app.text():
+                return False
+            high, at, width = last(app)
+            return abs(high - height) < 2 and abs(at / width - share) < 0.01
+        wait_for(there, lambda: f"{re.findall('panel height.*', app.text())[-4:]}, not {height} and {share}")
+
+    def quits(app):
+        v.key(CTRL, "1")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+        assert "CRITICAL" not in app.text(), app.text()[-1500:]
+
+    with start(v, home, [proj, proj / "b.txt"], "b.txt") as app:
+        app.wait("menus filled")
+        v.key(CTRL, "t")
+        app.wait("terminal started")
+        app.wait("panel height=")
+        sleep(0.3)
+        width, height = geometry(v, "b.txt")
+        first = last(app)[0]
+        top = int(re.findall(r"terminal tab at x=\d+ y=(\d+)", app.text())[-1]) - 17
+        drag(v, 600, top, 600, top - 90)
+        high = last(app)[0]
+        assert 80 < high - first < 100, (first, high)
+        command(v, "show messages")
+        near(app, high, 0.5)
+        left, at = width - last(app)[2], last(app)[1]
+        drag(v, left + at, height - 100, left + at + 100, height - 100)
+        share = last(app)[1] / last(app)[2]
+        assert share > 0.6, last(app)
+        # Hidden and shown again, also after the side bar gave its place.
+        command(v, "show messages")
+        command(v, "toggle side bar")
+        sleep(0.4)
+        command(v, "show messages")
+        wait_for(lambda: last(app)[2] > width - 10, "the panel is not wider")
+        near(app, high, share)
+        command(v, "toggle side bar")
+        sleep(0.4)
+        near(app, high, share)
+        quits(app)
+    with start(v, home, [proj / "b.txt"], "b.txt", name="again") as app:
+        app.wait("terminal started")
+        near(app, high, share)
+        places = re.findall(r"messages at x=(\d+) width=\d+ of (\d+)", app.text())
+        assert abs(int(places[-1][0]) / int(places[-1][1]) - share) < 0.01, places
+        type_text(v, "yy")  # The keyboard is in the text.
+        assert app.clipboard().startswith(b"yy"), app.clipboard()
+        v.key(CTRL, "z")
+        command(v, "show messages")
+        sleep(0.3)
+        quits(app)
+    # Only the terminal was left open. The rest is kept for when they are asked for.
+    with start(v, home, [proj / "b.txt"], "b.txt", name="third") as app:
+        app.wait("terminal started")
+        sleep(0.5)
+        assert "messages at" not in app.text()
+        command(v, "show messages")
+        near(app, high, share)
+        command(v, "terminal close all tabs")
+        app.wait("terminal closed count=0")
+        command(v, "show messages")
+        app.wait("panel hidden", count=2)
+        quits(app)
+    # The first panel of a session has that height too, whatever is in it.
+    with start(v, home, [proj / "b.txt"], "b.txt", name="fourth") as app:
+        app.wait("start guard cleared")
+        command(v, "show messages")
+        app.wait("messages at x=0")
+        sleep(0.3)
+        _, height = geometry(v, "b.txt")
+        assert "panel height=" not in app.text(), "it was " + str(high) + ", " + str(last(app))
+        quits(app)
+    print("sizes: the height, and the division with the messages, after a restart, a hidden part and a wider window")
+
+
 def messages(v, home):
     """The panel lists what was said at the bottom and what the tools did."""
     configure(home)
@@ -699,7 +788,7 @@ def messages(v, home):
 
 
 def run():
-    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, names, beside, messages]
+    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

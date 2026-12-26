@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.8.6-alpha](https://img.shields.io/badge/version-0.8.6--alpha-3f9c8f)
+![Version 0.8.7-alpha](https://img.shields.io/badge/version-0.8.7--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -47,6 +47,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 
 ### Editing
 
+- **Any language server** for other files, such as texlab for LaTeX, clangd for C++ or fortls for Fortran: problems, completion, documentation, definitions and formatting. Pick it in "Set Up Language Servers…".
 - **Multiple cursors, Go to File and a command palette**, on the keys Sublime Text users know.
 - **Go to any function, class, section or label** of the project, and fold those you are not working on.
 - **Brackets and quotes close as you type**, and the pair around the cursor is underlined.
@@ -127,10 +128,13 @@ This downloads Scintilla and Lexilla, checks their checksums, builds STC and ins
 | Marks on changed lines against git, and the branch | git, from the first line above |
 | Building LaTeX, and previews of formulas | TeX Live with `latexmk`; `poppler-utils` for the previews |
 | Jumping between source and PDF | Okular or zathura |
+| Problems and completion in other languages | Their language server; "Set Up Language Servers…" in STC says how |
 | The terminal | The VTE library, `libvte-2.91-0`, which Ubuntu's desktop already has. It uses your own shell: bash, zsh or another |
 | Spell checking | The Hunspell library, `libhunspell-1.7-0`, which most desktops already have. English and Spanish dictionaries come with STC. |
 
 Other distributions with GTK 3, CMake 3.20 and a C++20 compiler should work, but only Ubuntu 24.04-based x86-64 systems have been tested.
+
+**Why GTK 3 and not GTK 4?** Scintilla, the engine that gives STC its multiple cursors, folding and syntax colours, supports GTK 2 and 3 on Linux, but not GTK 4. The GTK 4 alternative, GtkSourceView, has no equivalent editing with multiple cursors. GTK 3 is still maintained, and STC will consider moving once Scintilla supports GTK 4.
 
 ## Getting started
 

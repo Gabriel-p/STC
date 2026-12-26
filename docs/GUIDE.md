@@ -28,13 +28,13 @@ The gear button at the bottom left, or F10, opens the menu, which lists the comm
 
 Ctrl+T or Ctrl+\`, the button beside the gear, "View: Show Terminal" or the View menu shows a terminal below the editors, with your own shell. The first one starts in the project's folder that has the file being edited; without a project it starts in the file's folder, and without a file in the home folder. "Open Terminal Here" starts one in the folder of a file: it is in the right-click menu of files and folders in the side bar, of tabs and of the text. If a terminal is already waiting in that folder, it is shown instead. The + opens another one beside it, and each tab names the folder its shell is in and the program it runs. A right click on the bar with the tabs can put them in a column at the left, and on a tab "Duplicate" opens another terminal in the same folder, "Change Name…" gives the tab a name of your own and "Close All Tabs" closes all the terminals. An empty name brings back the folder and program.
 
-While you type in it, the terminal gets every key, also Ctrl+P, Ctrl+W and Escape, except the ones that lead out: Ctrl+T or Ctrl+\` hides it, as from the text, Ctrl+1…3 go to a pane, Ctrl+Shift+P opens the palette, and the zoom keys work. Ctrl+Shift+C and Ctrl+Shift+V copy and paste. A hidden terminal keeps running. STC asks before it quits or closes a tab where a program runs. The terminals of a project come back with it, and those of the plain window with its session: the tabs with their folders and names, and whether they were shown. What ran in them and what they printed do not, and each shell starts when its tab is first in front. The colours and the font are those of the editor.
+While you type in it, the terminal gets every key, also Ctrl+P, Ctrl+W and Escape, except the ones that lead out: Ctrl+T or Ctrl+\` hides it, as from the text, Ctrl+1…3 go to a pane, Ctrl+Shift+P opens the palette, and the zoom keys work. Ctrl+Shift+C and Ctrl+Shift+V copy and paste. A hidden terminal keeps running. STC asks before it quits or closes a tab where a program runs. The terminals of a project come back with it, and those of the plain window with its session: the tabs with their folders and names, whether they were shown, and the height of the panel. What ran in them and what they printed do not, and each shell starts when its tab is first in front. The colours and the font are those of the editor.
 
 While you type a command, the rest of the last one that began the same way shows in faint letters. Right or End takes it, Ctrl+Right takes one word, and any other key goes on as if it were not there. Commands typed in the same folder come first, then those from other folders and from the history of your shell, which STC only reads (bash and zsh). STC keeps its own list, the last few thousand commands with their folders, in `~/.local/state/stc/terminal-commands`, which only you can read. Lines that begin with a space, commands of several lines, passwords, and what you type into a program or over `ssh` are not kept. "Terminal: Forget Remembered Commands" deletes the list, and `suggest_commands=false` turns all of this off. If your shell suggests by itself, as fish does, its suggestion is the one that shows.
 
 ## Messages
 
-Messages at the bottom of the window go away after some seconds. "View: Show Messages", or a click on one while it is there, lists them all with their time, together with what the language servers and LaTeX builds did: when they started, stopped or failed, and the command that builds. Problems are red. "Copy All" puts the list on the clipboard, and Escape in the text or the list hides it. The list takes the place below the editors, or the right half of it while a terminal is open there; drag the line between them to divide it otherwise. The list has file names and paths in it, stays in memory and ends with the window. "Python: Show Language Server Log" has more about those servers.
+Messages at the bottom of the window go away after some seconds. "View: Show Messages", or a click on one while it is there, lists them all with their time, together with what the language servers and LaTeX builds did: when they started, stopped or failed, and the command that builds. Problems are red. "Copy All" puts the list on the clipboard, and Escape in the text or the list hides it. The list takes the place below the editors, or the right half of it while a terminal is open there; drag the line between them to divide it otherwise. If both are open when STC closes, both are there at the next start, divided the same way. The list has file names and paths in it, stays in memory and ends with the window. "Show Language Server Log" has more about those servers.
 
 ## Projects
 
@@ -90,6 +90,22 @@ Typing `\cite{` lists the bibliography's keys with author, year and title, `\ref
 **Adding a citation.** Copy a DOI, an arXiv number, an ADS code or the address of one of their pages, and press Ctrl+K Ctrl+C. STC fetches the entry, adds it to the document's `.bib` file and writes `\cite{…}` at the caret, with the command that the document uses most. Inside a `\cite{…}` it adds the key to it. A paper that the file already has is only cited. Entries come from doi.org and arXiv, which are asked only then and learn nothing but the identifier. For ADS codes, make a token on [its page](https://ui.adsabs.harvard.edu/user/settings/token) and set it as `ads_token` under `[LaTeX]`; ADS then also gives the entries of DOIs and arXiv numbers that it knows. It needs `python3`.
 
 **Previews.** Rest the pointer on a formula or an `\includegraphics`, or press Ctrl+K Ctrl+I at the caret, and a card shows it as it will look. Formulas are typeset with your document's macros, first in a plain document and, if that fails, with its own preamble; a formula with an error shows the error. They need `pdftocairo`, from the package `poppler-utils`, as PDF figures do. Figures in Markdown and reStructuredText files show too. `show_previews=false` under `[LaTeX]` leaves only the key.
+
+## Language servers
+
+A language server is a separate program that knows one language. ty and Ruff are the ones of Python; other kinds of files can have theirs too. "Set Up Language Servers…", in Tools > Language Servers, lists the most used: texlab for LaTeX, clangd for C and C++, fortls for Fortran, and those for shell scripts, Markdown, YAML, TOML, Rust, Go, JavaScript and Lua. Choosing one that is installed writes its section in your settings and starts it for the files that are open. For one that is not, STC shows how to install it, and does not do it for you. [Any other server](CONFIGURATION.md#language-servers) takes a few lines in the settings.
+
+A file with a server has, as far as the server offers them:
+
+- its problems underlined, with a dot beside the line, in "Show Problems in File" and with F8;
+- a list of names while you type, or with Ctrl+Space;
+- what is under the pointer explained, with links to its definition and references, and corrections of a problem there;
+- the arguments of a call after its bracket;
+- F12, Shift+F12, Ctrl+. for corrections, and "Format File". Only Python files are formatted when you save.
+
+The name of the server is at the bottom, with its problems counted. Click it to restart the server or read its log. In LaTeX, STC's own lists, definitions, previews and build problems come first, and the server adds the rest, such as the names of commands and packages. Kinds of files that STC does not colour stay in one colour.
+
+A server is a program that you installed and STC runs, in the folder of the project. Some, such as rust-analyzer, run code of the project to understand it: do not open projects you do not trust with those.
 
 ## Spelling
 

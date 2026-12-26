@@ -94,6 +94,14 @@ The interpreter for a run and for the language servers comes from the same order
 
 Not yet: rename, workspace symbols, signature help and semantic highlighting. Go to Symbol still uses the milestone 3 index. Pyright support follows the protocol but is untested here, because Pyright is not installed on the reference system. The language servers use the project root as their only workspace folder.
 
+### Other language servers
+
+Since 0.8.7 `src/app/servers.cpp` gives any kind of file up to two servers from the `[server NAME]` sections. They are a `PythonWorkspace` with `general` filled in, so the synchronization, the offsets, the late answers and the restarts are those of ty and Ruff and there is one path to keep correct. A workspace belongs to a folder and a pair of sections; two kinds of files with the same servers share it. The differences are few: the file's ending decides the servers instead of its syntax, the environment and trust of Python have no part, what is typed is matched from the start of the server's edit instead of the word, a list marked incomplete is asked for again, and `didSave` is sent.
+
+No section exists by default and only the user's settings can have one, because STC runs its command. STC does not install servers, unlike ty and Ruff: they come from many places and some need a compiler. In LaTeX a server is asked only after a command's backslash or inside braces, and only when STC's own lists have nothing, so its answers never replace the labels and entries of the document that STC knows.
+
+Not yet: snippets on purpose (STC says it has none, and copes with servers that send them), the documentation some servers give only on a second request, rename, and semantic colours for languages without a lexer here.
+
 ### LaTeX
 
 1. Resolve the main document from an explicit project choice, a root comment or an unambiguous parent containing `\documentclass` and including the active chapter. Detect cycles and ask when several roots fit. Resolve relative paths against their containing files.
@@ -123,7 +131,7 @@ Hard Wrap has the same split: `src/tools/hardwrap.cpp` finds, from the text alon
 
 Loading a dictionary takes about 35 ms and a suggestion up to 50 ms, so nothing of Hunspell runs on the main thread. When typing has paused for 400 ms, the whole text is copied and checked on a worker, 2 MB in about 200 ms, and the answers are dropped if the text has changed since. Answers are cached per word, so later checks take a few milliseconds at most. Only the marks that differ are touched. A word is right if any of the chosen dictionaries has it; suggestions come first from the dictionary that knows more of the words in the same line, then in the text around it. Ctrl+. on a marked word lists them, with "Add to the dictionary" and "Ignore". Since 0.7.9 both write the settings, where other windows see them, and only the spelling is done anew when nothing else in the settings changed. A right click has the same list in the menu itself. The menu waits up to 300 ms for the worker, as items that appear later would move the others under the pointer; past that it opens with "Show Them…" in their place.
 
-Not yet: TexLab. The milestone plan named it for navigation and bibliography completion. STC's index covers completion of citations, labels and environments and go to definition, without a server. TexLab is not installed on the reference system, so it could not be tested. Also not yet: completion of file names and packages, rename of labels, BibTeX warnings placed on their entries, Biber's output (Biber is not installed here), and Evince, whose forward search needs D-Bus.
+The milestone plan named TexLab for navigation and bibliography completion. STC's index covers completion of citations, labels and environments and go to definition, without a server. Since 0.8.7 TexLab is a server that the user can add, for the names of commands and packages, references and its own checks. Not yet: rename of labels, BibTeX warnings placed on their entries, Biber's output (Biber is not installed here), and Evince, whose forward search needs D-Bus.
 
 ## Window, panes and minimap
 

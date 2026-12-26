@@ -39,7 +39,7 @@ void Window::watch_configs_soon() {
 void Window::watch_configs() {
     std::set<fs::path> wanted;
     for (const auto &b : buffers) {
-        if (!b->workspace) continue;
+        if (!b->workspace || general(b.get())) continue;
         for (fs::path dir = b->path.parent_path(); dir.has_relative_path() && wanted.insert(dir).second;) dir = dir.parent_path();
     }
     if (!wanted.empty())
@@ -106,7 +106,7 @@ void Window::tell_configs() {
     if (changes.a.empty()) return;
     for (auto &ws : workspaces)
         for (auto &server : ws->servers)
-            if (server) server->notify("workspace/didChangeWatchedFiles", json::Value::object({{"changes", changes}}));
+            if (server && ws->general.empty()) server->notify("workspace/didChangeWatchedFiles", json::Value::object({{"changes", changes}}));
 }
 
 }  // namespace stc

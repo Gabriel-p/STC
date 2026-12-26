@@ -173,7 +173,7 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
         auto *press = gtk_event_box_new();
         gtk_event_box_set_visible_window(GTK_EVENT_BOX(press), false);
         gtk_widget_set_tooltip_text(press, "Go to Definition");
-        auto *label = card_label(python_markup(card.code), "hover-code");
+        auto *label = card_label(card.python ? python_markup(card.code) : escape_markup(card.code), "hover-code");
         code_font(label, e);
         gtk_container_add(GTK_CONTAINER(press), label);
         gtk_box_pack_start(GTK_BOX(text), press, false, false, 0);

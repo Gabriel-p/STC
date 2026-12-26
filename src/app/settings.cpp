@@ -1,6 +1,7 @@
 #include "settings.hpp"
 #include "io/encoding.hpp"
 #include "keymap.hpp"
+#include "tools/json.hpp"
 
 #include <glib.h>
 
@@ -123,7 +124,9 @@ public:
             const IniLine &l = lines[i];
             if (l.comment || l.blank) continue;
             if (l.head) {
-                if (!sections.count(l.section)) problems.push_back({i, "There is no section [" + l.section + "]"});
+                if (!sections.count(l.section))
+                    problems.push_back({i, "There is no section [" + l.section + "]" +
+                                               (l.section == "server" ? ": give the server a name, as in [server texlab]" : "")});
             } else if (l.key.empty()) {
                 problems.push_back({i, "This is not a setting: write name=value"});
             } else if (l.section.empty()) {
@@ -147,6 +150,55 @@ private:
     std::map<std::pair<std::string, std::string>, size_t> have;
     std::set<std::pair<std::string, std::string>> known;
 };
+
+constexpr const char *kServerHead = "server ";
+
+// The sections of language servers, by their first line.
+void read_servers(Reader &in, const std::vector<IniLine> &lines, std::vector<IniProblem> &problems, std::vector<ServerPrefs> &out) {
+    std::set<std::string> seen;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::string &section = lines[i].section;
+        if (!lines[i].head || !section.starts_with(kServerHead) || !seen.insert(section).second) continue;
+        ServerPrefs s;
+        s.name = trimmed(section.substr(std::strlen(kServerHead)));
+        const size_t wrong = problems.size();
+        // Not text(): the shell's quotes and JSON have their own use for a backslash.
+        in.value(section.c_str(), "command", [&](const std::string &v) {
+            int count = 0;
+            char **words = nullptr;
+            if (!g_shell_parse_argv(v.c_str(), &count, &words, nullptr)) return std::string("must be a program and its arguments");
+            s.argv.assign(words, words + count);
+            g_strfreev(words);
+            return std::string(s.argv[0].find('/') != std::string::npos && s.argv[0][0] != '/' && !s.argv[0].starts_with("~/")
+                                   ? "must start with a program's name or its whole path" : "");
+        });
+        in.list(section.c_str(), "files", s.files);
+        for (auto &f : s.files)
+            if (f[0] == '*' && f.size() > 1 && f[1] == '.') f.erase(0, 1);
+        for (auto &f : s.files)
+            if (f[0] == '.') std::transform(f.begin(), f.end(), f.begin(), [](char c) { return g_ascii_tolower(c); });
+        in.value(section.c_str(), "files", [&](const std::string &) {
+            const bool python = std::any_of(s.files.begin(), s.files.end(), [](const std::string &f) { return f == ".py" || f == ".pyi" || f == ".pyw"; });
+            return std::string(python ? "must be without Python files, whose servers are in [Python]" : "");
+        });
+        in.text(section.c_str(), "language", s.language);
+        in.list(section.c_str(), "root_files", s.root_files);
+        auto object = [&](const char *key, std::string &into) {
+            in.value(section.c_str(), key, [&](const std::string &v) {
+                json::Value parsed;
+                if (!v.empty() && (!json::parse(v, parsed) || !parsed.is_object())) return std::string("must be JSON in one line, as in {\"name\": {\"key\": true}}");
+                into = v;
+                return std::string();
+            });
+        };
+        object("settings", s.settings);
+        object("init_options", s.init_options);
+        in.flag(section.c_str(), "auto_complete", s.auto_complete);
+        if (problems.size() == wrong && (s.argv.empty() || s.files.empty()))
+            problems.push_back({i, "[" + section + "] needs " + (s.argv.empty() ? "a command, such as command=texlab" : "its kinds of files, such as files=.tex;.bib")});
+        if (problems.size() == wrong) out.push_back(std::move(s));
+    }
+}
 
 void read(Reader &in, const char *group, Values &v) {
     if (std::string font; in.text(group, "font_face", font), !font.empty()) v.look.font = font;
@@ -383,6 +435,25 @@ show_hover=true
 # Tables have no ruler, whatever [editor] says.
 ruler=0
 
+# LANGUAGE SERVERS FOR OTHER FILES: programs that find errors, complete names
+# and go to definitions, one section for each. There are none by default, since
+# STC runs what the section names. "Set Up Language Servers" writes it for the
+# most used ones. A file uses the first two sections that name its kind; Python
+# has its own above. For example, texlab for LaTeX:
+#
+#   [server texlab]
+#   command=texlab
+#   files=.tex;.bib;.sty;.cls
+#
+# command is the program, or its whole path, with its arguments, and files the
+# endings of its files or whole names. These lines can be there too:
+#
+#   language=latex      what the server calls these files, if STC does not know
+#   root_files=a;b      its folder is the nearest one with a file called so
+#   auto_complete=true  lists names while you type; Ctrl+Space always does
+#   settings={"texlab": {"chktex": {"onOpenAndSave": true}}}
+#   init_options={}     both are JSON in one line, from the server's own manual
+
 )") + Keymap::template_text(common_keys);
 }
 
@@ -593,6 +664,8 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.flag("CSV", "allow_newlines_in_fields", csv.allow_newlines);
     in.flag("CSV", "show_hover", csv.show_hover);
 
+    read_servers(in, lines, problems, servers);
+
     for (const Language language : kLanguages) {
         Values v = base;
         if (language == Language::Csv) {
@@ -610,6 +683,34 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     }
     in.rest();
     return problems;
+}
+
+bool ServerPrefs::serves(const std::filesystem::path &file) const {
+    const std::string whole = file.filename().string();
+    std::string ending = file.extension().string();
+    std::transform(ending.begin(), ending.end(), ending.begin(), [](char c) { return g_ascii_tolower(c); });
+    return std::any_of(files.begin(), files.end(), [&](const std::string &f) { return f == whole || (!ending.empty() && f == ending); });
+}
+
+// The protocol's names for what most servers read.
+std::string ServerPrefs::language_id(const std::filesystem::path &file) const {
+    if (!language.empty()) return language;
+    static const std::map<std::string, const char *> known{
+        {".tex", "latex"}, {".ltx", "latex"}, {".sty", "latex"}, {".cls", "latex"}, {".bib", "bibtex"},
+        {".c", "c"}, {".h", "c"}, {".cc", "cpp"}, {".cpp", "cpp"}, {".cxx", "cpp"}, {".hh", "cpp"}, {".hpp", "cpp"}, {".hxx", "cpp"},
+        {".f", "fortran"}, {".for", "fortran"}, {".f77", "fortran"}, {".f90", "fortran"}, {".f95", "fortran"}, {".f03", "fortran"}, {".f08", "fortran"},
+        {".sh", "shellscript"}, {".bash", "shellscript"}, {".zsh", "shellscript"}, {".rs", "rust"}, {".go", "go"},
+        {".js", "javascript"}, {".mjs", "javascript"}, {".cjs", "javascript"}, {".jsx", "javascriptreact"}, {".ts", "typescript"}, {".tsx", "typescriptreact"},
+        {".md", "markdown"}, {".markdown", "markdown"}, {".rst", "restructuredtext"}, {".yml", "yaml"}, {".yaml", "yaml"}, {".json", "json"},
+        {".jsonc", "jsonc"}, {".toml", "toml"}, {".lua", "lua"}, {".r", "r"}, {".jl", "julia"}, {".html", "html"}, {".css", "css"}, {".java", "java"},
+        {".rb", "ruby"}, {".pl", "perl"}, {".sql", "sql"}, {".tcl", "tcl"}, {".m", "matlab"}, {".cs", "csharp"}, {".php", "php"}, {".zig", "zig"}};
+    std::string ending = file.extension().string();
+    std::transform(ending.begin(), ending.end(), ending.begin(), [](char c) { return g_ascii_tolower(c); });
+    if (const auto it = known.find(ending); it != known.end()) return it->second;
+    // Others by their ending, or by their name as in dockerfile.
+    std::string rest = ending.size() > 1 ? ending.substr(1) : file.filename().string();
+    std::transform(rest.begin(), rest.end(), rest.begin(), [](char c) { return g_ascii_tolower(c); });
+    return rest;
 }
 
 const Values &Settings::get(Language language) const {

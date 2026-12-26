@@ -805,3 +805,13 @@ Measured on 26 December 2026 in alternation with the 0.8.5-alpha release `ce3459
 For launch, over 20 pairs, the median of the paired differences was 0.9 ms to the first frame and -0.1 ms to the first edit. The four runs of tab switches had a p95 of 15.6 to 18.0 ms with 0.8.6 and of 15.6 to 18.3 ms with 0.8.5, so the difference in the table is within that between runs.
 
 All suites and the Wayland tests passed on that binary. In the first run a test of terminal suggestions failed, since it expected no terminal after a restart; it was corrected, and all terminal tests ran again. An AddressSanitizer build ran the unit tests and those of prompts, terminals, messages and saved projects without memory errors.
+
+## 0.8.7 The size of the lower panel, and language servers
+
+The height of the panel, and its division between a terminal and the messages, are kept in the session or project. `tests/terminal.py sizes` drags both dividers and finds them within 2 pixels and one hundredth of the width after a restart, after the messages were hidden and shown, and after the side bar made the panel wider in between. In that last case 0.8.6 put it at 72% of the width instead of half.
+
+Language servers for files that are not Python were tried with the real programs: texlab 5.26.0, clangd 18.1.3 and fortls 3.2.2, from copies outside the system. All three completed names, answered a definition and explained a name under the caret; texlab and clangd found the errors in the files and answered "Format File". clangd and fortls showed the arguments of a call, texlab found references, and its ChkTeX warnings came after a save, through a setting in its section. The other servers in the list of "Set Up Language Servers" were not run; their commands and install lines are from their own documentation. `tests/servers.py` repeats the protocol's part with the fake server.
+
+The binary is `223384b814bf`. All 26 suites and the Wayland tests passed on it, except `terminal.py names`, which clicked a tab before it was placed. With the test waiting for that it passed 16 times in a row, and the three tests after it in that suite passed by themselves. An AddressSanitizer build ran the unit tests and 17 tests of servers, Python, LaTeX, completion and terminals without memory errors.
+
+Speed against 0.8.6, in alternating runs on an otherwise idle machine and with no server set up: the first frame of a small file came 0.5 ms earlier and its first typed letter 0.2 ms later, in the median of 20 pairs. Typing had 95th percentiles of 17.9 and 18.0 ms in Python against 18.0 and 18.0, and 17.8 ms in LaTeX against 17.8 and 17.9; switching tabs 16.8 and 17.3 ms against 18.5 and 16.7. These differences are within the noise.
