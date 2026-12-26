@@ -123,9 +123,12 @@ void Window::hide_find() {
     for (auto &b : buffers)  // Also in tabs left while searching.
         if (std::exchange(b->highlighted, false) && b->ready && b->doc)
             with_doc(b.get(), [](Editor &e) {
-                e.send(SCI_SETINDICATORCURRENT, indicator);
-                e.send(SCI_INDICATORCLEARRANGE, 0, e.send(SCI_GETLENGTH));
+                for (const int each : {indicator, match_indicator, match_text_indicator}) {
+                    e.send(SCI_SETINDICATORCURRENT, each);
+                    e.send(SCI_INDICATORCLEARRANGE, 0, e.send(SCI_GETLENGTH));
+                }
             });
+    match_serial = 0;
     gtk_widget_grab_focus(current().view->edit.widget);
     mark_words(current());
 }
@@ -134,6 +137,29 @@ void Window::clear_highlights(Group &g) {
     if (!g.shown) return;
     g.view->edit.send(SCI_SETINDICATORCURRENT, indicator);
     g.view->edit.send(SCI_INDICATORCLEARRANGE, 0, g.view->edit.send(SCI_GETLENGTH));
+    mark_match(g, 0, 0);
+}
+
+// Fills the match that the find bar is at. An empty range is none.
+void Window::mark_match(Group &g, sptr_t from, sptr_t to) {
+    if (!g.shown) return;
+    Editor &e = g.view->edit;
+    const bool had = std::exchange(match_serial, to > from ? g.shown->serial : 0) == g.shown->serial;
+    for (const int each : {match_indicator, match_text_indicator}) {
+        e.send(SCI_SETINDICATORCURRENT, each);
+        if (had) e.send(SCI_INDICATORCLEARRANGE, 0, e.send(SCI_GETLENGTH));
+        if (to > from) e.send(SCI_INDICATORFILLRANGE, from, to - from);
+    }
+    if (to > from) g.shown->highlighted = true;
+}
+
+// It is that match only while it is selected.
+void Window::check_match(Group &g) {
+    if (!match_serial || !g.shown || g.shown->serial != match_serial) return;
+    const Editor &e = g.view->edit;
+    const sptr_t from = e.send(SCI_GETSELECTIONSTART), to = e.send(SCI_GETSELECTIONEND);
+    if (to > from && e.send(SCI_INDICATORVALUEAT, match_indicator, from) && e.send(SCI_INDICATOREND, match_indicator, from) == to) return;
+    mark_match(g, 0, 0);
 }
 
 int Window::search_flags() {
@@ -238,6 +264,7 @@ bool Window::find_step(bool forward, bool from_selection_start) {
     const sptr_t match_end = e.send(SCI_GETTARGETEND);
     e.send(SCI_SETSELECTION, match_end, found);
     e.send(SCI_SCROLLRANGE, found, match_end);
+    if (find_showing()) mark_match(g, found, match_end);  // At once; the others follow.
     highlight_matches();
     return true;
 }
@@ -272,7 +299,8 @@ void Window::highlight_matches() {
             return G_SOURCE_REMOVE;
         }
         const int flags = w->search_flags();
-        const sptr_t selection = e.send(SCI_GETSELECTIONSTART);
+        const sptr_t selection = e.send(SCI_GETSELECTIONSTART), selection_end = e.send(SCI_GETSELECTIONEND);
+        sptr_t at = 0, at_end = 0;
         const gint64 deadline = g_get_monotonic_time() + 30000;
         e.send(SCI_SETINDICATORCURRENT, indicator);
         sptr_t pos = 0, count = 0, current = 0, found = 0;
@@ -284,6 +312,7 @@ void Window::highlight_matches() {
             const sptr_t end = e.send(SCI_GETTARGETEND);
             ++count;
             if (found == selection) current = count;
+            if (found == selection && end == selection_end) at = found, at_end = end;
             if (end > found) e.send(SCI_INDICATORFILLRANGE, found, end - found);
             pos = end > found ? end : e.send(SCI_POSITIONAFTER, found);
             if (end == found && pos == found) break;
@@ -292,6 +321,7 @@ void Window::highlight_matches() {
                 break;
             }
         }
+        w->mark_match(g, at, at_end);
         std::string text = found == -2 ? "Invalid pattern" : !count ? "No matches"
             : (current ? std::to_string(current) + " of " : std::string()) + std::to_string(count)
                 + (partial ? "+" : "") + (count == 1 ? " match" : " matches");

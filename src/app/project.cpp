@@ -1166,6 +1166,7 @@ void Window::preview_file(const fs::path &where) {
     b->path = path;
     b->lang = language_for(path);
     b->wrap = settings.get(b->lang).wrap || force_wrap;
+    b->minimap = settings.get(b->lang).minimap;
     // The file that was active when Go to File opened stays, so Escape can
     // return to it even when it is itself a preview.
     const bool palette_open = palette && gtk_widget_get_visible(palette);
@@ -1216,6 +1217,7 @@ BufferPtr Window::open_hidden(const fs::path &where) {
     b->path = path;
     b->lang = language_for(path);
     b->wrap = settings.get(b->lang).wrap || force_wrap;
+    b->minimap = settings.get(b->lang).minimap;
     add_tab(current(), b);
     load(b);
     return b;

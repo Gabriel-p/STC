@@ -87,6 +87,7 @@ void Window::open_repl(bool interactive, const fs::path &file, int from) {
     b->label = runs_file ? "Python" : "Python >>";
     b->lang = Language::Python;
     b->wrap = settings.get(Language::Python).wrap || force_wrap;
+    b->minimap = settings.get(Language::Python).minimap;
     b->doc = util.send(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT);
     b->ready = true;
     b->repl = std::make_unique<Repl>();

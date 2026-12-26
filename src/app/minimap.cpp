@@ -104,7 +104,7 @@ gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
     if (!live(*g)) return true;
     if (!m.inked) {
         for (int style = 0; style < 256; ++style) m.ink[style] = uint32_t(main.send(SCI_STYLEGETFORE, style));
-        m.match = uint32_t(main.send(SCI_INDICGETFORE, find_indicator));
+        m.match = uint32_t(main.send(SCI_INDICGETFORE, match_indicator));
         m.info = uint32_t(main.send(SCI_INDICGETFORE, info_indicator));
         m.warning = uint32_t(main.send(SCI_INDICGETFORE, warning_indicator));
         m.error = uint32_t(main.send(SCI_INDICGETFORE, error_indicator));
@@ -320,7 +320,7 @@ void Window::build_minimap(Group &g) {
             gtk_widget_queue_draw(gr->map->area);
             return false;
         }), grp);
-    gtk_widget_set_no_show_all(m.frame, !minimap_visible);
+    gtk_widget_set_no_show_all(m.frame, !minimap_on(g));
     // Narrow groups, such as a 2x2 grid in a small window, give the text all their width.
     g_signal_connect(g.box, "size-allocate", callback([](GtkWidget *, GdkRectangle *a, Group *gr) {
         Minimap &mm = *gr->map;
@@ -331,14 +331,22 @@ void Window::build_minimap(Group &g) {
             map.narrow_idle = 0;
             if (grp->win->closed) return G_SOURCE_REMOVE;
             map.narrow = gtk_widget_get_allocated_width(grp->box) < kNarrow;
-            grp->win->show_minimaps(grp->win->minimap_visible);
+            grp->win->show_minimaps();
             return G_SOURCE_REMOVE;
         }, gr);
     }), grp);
 }
 
+bool Window::minimap_on(const Group &g) const {
+    const Buffer *b = g.shown;
+    if (!b && g.active >= 0 && g.active < static_cast<int>(g.tabs.size())) b = g.tabs[g.active].buf.get();  // Still loading.
+    return g.map && !g.map->narrow && (b ? b->minimap : settings.base.minimap);
+}
+
 void Window::minimap_follow(Group &g) {
-    if (!g.map || !minimap_visible || g.map->narrow) return;
+    if (!g.map) return;
+    place_minimap(g);
+    if (!minimap_on(g)) return;
     Minimap &m = *g.map;
     Buffer *want = g.shown && !g.shown->reduced ? g.shown : nullptr;
     const Language lang = want && !force_plain ? want->lang : Language::Plain;
@@ -377,7 +385,7 @@ void Window::minimap_after_paint() {
 
 void Window::minimap_attach(Group &g) {
     Minimap &m = *g.map;
-    if (!minimap_visible || m.narrow) return;
+    if (!minimap_on(g)) return;
     const gint64 began = g_get_monotonic_time();
     Buffer *want = g.shown && !g.shown->reduced ? g.shown : nullptr;
     m.buf = want;
@@ -405,7 +413,7 @@ void Window::minimap_attach(Group &g) {
 // Called when the editor scrolls or its text changes; `redraw` asks for the
 // bars to be drawn again even if neither the overview nor the shade moved.
 void Window::minimap_sync(Group &g, bool redraw) {
-    if (!g.map || !minimap_visible || g.map->narrow) return;
+    if (!minimap_on(g)) return;
     Minimap &m = *g.map;
     double y = 0, h = 0;
     if (live(g)) {
@@ -443,7 +451,7 @@ void Window::minimap_rows(Group &g, sptr_t first, sptr_t last) {
 // Queues the overview rows that a change to the text, its styling or its
 // indicators touched. A change that adds or removes lines redraws every row below it.
 void Window::minimap_changed(Group &g, const SCNotification &n) {
-    if (!g.map || !minimap_visible || g.map->narrow) return;
+    if (!minimap_on(g)) return;
     Minimap &m = *g.map;
     if (m.styling || m.top < 0 || !live(g)) return;
     if (!(n.modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT | SC_MOD_CHANGESTYLE | SC_MOD_CHANGEINDICATOR)))
@@ -460,7 +468,7 @@ void Window::minimap_changed(Group &g, const SCNotification &n) {
 // Queues the rows of the old and the new selected lines when the selection
 // changes. Moving a caret with nothing selected redraws nothing.
 void Window::minimap_selection(Group &g) {
-    if (!g.map || !minimap_visible || g.map->narrow) return;
+    if (!minimap_on(g)) return;
     Minimap &m = *g.map;
     if (m.top < 0 || !live(g)) return;
     Editor &main = g.view->edit;
@@ -486,27 +494,24 @@ void Window::minimap_scroll_to(Group &g, double y) {
     scroll_main(g, double(std::max<sptr_t>(0, g.map->top)) + y / kLine - double(measure(g).lines) / 2);
 }
 
-void Window::show_minimaps(bool visible) {
-    minimap_visible = visible;
+// Shows or hides it as the tab in front says.
+void Window::place_minimap(Group &g) {
+    Minimap &m = *g.map;
+    const bool show = minimap_on(g);
+    gtk_widget_set_no_show_all(m.frame, !show);
+    if (show == gtk_widget_get_visible(m.frame) && (show || !m.buf)) return;
+    if (show) return gtk_widget_show_all(m.frame);
+    gtk_widget_hide(m.frame);
+    if (trace) std::fprintf(stderr, "minimap hidden group=%d%s\n", g.index, m.narrow ? " narrow" : "");
+    if (m.idle) g_source_remove(std::exchange(m.idle, 0));
+    m.waiting = false;
+    m.buf = nullptr;
+    m.shade_h = 0;
+}
+
+void Window::show_minimaps() {
     if (closed) return;
-    for (auto &g : groups) {
-        if (!g->map) continue;
-        Minimap &m = *g->map;
-        const bool show = visible && !m.narrow;
-        gtk_widget_set_no_show_all(m.frame, !show);
-        if (show == gtk_widget_get_visible(m.frame) && (show || !m.buf)) continue;
-        if (show) {
-            gtk_widget_show_all(m.frame);
-            minimap_follow(*g);
-        } else {
-            gtk_widget_hide(m.frame);
-            if (trace) std::fprintf(stderr, "minimap hidden group=%d%s\n", g->index, m.narrow ? " narrow" : "");
-            if (m.idle) g_source_remove(std::exchange(m.idle, 0));
-            m.waiting = false;
-            m.buf = nullptr;
-            m.shade_h = 0;
-        }
-    }
+    for (auto &g : groups) minimap_follow(*g);
     update_menu_checks();
 }
 

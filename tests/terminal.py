@@ -480,6 +480,67 @@ def button(v, home):
     print("button: shows and hides the terminal, which never goes below the side bar")
 
 
+def stacked(v, home):
+    """The tabs go to a column at the left and back, from the menu of the bar; a tab's menu makes another like it."""
+    configure(home)
+    shell(home)
+    proj = make(home)
+    ini = home / ".config/stc/settings-user.ini"
+    with start(v, home, [proj, proj / "sub/a.py"], "a.py", fresh=True) as app:
+        app.wait("menus filled")
+        command(v, "open terminal here")
+        app.wait("terminal started")
+        app.wait("terminal name sub")
+        top = int(re.findall(r"terminal tab at x=\d+ y=(\d+)", app.text())[-1])
+
+        def tab():
+            x, y = map(int, re.findall(r"terminal tab at x=(\d+) y=(\d+)", app.text())[-1])
+            return x, y
+
+        # On the tab: Duplicate, Close Terminal, and the way the tabs are placed.
+        x, _ = tab()
+        v.click(x, top, 3)
+        app.wait("terminal menu bar=1 tab=1")
+        sleep(0.2)
+        v.key("Down")
+        v.key("Return")
+        app.wait("terminal started", count=2)
+        assert run_line(v, home, "pwd") == str(proj / "sub")
+        # Beside the tabs, where the menu is about none of them.
+        width, _ = geometry(v, "a.py")
+        v.click(width - 120, top, 3)
+        app.wait("terminal menu bar=1 tab=0")
+        sleep(0.2)
+        v.key("Up")
+        v.key("Return")
+        app.wait("terminal tabs vertical")
+        assert "[terminal]\nvertical_tabs=true\n" in ini.read_text(), ini.read_text()
+        sleep(0.5)
+        first, second = [tuple(map(int, t)) for t in re.findall(r"terminal tab at x=(\d+) y=(\d+)", app.text())[-2:]]
+        assert first[0] == second[0] and abs(first[1] - second[1]) > 20, (first, second)
+        # The keys still go to a terminal, and a click chooses another.
+        assert run_line(v, home, "echo there") == "there"
+        v.click(*min(first, second, key=lambda t: t[1]))
+        assert run_line(v, home, "echo first") == "first"
+        if len(sys.argv) > 2:
+            v.shot(sys.argv[2])
+        v.key(CTRL, "d")
+        app.wait("terminal closed count=1")
+        v.key(CTRL, "1")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, [proj / "b.txt"], "b.txt", name="again", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal tabs vertical")
+        app.wait("terminal started")
+        command(v, "stack tabs vertically")
+        app.wait("terminal tabs horizontal")
+        to_terminal(v)
+        assert run_line(v, home, "echo back") == "back"
+        assert "CRITICAL" not in app.text(), app.text()[-1500:]
+    print("stacked: a column and back, remembered; Duplicate and New Terminal from the bar")
+
+
 def messages(v, home):
     """The panel lists what was said at the bottom and what the tools did."""
     configure(home)
@@ -511,7 +572,7 @@ def messages(v, home):
 
 
 def run():
-    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, messages]
+    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

@@ -407,6 +407,8 @@ def about(v, home):
         assert not dialog_shown(v)
         command(v, "stc about")
         app.wait("about shown version=")
+        # The address of the source is a link.
+        assert "about link=https://github.com/Gabriel-p/STC\n" in app.text()
         assert re.search(r"about picture=/\S+io\.github\.stc\.Editor\.svg", app.text()), app.text()
         wait_for(lambda: dialog_shown(v), "no About dialog")
         v.key("Escape")
@@ -2027,6 +2029,82 @@ def lists(v, home):
     print("lists: round at both ends, Home and End")
 
 
+def match_look(v, home):
+    """As in Sublime Text, the match a search is at is filled, with dark letters, and the others have a line around them."""
+    configure(home)
+    (home / "a.py").write_text("name = 1\nother = name\nlast = name\n")
+    gold, teal, dark = (0xFA, 0xC7, 0x61), (0x5F, 0xB4, 0xB4), (0x33, 0x33, 0x33)
+
+    def cells(row, column):
+        """How many pixels around a word of four letters have each colour."""
+        data = v.pixels((325 + column * 9, 38 + row * ROW, 38, ROW))
+        pixels = [tuple(data[i:i + 3][::-1]) for i in range(0, len(data), 4)]
+        return [sum(near(p, c, 4) for p in pixels) for c in (gold, teal, dark)]
+
+    def filled(*want):
+        places = ((0, 0), (1, 8), (2, 7))
+        seen = [cells(*p) for p in places]
+        return [s[0] > 300 for s in seen] == list(want), seen
+
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        v.key(CTRL, "d")
+        v.key(CTRL, "f")
+        wait_for(lambda: filled(True, False, False)[0], lambda: str(filled()), 4)
+        sleep(0.3)
+        one, two, three = filled()[1]
+        assert one[2] > 5 and one[1] == 0, one
+        assert two[1] > 60 and three[1] > 60 and two[0] == three[0] == 0, (two, three)
+        v.key("Return")
+        wait_for(lambda: filled(False, True, False)[0], lambda: str(filled()), 4)
+        # Another place in the text, with the bar still there: all have only the line.
+        v.click(600, 300)
+        wait_for(lambda: filled(False, False, False)[0], lambda: str(filled()), 4)
+        assert all(s[1] > 60 for s in filled()[1]), filled()
+        v.key(CTRL, "f")
+        v.key("Return")
+        wait_for(lambda: True in [s[0] > 300 for s in filled()[1]], lambda: str(filled()), 4)
+        v.key("Escape")
+        wait_for(lambda: all(s[0] == s[1] == 0 for s in filled()[1]), lambda: str(filled()), 4)
+    print("match_look: one filled, the others outlined, none after the search")
+
+
+def tab_minimaps(v, home):
+    """The minimap is shown or hidden for one tab, which is remembered; the settings say how a file opens."""
+    configure(home, "minimap=true\n\n[LaTeX]\nminimap=false\n")
+    for name in "a.py", "b.py", "c.tex":
+        (home / name).write_text("words = 1\n" * 30)
+
+    def at(app):
+        lines = [line for line in app.text().splitlines() if line.startswith(("minimap hidden", "minimap group=0")) and "first=" not in line]
+        return "hidden" if lines and "hidden" in lines[-1] else lines[-1].split()[2] if lines else ""
+
+    with start(v, home, [home / "a.py", home / "b.py"], "b.py", fresh=True) as app:
+        app.wait("minimap group=0 b.py at")
+        command(v, "toggle minimap")
+        wait_for(lambda: at(app) == "hidden", lambda: at(app), 4)
+        for key, want in (("1", "a.py"), ("2", "hidden"), ("1", "a.py")):
+            v.key(ALT, key)
+            wait_for(lambda: at(app) == want, lambda: f"{at(app)}, not {want}", 4)  # noqa: B023
+        v.key(ALT, "2")
+        sleep(1)
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, title="b.py") as app:
+        sleep(1)
+        assert at(app) in ("", "hidden"), at(app)
+        v.key(ALT, "1")
+        wait_for(lambda: at(app) == "a.py", lambda: at(app), 4)
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, [home / "c.tex"], "c.tex", name="tex", fresh=True) as app:
+        sleep(1)
+        assert at(app) in ("", "hidden"), at(app)
+        command(v, "toggle minimap")
+        wait_for(lambda: at(app) == "c.tex", lambda: at(app), 4)
+    print("tab_minimaps: per tab, after a restart, and by the settings of a language")
+
+
 def lost_selection(v, home):
     """The selected text can be read when another program has the selection of the desktop, and in a search."""
     configure(home)
@@ -2048,17 +2126,18 @@ def lost_selection(v, home):
         sleep(0.4)
         assert back() == mine, (back(), mine)
         v.key(CTRL, "f")
-        sleep(0.5)
-        assert luminance(back()) < 125, back()
+        wait_for(lambda: near(back(), (0xFA, 0xC7, 0x61), 3), lambda: str(back()), 3)
         v.key("Return")
         v.key("Escape")
+        sleep(0.4)
+        assert back() == mine, (back(), mine)
         sp.run(["xclip", "-selection", "primary"], input=b"again", env=v.env, check=True)
         sleep(0.4)
         assert luminance(back()) < 125, back()
     print("lost_selection: the colour of the selection stays dark behind the text")
 
 
-TESTS = [lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

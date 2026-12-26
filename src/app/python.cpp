@@ -1908,7 +1908,7 @@ void Window::choose_interpreter() {
     PythonWorkspace *ws = b ? b->workspace : nullptr;
     palette_items.clear();
     if (ws && !ws->untrusted.empty())
-        palette_items.push_back({"Use this project's tools", "run " + ws->untrusted, [this, root] {
+        palette_items.push_back({"Use this project's own tools", "run " + ws->untrusted, [this, root] {
             save_python_choice(root, "trusted", "true");
             restart_python_servers(root);
             message("Using the tools in this project's environment.");
@@ -1932,15 +1932,15 @@ void Window::choose_interpreter() {
         }});
     }
     if (python_trusted(root)) {
-        palette_items.push_back({"Stop trusting this project", "its own tools no longer run by themselves",
+        palette_items.push_back({"Stop using this project's own tools", "ty and Ruff from your system instead",
                                  [this, root] {
             save_python_choice(root, "interpreter", "");
             save_python_choice(root, "trusted", "");
             restart_python_servers(root);
-            message("Project tools are no longer run automatically.");
+            message("STC no longer runs the tools in this project's folder.");
         }});
     }
-    show_items("Interpreter for " + display_path(root) + " · choosing one trusts its tools");
+    show_items("Interpreter for " + display_path(root) + " · choosing one also allows the project's own tools");
 }
 
 void Window::choose_checker() {

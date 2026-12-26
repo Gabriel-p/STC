@@ -138,7 +138,7 @@ struct MenuBuilder {
         check(menu, "Side Bar on the Right", "sidebar_switch_side", [win] { return win->sidebar_right; });
         check(menu, "Hidden Files in Side Bar", "toggle_hidden_files", [win] { return win->hidden_files; });
         check(menu, "CPU, Memory and Disk in Side Bar", "toggle_monitor", [win] { return win->monitor_visible; });
-        check(menu, "Minimap", "toggle_minimap", [win] { return win->minimap_visible; });
+        check(menu, "Minimap", "toggle_minimap", [win] { const Buffer *b = win->current().shown; return b && b->minimap; });
     }
 };
 }  // namespace
@@ -309,8 +309,8 @@ void Window::build_menu() {
         m.item(python, "Run Selection or Cell", "run_cell");
         m.item(python, "Run Cell and Go to Next", "run_cell_advance");
         m.item(python, "New Python Prompt", "python_repl");
-        m.item(python, "Interrupt Python", "python_interrupt");
-        m.item(python, "Stop Python", "python_kill");
+        m.item(python, "Interrupt (like Ctrl+C)", "python_interrupt");
+        m.item(python, "End Python Process", "python_kill");
         m.item(python, "Clear Python Output", "repl_clear");
         m.item(python, "Go to Traceback Location", "traceback_location");
         m.separator(python);
@@ -465,6 +465,8 @@ void Window::show_about() {
     } else {
         gtk_about_dialog_set_logo_icon_name(about, kAppId);
     }
+    gtk_about_dialog_set_website(about, "https://github.com/Gabriel-p/STC");
+    gtk_about_dialog_set_website_label(about, "github.com/Gabriel-p/STC");
     if (trace) std::fprintf(stderr, "about picture=%s\n", logo ? picture.c_str() : "theme");
     gtk_about_dialog_set_comments(about, ("A fast editor for Python and LaTeX.\n\n" + details).c_str());
     gtk_about_dialog_set_license_type(about, GTK_LICENSE_CUSTOM);
@@ -492,6 +494,7 @@ void Window::show_about() {
     gtk_about_dialog_set_wrap_license(about, true);
     g_signal_connect(dialog, "response", G_CALLBACK(gtk_widget_destroy), nullptr);
     gtk_widget_show(dialog);
+    if (trace) std::fprintf(stderr, "about link=%s\n", gtk_about_dialog_get_website(about));
     if (trace) std::fprintf(stderr, "about shown version=%s\n", p.version.c_str());
 }
 
@@ -678,8 +681,8 @@ void Window::repl_menu(View &v, GdkEventButton *event) {
         m.item(menu, "Select All", "select_all");
         m.separator(menu);
         m.item(menu, "Clear Output", "repl_clear");
-        m.item(menu, "Interrupt Python", "python_interrupt");
-        m.item(menu, "Stop Python", "python_kill");
+        m.item(menu, "Interrupt (like Ctrl+C)", "python_interrupt");
+        m.item(menu, "End Python Process", "python_kill");
         gtk_widget_show_all(menu);
         gtk_menu_attach_to_widget(GTK_MENU(menu), window, nullptr);
     }

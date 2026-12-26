@@ -130,6 +130,9 @@ def prompt(v, home):
         display.wait_window(v, "Python >>")
         head = shows(v, lambda t: t.endswith(PROMPT))
         assert re.search(r"^minimap group=0 Python.* at x=\d+", app.text(), re.M), app.text()  # As beside a file.
+        # And its lines are numbered.
+        data = v.pixels((262, 38, 40, 22))
+        assert sum(data[i] > 110 for i in range(0, len(data), 4)) > 5, "no line numbers"
         type_text(v, "x = 41\n")
         shows(v, lambda t: t.endswith("41\n" + PROMPT))
         type_text(v, "print(x)\n")
@@ -209,7 +212,7 @@ def prompt(v, home):
         sleep(0.5)
         command(v, "interrupt repl")
         shows(v, lambda t: t.endswith("KeyboardInterrupt\n" + PROMPT))
-        v.click(500, 300, 3)  # The context menu; its last entry is Stop Python.
+        v.click(500, 300, 3)  # The context menu; its last entry is End Python Process.
         app.wait("repl menu")
         sleep(0.3)
         v.key("Up")

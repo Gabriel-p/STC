@@ -143,10 +143,19 @@ void Editor::configure(const Look &look, bool paper) {
     send(SCI_SETWRAPINDENTMODE, SC_WRAPINDENT_INDENT);
     send(SCI_SETENDATLASTLINE, !look.past_end);
     send(SCI_INDICSETSTYLE, find_indicator, INDIC_ROUNDBOX);
-    send(SCI_INDICSETFORE, find_indicator, rgb(page.found));
-    send(SCI_INDICSETALPHA, find_indicator, page.light() ? 150 : 40);
-    send(SCI_INDICSETOUTLINEALPHA, find_indicator, page.light() ? 150 : 190);
+    // As in Sublime Text: a line around each match, and the one the find bar is
+    // at filled, with dark letters.
+    send(SCI_INDICSETFORE, find_indicator, rgb(page.light() ? mixed(theme::now.teal, 0, 0.25) : theme::now.teal));
+    send(SCI_INDICSETALPHA, find_indicator, 0);
+    send(SCI_INDICSETOUTLINEALPHA, find_indicator, 255);
     send(SCI_INDICSETUNDER, find_indicator, 1);
+    send(SCI_INDICSETSTYLE, match_indicator, INDIC_ROUNDBOX);
+    send(SCI_INDICSETFORE, match_indicator, rgb(page.found));
+    send(SCI_INDICSETALPHA, match_indicator, 255);
+    send(SCI_INDICSETOUTLINEALPHA, match_indicator, 255);
+    send(SCI_INDICSETUNDER, match_indicator, 1);
+    send(SCI_INDICSETSTYLE, match_text_indicator, INDIC_TEXTFORE);
+    send(SCI_INDICSETFORE, match_text_indicator, rgb(0x333333));
     send(SCI_INDICSETSTYLE, word_indicator, INDIC_ROUNDBOX);
     send(SCI_INDICSETFORE, word_indicator, rgb(page.word));
     send(SCI_INDICSETALPHA, word_indicator, 28);

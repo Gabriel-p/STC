@@ -23,6 +23,7 @@ constexpr int spell_indicator = 15;  // Misspelled words.
 constexpr int word_indicator = 16;   // Where the selected word appears.
 constexpr int bracket_indicator = 17;  // The brackets around the caret.
 constexpr int name_indicator = 18;     // Where the name at the caret is used.
+constexpr int match_indicator = 19, match_text_indicator = 20;  // The match the find bar is at, and its letters.
 // Lines that differ from the saved or committed text.
 constexpr int added_marker = 16, modified_marker = 17, removed_marker = 18, removed_end_marker = 19;
 constexpr int change_marks = 0xf << added_marker;  // Any of the four, as a mask.

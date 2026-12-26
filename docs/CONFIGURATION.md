@@ -41,7 +41,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.config/stc/themes/` | Starting STC, and you | The [themes](#themes), a file each: those of STC and your own |
 | `~/.config/stc/dictionary.txt` | STC up to 0.7.8 | Words you added then, one per line. They still count; new ones go to `added_words` in the settings. |
 | `~/.config/stc/dictionaries/` | "Spelling: Add Dictionary…", or you | Your own [spelling dictionaries](#spelling), a `.dic` and an `.aff` file each |
-| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files and the minimap are shown |
+| `~/.local/state/stc/session.ini` | Quitting | Open folder, tabs, layout, carets, recent files and folders, and whether the side bar, its side, its hidden files and the minimap of each tab are shown |
 | `NAME.project.stc`, where you save it | Changes in a project's window, and closing it | The same for one [project](GUIDE.md#projects), except the recent folders. It can be edited by hand while the project is closed; `format=1` and `folder=.` under `[project]` are enough for a new one. |
 | `~/.local/state/stc/projects/ID/` | Projects | What a project has on this computer only: its unsaved text in `recovery/`, where its file was last, and `open` while it is. ID is the `id` in the file. |
 | `~/.local/state/stc/last-project` | A project's window | The project that the next start without files opens again |
@@ -99,6 +99,7 @@ font_size=13
 | `word_wrap` | `false` | Per language. Show lines longer than the window in several rows, without changing the file. For files as they are opened; Alt+Z toggles it for one tab. |
 | `highlight_line` | `true` | Per language. Shade the caret's line. |
 | `indent_guides` | `true` | Per language. Thin vertical lines at each level of indentation. |
+| `minimap` | `true` | Per language. Show the minimap at the right of the text. For files as they are opened; View > Minimap shows or hides it for one tab. |
 | `line_numbers` | `true` | Per language. Number the lines at the left. |
 | `fold_buttons` | `true` | Show arrows beside what can be [folded](GUIDE.md#folding), when the pointer is at the line numbers. |
 | `scroll_past_end` | `true` | Per language. Scroll on until the last line is at the top of the window. |
@@ -128,6 +129,7 @@ font_size=13
 | `click_command` | empty | What a click on the branch runs. Empty: nothing. `{repo}` is the folder of the repository, `{file}` the file being edited and `{branch}` the branch. For Sublime Merge: `smerge {repo}`. |
 | **[terminal]** | | |
 | `suggest_commands` | `true` | Suggest the rest of a command while it is typed, from those typed before. `false`: STC neither remembers commands nor reads the history of the shell. |
+| `vertical_tabs` | `false` | Put the tabs of the terminals in a column at the left instead of on top. A right click on the bar with the tabs changes it too. |
 | **[Python]** | | |
 | `type_checker` | `ty` | `ty`, `pyright` or `none`. "Python: Choose Type Checker" overrides it for one project. |
 | `ruff` | `true` | Lint, quick fixes, import sorting and formatting. |
@@ -175,7 +177,7 @@ The gear button at the bottom left, or F10, opens the menu, with the commands by
 | Terminal | Hidden. Below the editors, in tabs, with the shell that `$SHELL` names and the last 10,000 lines of each. | `show_terminal` (Ctrl+T or Ctrl+\`), `new_terminal`, `open_terminal_here`; the button beside the gear |
 | Messages | Hidden. In the terminal's place: the last 1,000 messages of this window, until it closes. | `show_messages`, or a click on a message at the bottom |
 | Hidden files in the side bar | Shown. When off, files and folders whose name starts with a dot are left out of the side bar. Go to File and Find in Files are not affected. | `toggle_hidden_files`; also in View and in the side bar's right-click menu |
-| Minimap | Shown, beside the text of each pane at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results and tabs that run Python have one too; large files have none. | `toggle_minimap` |
+| Minimap | Shown, or not, for each tab, beside the text of each pane at least 420 pixels wide, as a bar in its syntax colour for each run of text. It marks the selection, find highlights or the occurrences of a double-clicked word, and errors, warnings and notes at the left edge with an underline. Click or drag it to scroll; the wheel scrolls the text. The scrollbar is right of it. Find Results and tabs that run Python have one too; large files have none. | `toggle_minimap` |
 | Panes | One. Up to eight, as in Sublime's Origami package: a new pane splits the focused one in half on the chosen side and starts with an empty tab, and the focus stays. Going to, moving or cloning a file to a side with no pane makes one. Closing a pane moves its tabs into its neighbour. A pane left without tabs is still empty after a restart. The dividers' positions are remembered. | `create_pane_left`/`right`/`up`/`down` (Ctrl+K Ctrl+arrow), `travel_to_pane_*` (Ctrl+K arrow), `carry_file_to_pane_*` (Ctrl+K Shift+arrow), `clone_file_to_pane_*` (Ctrl+K Alt+arrow), `create_pane_with_file_*` (Ctrl+K Ctrl+Alt+arrow), `destroy_pane_*` (Ctrl+K Ctrl+Shift+arrow), `close_group`, `zoom_pane`, `unzoom_pane`. The presets `layout_single` … `layout_grid` remain on Alt+Shift+1–5, 8 and 9 and in the palette. |
 
 Typing or pasting into a pane that has no tabs starts a new untitled file there, as in Sublime Text. The + at the right of each tab bar, or a double click on its empty part, opens a new tab in that pane.
@@ -415,6 +417,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `show_terminal` | View: Show Terminal | `ctrl+t`, `ctrl+``, `ctrl+dead_grave` |
 | `new_terminal` | View: New Terminal |  |
 | `open_terminal_here` | File: Open Terminal Here |  |
+| `toggle_terminal_tabs` | Terminal: Stack Tabs Vertically |  |
 | `forget_terminal_commands` | Terminal: Forget Remembered Commands |  |
 | `show_messages` | View: Show Messages |  |
 | `open_menu` | View: Open Menu | `f10` |
@@ -440,8 +443,8 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `line_endings_crlf` | Line Endings: Windows (CRLF) |  |
 | `python_run` | Python: Run File | `f5`, `ctrl+f5` |
 | `python_repl` | Python: New Prompt | `f4`, `ctrl+f4` |
-| `python_interrupt` | Python: Interrupt |  |
-| `python_kill` | Python: Stop |  |
+| `python_interrupt` | Python: Interrupt (like Ctrl+C) |  |
+| `python_kill` | Python: End Process |  |
 | `repl_clear` | Python: Clear Output |  |
 | `traceback_location` | Python: Go to Traceback Location |  |
 | `complete` | Complete | `ctrl+space` |

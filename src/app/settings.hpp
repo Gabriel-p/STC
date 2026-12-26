@@ -25,7 +25,7 @@ std::vector<IniLine> ini_lines(const std::string &text);
 struct Values {
     Look look;
     int tab_size = 4;
-    bool spaces = true, detect = true, auto_indent = true, wrap = false;
+    bool spaces = true, detect = true, auto_indent = true, wrap = false, minimap = true;
     bool trim = false, final_newline = false;
     bool auto_match = true, match_brackets = true;
     bool spell_check = true;
@@ -100,6 +100,7 @@ struct Settings {
     // [git]: the branch at the bottom, and the program that a click on it runs.
     bool git_status = true;
     std::string git_click;
+    bool terminal_vertical = false;  // [terminal]: its tabs in a column at the left.
     bool terminal_suggest = true;  // [terminal]: the rest of a command like an earlier one.
     PythonPrefs python;
     LatexPrefs latex;

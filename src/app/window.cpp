@@ -95,6 +95,7 @@ const char *css = R"(
       padding:0 5px; margin:0 1px; min-height:20px; min-width:12px; border-radius:4px;}
   #terminal-button:hover {background:alpha(@white,0.14); color:@white;}
   #terminal-page {background:@canvas;}
+  #terminal-side {background:@chrome; color:@soft; padding:4px 6px; border-top:1px solid @line; border-right:1px solid @line;}
   #completion frame {border:1px solid @strip;}
   #completion treeview {background:@chrome; color:@ink;}
   #completion treeview:selected {background:@strip; color:@white;}
@@ -526,7 +527,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     apply_sidebar_font();
     place_sidebar();
     show_sidebar(!sidebar_hidden);
-    show_minimaps(minimap_visible);
+    show_minimaps();
 
     if (trace) std::fprintf(stderr, "widgets_us=%ld\n", long(g_get_monotonic_time() - process_started));
     gtk_widget_show_all(window);
@@ -790,11 +791,11 @@ void Window::apply_look(Group &g, bool force) {
     shade(v.edit.widget);
 }
 
-// Find Results carry their own line numbers, and a REPL has none.
+// Find Results carry their own line numbers.
 void Window::set_margins(Group &g) {
     const Buffer *b = g.shown;
     const bool plain = b && (b->results || b->repl);
-    g.view->edit.show_numbers(!plain && settings.get(g.view->style_lang).look.numbers, !plain && settings.mini_diff);
+    g.view->edit.show_numbers(!(b && b->results) && settings.get(g.view->style_lang).look.numbers, !plain && settings.mini_diff);
     // Arrows only where a file of this kind can have blocks.
     const bool folds = b && !plain && !b->reduced && settings.fold_buttons && b->lang != Language::Plain && b->lang != Language::Csv;
     g.view->edit.show_folds(settings.fold_buttons, folds && g.view->fold_arrows);
@@ -847,6 +848,7 @@ void Window::apply_settings() {
     restyle();
     csv_settings();
     apply_sidebar_font();
+    place_terminal_tabs();
     followed.clear();
     follow_file();
     schedule_changes(false);
@@ -1610,6 +1612,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             show_folded_caret(g);
             minimap_selection(g);
             if (g.index == focus) mark_words(g);
+            check_match(g);
         }
         if (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) match_brackets(view);
         if (signature_open >= 0 && g.index == focus) {

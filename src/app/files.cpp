@@ -34,6 +34,7 @@ BufferPtr Window::make_buffer() {
     auto b = std::make_shared<Buffer>();
     b->serial = ++serial;
     b->id = Journal::new_id();
+    b->minimap = settings.base.minimap;
     buffers.push_back(b);
     return b;
 }
@@ -87,6 +88,7 @@ void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
     b->path = path;
     b->lang = language_for(path);
     b->wrap = settings.get(b->lang).wrap || force_wrap;
+    b->minimap = settings.get(b->lang).minimap;
     if (line > 0) b->jump = {line, column};
     const int index = add_tab(g, b);
     if (path != defaults_path()) remember_recent(path);
@@ -99,6 +101,7 @@ void Window::new_file(Group *into) {
     b->doc = util.send(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT);
     b->ready = true;
     b->wrap = settings.get(Language::Plain).wrap || force_wrap;
+    b->minimap = settings.get(Language::Plain).minimap;
     Group &g = into ? *into : current();
     select(g, add_tab(g, b));
     if (trace) std::fprintf(stderr, "new file group=%d tabs=%zu\n", g.index, g.tabs.size());
@@ -660,6 +663,7 @@ void Window::compare_with_disk(const BufferPtr &b) {
     copy->lang = b->lang;
     copy->table = b->table;
     copy->wrap = b->wrap;
+    copy->minimap = b->minimap;
     ensure_groups(2);
     const int other = focus == 0 ? 1 : 0;
     Group &g = *groups[other];

@@ -402,7 +402,10 @@ void Window::register_commands() {
         schedule_session();
     });
     add_command("toggle_minimap", "View: Toggle Minimap", [this] {
-        show_minimaps(!minimap_visible);
+        Buffer *b = current().shown;
+        if (!b) return;
+        b->minimap = !b->minimap;
+        show_minimaps();
         schedule_session();
     });
     add_command("select_theme", "UI: Select Theme", [this] { choose_theme(); });
@@ -416,6 +419,9 @@ void Window::register_commands() {
         // In the folder of the file. One without a file has no folder of its own.
         const Buffer *b = active_buffer();
         open_terminal(b && !b->path.empty() ? b->path.parent_path() : terminal_folder());
+    });
+    add_command("toggle_terminal_tabs", "Terminal: Stack Tabs Vertically", [this] {
+        change_setting("terminal", "vertical_tabs", settings.terminal_vertical ? "false" : "true");
     });
     add_command("forget_terminal_commands", "Terminal: Forget Remembered Commands", [this] { forget_commands(); });
     add_command("show_messages", "View: Show Messages", [this] { show_messages(!panel_showing(notes_box)); });
@@ -520,8 +526,8 @@ void Window::register_commands() {
     // Python.
     add_command("python_run", "Python: Run File", [this] { python_run(false); });
     add_command("python_repl", "Python: New Prompt", [this] { python_run(true); });
-    add_command("python_interrupt", "Python: Interrupt", [this] { python_interrupt(); });
-    add_command("python_kill", "Python: Stop", [this] { python_kill(); });
+    add_command("python_interrupt", "Python: Interrupt (like Ctrl+C)", [this] { python_interrupt(); });
+    add_command("python_kill", "Python: End Process", [this] { python_kill(); });
     add_command("repl_clear", "Python: Clear Output", [this] { repl_clear(); });
     add_command("traceback_location", "Python: Go to Traceback Location", [this] { repl_traceback(); });
     auto latex_shown = [this] {

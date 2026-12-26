@@ -2,6 +2,16 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.5-alpha · 26 December 2026
+
+- A search shows its matches as Sublime Text does: the one it is at is filled in yellow with dark letters, and the others have a line in teal around them.
+- View > Minimap is for one tab, as Word Wrap is, and is remembered with it. `minimap=false` in the settings opens files without one, all of them or those of one kind.
+- The tabs of the terminals can be in a column at the left: right-click the bar with the tabs and choose "Stack Tabs Vertically", or set `vertical_tabs=true` under `[terminal]`. A right click on a tab has its own menu.
+- "New Terminal Here" in a terminal's menu is now "Duplicate".
+- Tabs that run Python have line numbers. In their menu, "Interrupt Python" is now "Interrupt (like Ctrl+C)" and "Stop Python" is "End Python Process".
+- "Stop trusting this project", in the list of interpreters, is now "Stop using this project's own tools", and says what is used instead.
+- The About window has a link to the source.
+
 ## 0.8.4-alpha · 26 December 2026
 
 - Settings files from before 0.7.9 still called the theme `dark` or `light`, names that no list shows. STC now writes `Mariana` or `Solarized Light` in their place when it starts.

@@ -765,3 +765,23 @@ Measured on 26 December 2026 in alternation with the 0.8.3-alpha release `0e410b
 For launch, over 20 pairs, the median of the paired differences was -3.1 ms to the first frame and -2.5 ms to the first edit. None of these differences is larger than those between runs of one version.
 
 Then "REPL" became "Python" in the texts shown. That binary, `7123779bbed4`, was not measured again. All suites and the Wayland tests passed on it, the one for prompts after a test was given the new words. Before that change, an AddressSanitizer build ran the unit tests and those of the branch, lists, selection, themes, terminal keys, counts, messages and saved projects without memory errors.
+
+## 0.8.5 Search marks, minimap and terminal tabs
+
+The marks of a search as in Sublime Text, the minimap per tab, terminal tabs in a column, line numbers for Python tabs, clearer names in two menus and a link in About.
+
+Measured on 26 December 2026 in alternation with the 0.8.4-alpha release `7123779bbed4`, with the binary `040507fd45a9`. Times are in milliseconds; ranges span the runs.
+
+| Operation | n | 0.8.5 p50 | 0.8.5 p95 | 0.8.4 p50 | 0.8.4 p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python edit | 1000 per run, 2 runs | 16.41–16.47 | 18.38–18.44 | 16.44 | 18.23–18.44 |
+| LaTeX edit | 1000 per run, 2 runs | 16.52–16.54 | 18.08–18.36 | 16.40–16.55 | 18.22–18.23 |
+| Tab switch | 480 | 10.0 | 14.7 | 10.4 | 15.6 |
+| Open 10 MiB Python, to first edit | 50 per run, 2 runs | 133.9–134.0 | 143.7–144.7 | 134.7–136.4 | 145.0–147.2 |
+| Open 10 MiB LaTeX, to first edit | 50 per run, 2 runs | 134.7–135.1 | 146.1–148.1 | 133.6–134.1 | 146.0–146.8 |
+
+For launch, over 20 pairs, the median of the paired differences was -0.1 ms to the first frame and 0.0 ms to the first edit.
+
+All suites and the Wayland tests passed on that binary. The LaTeX and stress suites failed first, on a loaded computer where 0.8.4 failed at the same steps, and passed once it was quiet. An AddressSanitizer build ran the unit tests and those of searches, the minimap, panes, terminals, prompts, About and saved projects without memory errors.
+
+Two menu entries were renamed after that. The released binary, `ce34590bdf0a`, differs only in those words; the unit tests and the tests of prompts, lists, settings and interpreters were run again on it.

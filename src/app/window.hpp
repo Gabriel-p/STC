@@ -70,6 +70,7 @@ struct Buffer {
     int widest_px = 1;  // As last measured in a view.
     bool crashed = false, close_when_saved = false;
     bool bom = false, reduced = false, preview = false, wrap = false;
+    bool minimap = true;
     bool hard_wrap = false;  // Break its long lines at the ruler while typing.
     // What the line being typed was broken into, below it: each line with the
     // blanks that were there and the length of what the break added.
@@ -585,7 +586,7 @@ struct Window {
         int group;
         fs::path path;
         std::string state;
-        bool wrap, hard_wrap;
+        bool wrap, hard_wrap, minimap;
     };
     std::vector<AbsentTab> absent_tabs;
     std::string abandoned_projects;  // Names of those whose unsaved text came here.
@@ -681,6 +682,9 @@ struct Window {
     void find_incremental();
     void highlight_matches();
     void clear_highlights(Group &g);
+    void mark_match(Group &g, sptr_t from, sptr_t to);
+    void check_match(Group &g);
+    uint64_t match_serial = 0;  // The buffer that has the match filled.
     void replace_one();
     void replace_all();
     void find_all();
@@ -1235,6 +1239,10 @@ struct Window {
     std::vector<std::unique_ptr<Terminal, TerminalDelete>> terminals;
     size_t terminal_at = 0;  // The one in front.
     GtkWidget *terminal_box = nullptr, *terminal_tabs = nullptr, *terminal_pages = nullptr;
+    // Its tabs are in the bar on top or in a column at the left.
+    GtkWidget *terminal_bar = nullptr, *terminal_side = nullptr, *terminal_scroller = nullptr, *terminal_more = nullptr, *terminal_hide = nullptr;
+    void place_terminal_tabs();
+    void terminal_bar_menu(GdkEventButton *event);
     Terminal *terminal_shown() const;
     Terminal *terminal_focused() const;
     fs::path terminal_folder();  // For one that is not asked for a folder.
@@ -1249,7 +1257,7 @@ struct Window {
     bool leave_terminals();  // Asks when programs still run in them.
     bool terminal_key(Terminal &t, GdkEventKey *event);
     bool terminal_edit(const char *what);  // copy, paste or select_all. False when none has the focus.
-    void terminal_menu(Terminal &t, GdkEventButton *event);
+    void terminal_menu(Terminal *t, GdkEventButton *event, bool bar);
     // The commands typed in them, which are suggested again (suggest.cpp).
     CommandMemory remembered;
     bool commands_loaded = false;
@@ -1395,7 +1403,7 @@ struct Window {
     bool csv_querying = false;
 
     // Minimap (minimap.cpp).
-    bool minimap_visible = true, minimap_waiting = false;
+    bool minimap_waiting = false;
     void minimap_after_paint();
     void build_minimap(Group &g);
     void minimap_follow(Group &g);  // Shows g's buffer once the editor has painted.
@@ -1405,7 +1413,9 @@ struct Window {
     void minimap_selection(Group &g);
     void minimap_rows(Group &g, sptr_t first, sptr_t last);  // Scrolls the minimap and moves its shade.
     void minimap_scroll_to(Group &g, double y);
-    void show_minimaps(bool visible);
+    bool minimap_on(const Group &g) const;  // As its tab says, if there is room.
+    void place_minimap(Group &g);
+    void show_minimaps();
 
     // The menu behind the gear button (menu.cpp).
     GtkWidget *main_menu = nullptr, *gear = nullptr, *sidebar_button = nullptr, *terminal_button = nullptr;

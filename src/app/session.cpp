@@ -58,7 +58,6 @@ std::string Window::session_data(bool with_tabs) {
         g_key_file_set_integer(key, "window", "columns", columns);
         g_key_file_set_integer(key, "window", "focus", focus);
     }
-    g_key_file_set_boolean(key, "window", "minimap", minimap_visible);
     // Numbered in the order written, so an unchanged session is the same text.
     std::map<const Buffer *, std::string> written;
     const bool everything = settings.remember_session || project;
@@ -88,6 +87,7 @@ std::string Window::session_data(bool with_tabs) {
             g_key_file_set_string(key, bs.c_str(), "path", saved(b->path).c_str());
             g_key_file_set_integer(key, bs.c_str(), "untitled", b->untitled);
             g_key_file_set_boolean(key, bs.c_str(), "wrap", b->wrap);
+            g_key_file_set_boolean(key, bs.c_str(), "minimap", b->minimap);
             if (b->hard_wrap) g_key_file_set_boolean(key, bs.c_str(), "hard_wrap", true);
             if (b->table_chosen) g_key_file_set_string(key, bs.c_str(), "separator", b->table.separator.c_str());
             if (unsaved) g_key_file_set_string(key, bs.c_str(), "journal", b->id.c_str());
@@ -100,6 +100,7 @@ std::string Window::session_data(bool with_tabs) {
             states.push_back(t.state);
             g_key_file_set_string(key, bs.c_str(), "path", saved(t.path).c_str());
             g_key_file_set_boolean(key, bs.c_str(), "wrap", t.wrap);
+            g_key_file_set_boolean(key, bs.c_str(), "minimap", t.minimap);
             if (t.hard_wrap) g_key_file_set_boolean(key, bs.c_str(), "hard_wrap", true);
         }
         set_list(key, section.c_str(), "tabs", names);
@@ -161,6 +162,7 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
         b->dirty = true;
         b->lang = language_for(b->path);
         b->wrap = settings.get(b->lang).wrap;
+        b->minimap = settings.get(b->lang).minimap;
         untitled_count = std::max(untitled_count, b->untitled);
         return b;
     };
@@ -203,8 +205,12 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
             else if (std::string_view(name) == "grid") kind = Layout::Grid;
             g_free(name);
         }
-        if (g_key_file_has_key(key, "window", "minimap", nullptr))
-            minimap_visible = g_key_file_get_boolean(key, "window", "minimap", nullptr);
+        // Up to 0.8.4 it was shown or hidden for the whole window.
+        const bool hidden_minimap = g_key_file_has_key(key, "window", "minimap", nullptr) && !g_key_file_get_boolean(key, "window", "minimap", nullptr);
+        const auto minimap_of = [&](const char *tab, bool otherwise) {
+            if (!g_key_file_has_key(key, tab, "minimap", nullptr)) return otherwise && !hidden_minimap;
+            return bool(g_key_file_get_boolean(key, tab, "minimap", nullptr));
+        };
         std::map<std::string, BufferPtr> made;
         const int wanted = std::clamp(g_key_file_get_integer(key, "window", "columns", nullptr), 1, kMaxGroups);
         for (int gi = 0; gi < wanted; ++gi) {
@@ -252,10 +258,11 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                         if (project && !fs::is_directory(where.parent_path(), ec))
                             absent_tabs.push_back({gi, where, i < states.size() ? states[i] : "",
                                                    bool(g_key_file_get_boolean(key, bs, "wrap", nullptr)),
-                                                   bool(g_key_file_get_boolean(key, bs, "hard_wrap", nullptr))});
+                                                   bool(g_key_file_get_boolean(key, bs, "hard_wrap", nullptr)), minimap_of(bs, true)});
                         continue;
                     }
                     b->wrap = g_key_file_get_boolean(key, bs, "wrap", nullptr);
+                    b->minimap = minimap_of(bs, settings.get(b->lang).minimap);
                     b->hard_wrap = g_key_file_get_boolean(key, bs, "hard_wrap", nullptr);
                     if (char *separator = g_key_file_get_string(key, bs, "separator", nullptr)) {
                         if (*separator) {

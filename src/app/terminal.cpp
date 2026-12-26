@@ -146,25 +146,75 @@ void Window::ensure_terminal_panel() {
     ensure_panel();
     terminal_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_name(terminal_box, "terminal-panel");
-    auto *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_widget_set_name(header, "terminal-bar");
-    // Many of them scroll out of sight instead of making the window wider.
-    auto *scroller = gtk_scrolled_window_new(nullptr, nullptr);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
-    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroller), true);
+    // Two places for the tabs and the buttons, one of them empty and hidden.
+    const auto place = [this](GtkOrientation way, const char *name) {
+        auto *events = gtk_event_box_new();
+        gtk_widget_set_no_show_all(events, true);
+        auto *box = gtk_box_new(way, 4);
+        gtk_widget_set_name(box, name);
+        gtk_container_add(GTK_CONTAINER(events), box);
+        g_signal_connect(events, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
+            if (ev->type != GDK_BUTTON_PRESS || ev->button != 3) return false;
+            w->terminal_bar_menu(ev);
+            return true;
+        }), this);
+        return events;
+    };
+    terminal_bar = place(GTK_ORIENTATION_HORIZONTAL, "terminal-bar");
+    terminal_side = place(GTK_ORIENTATION_VERTICAL, "terminal-side");
+    gtk_widget_set_size_request(terminal_side, 180, -1);
+    // Many of them scroll out of sight instead of making the window larger.
+    terminal_scroller = gtk_scrolled_window_new(nullptr, nullptr);
     terminal_tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    gtk_container_add(GTK_CONTAINER(scroller), terminal_tabs);
-    gtk_box_pack_start(GTK_BOX(header), scroller, false, true, 0);
-    auto *more = small_button("New Terminal", plus_icon());
-    g_signal_connect(more, "clicked", callback([](GtkButton *, Window *w) { w->new_terminal(w->terminal_folder()); }), this);
-    gtk_box_pack_start(GTK_BOX(header), more, false, false, 0);
-    auto *hide = small_button("Hide the terminals. What runs in them goes on.", gtk_label_new("×"));
-    g_signal_connect(hide, "clicked", callback([](GtkButton *, Window *w) { w->show_panel(w->terminal_box, false); }), this);
-    gtk_box_pack_end(GTK_BOX(header), hide, false, false, 0);
-    gtk_box_pack_start(GTK_BOX(terminal_box), header, false, false, 0);
+    gtk_container_add(GTK_CONTAINER(terminal_scroller), terminal_tabs);
+    terminal_more = small_button("New Terminal", plus_icon());
+    g_signal_connect(terminal_more, "clicked", callback([](GtkButton *, Window *w) { w->new_terminal(w->terminal_folder()); }), this);
+    terminal_hide = small_button("Hide the terminals. What runs in them goes on.", gtk_label_new("×"));
+    g_signal_connect(terminal_hide, "clicked", callback([](GtkButton *, Window *w) { w->show_panel(w->terminal_box, false); }), this);
+    gtk_box_pack_start(GTK_BOX(terminal_box), terminal_bar, false, false, 0);
+    auto *below = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start(GTK_BOX(below), terminal_side, false, false, 0);
     terminal_pages = gtk_stack_new();
-    gtk_box_pack_start(GTK_BOX(terminal_box), terminal_pages, true, true, 0);
+    gtk_box_pack_start(GTK_BOX(below), terminal_pages, true, true, 0);
+    gtk_box_pack_start(GTK_BOX(terminal_box), below, true, true, 0);
     gtk_stack_add_named(GTK_STACK(panel_stack), terminal_box, "terminal");
+    place_terminal_tabs();
+}
+
+// Moves the tabs and the buttons to where the settings say.
+void Window::place_terminal_tabs() {
+    if (!terminal_box) return;
+    const bool vertical = settings.terminal_vertical;
+    GtkWidget *to = vertical ? terminal_side : terminal_bar, *from = vertical ? terminal_bar : terminal_side;
+    GtkWidget *box = gtk_bin_get_child(GTK_BIN(to));
+    if (!gtk_widget_is_ancestor(terminal_scroller, to)) {
+        for (GtkWidget *w : {terminal_scroller, terminal_more, terminal_hide}) {
+            g_object_ref(w);
+            if (GtkWidget *old = gtk_widget_get_parent(w)) gtk_container_remove(GTK_CONTAINER(old), w);
+        }
+        // What is left is the empty row of the buttons in the column.
+        gtk_container_foreach(GTK_CONTAINER(gtk_bin_get_child(GTK_BIN(from))), [](GtkWidget *w, gpointer) { gtk_widget_destroy(w); }, nullptr);
+        GtkWidget *row = box;
+        if (vertical) {
+            row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+            gtk_box_pack_start(GTK_BOX(box), row, false, false, 0);
+        }
+        gtk_box_pack_start(GTK_BOX(box), terminal_scroller, vertical, true, 0);
+        gtk_box_pack_start(GTK_BOX(row), terminal_more, false, false, 0);
+        gtk_box_pack_end(GTK_BOX(row), terminal_hide, false, false, 0);
+        for (GtkWidget *w : {terminal_scroller, terminal_more, terminal_hide}) g_object_unref(w);
+        gtk_orientable_set_orientation(GTK_ORIENTABLE(terminal_tabs), vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(terminal_scroller), vertical ? GTK_POLICY_NEVER : GTK_POLICY_EXTERNAL,
+                                       vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
+        gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(terminal_scroller), !vertical);
+        if (trace) std::fprintf(stderr, "terminal tabs %s\n", vertical ? "vertical" : "horizontal");
+    }
+    // In a column the name takes the width that is left.
+    for (auto &t : terminals)
+        gtk_box_set_child_packing(GTK_BOX(t->tab), gtk_widget_get_parent(t->label), vertical, true, 0, GTK_PACK_START);
+    gtk_widget_show_all(box);
+    gtk_widget_show(to);
+    gtk_widget_hide(from);
 }
 
 // The look of the page of code, and sixteen colours out of the theme.
@@ -241,14 +291,20 @@ void Window::new_terminal(const fs::path &folder) {
     t.label = gtk_label_new("");
     gtk_label_set_ellipsize(GTK_LABEL(t.label), PANGO_ELLIPSIZE_MIDDLE);
     gtk_label_set_max_width_chars(GTK_LABEL(t.label), 32);
+    gtk_label_set_xalign(GTK_LABEL(t.label), 0);
     gtk_container_add(GTK_CONTAINER(choose), t.label);
     g_signal_connect(choose, "clicked", callback([](GtkButton *, Terminal *t) { t->win->select_terminal(t); }), &t);
-    gtk_box_pack_start(GTK_BOX(t.tab), choose, false, false, 0);
+    gtk_box_pack_start(GTK_BOX(t.tab), choose, settings.terminal_vertical, true, 0);
     auto *close = small_button("Close this terminal", gtk_label_new("×"));
     g_signal_connect(close, "clicked", callback([](GtkButton *, Terminal *t) { t->win->close_terminal(t, true); }), &t);
     gtk_box_pack_start(GTK_BOX(t.tab), close, false, false, 0);
     gtk_box_pack_start(GTK_BOX(terminal_tabs), t.tab, false, false, 0);
     t.rename();
+    if (trace) g_signal_connect(t.tab, "size-allocate", callback([](GtkWidget *tab, GdkRectangle *a, Window *w) {
+        int x = 0, y = 0;
+        gtk_widget_translate_coordinates(tab, w->window, 12, a->height / 2, &x, &y);
+        std::fprintf(stderr, "terminal tab at x=%d y=%d\n", x, y);
+    }), this);
     gtk_widget_show_all(t.tab);
     gtk_widget_show_all(t.page);
 
@@ -269,7 +325,7 @@ void Window::new_terminal(const fs::path &folder) {
     }), &t);
     g_signal_connect(t.view, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Terminal *t) -> gboolean {
         if (ev->type != GDK_BUTTON_PRESS || ev->button != 3) return false;
-        t->win->terminal_menu(*t, ev);
+        t->win->terminal_menu(t, ev, false);
         return true;
     }), &t);
 
@@ -412,16 +468,28 @@ bool Window::terminal_edit(const char *what) {
     return true;
 }
 
-void Window::terminal_menu(Terminal &t, GdkEventButton *event) {
-    gtk_widget_grab_focus(t.view);
+// On a tab it is about that one, which comes to the front.
+void Window::terminal_bar_menu(GdkEventButton *event) {
+    GtkWidget *on = gtk_get_event_widget(reinterpret_cast<GdkEvent *>(event));
+    Terminal *clicked = nullptr;
+    for (auto &t : terminals)
+        if (on && (on == t->tab || gtk_widget_is_ancestor(on, t->tab))) clicked = t.get();
+    if (clicked) select_terminal(clicked);
+    terminal_menu(clicked, event, true);
+}
+
+// The menu of the text of a terminal, or of the bar with its tab, if any.
+void Window::terminal_menu(Terminal *t, GdkEventButton *event, bool bar) {
+    if (t) gtk_widget_grab_focus(t->view);
     auto *menu = gtk_menu_new();
-    gtk_menu_attach_to_widget(GTK_MENU(menu), t.view, nullptr);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), terminal_box, nullptr);
     auto add = [&](const char *title, const char *id, bool enabled = true) {
         auto *item = gtk_menu_item_new_with_label(title);
         gtk_widget_set_sensitive(item, enabled);
         g_object_set_data(G_OBJECT(item), "do", const_cast<char *>(id));
         g_signal_connect(item, "activate", callback([](GtkMenuItem *item, Window *w) {
             const std::string_view id = static_cast<const char *>(g_object_get_data(G_OBJECT(item), "do"));
+            if (id == "fresh") return w->new_terminal(w->terminal_folder());
             Terminal *t = w->terminal_shown();
             if (!t) return;
             if (id == "new") w->new_terminal(t->folder);
@@ -431,12 +499,25 @@ void Window::terminal_menu(Terminal &t, GdkEventButton *event) {
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
     };
     auto rule = [&] { gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new()); };
-    add("Copy", "copy", vte()->has_selection(t.view));
-    add("Paste", "paste");
-    add("Select All", "select_all");
-    rule();
-    add("New Terminal Here", "new");
-    add("Close Terminal", "close");
+    if (!bar) {
+        add("Copy", "copy", vte()->has_selection(t->view));
+        add("Paste", "paste");
+        add("Select All", "select_all");
+        rule();
+    }
+    if (t) {
+        add("Duplicate", "new");
+        add("Close Terminal", "close");
+    } else {
+        add("New Terminal", "fresh");
+    }
+    if (bar) {
+        rule();
+        auto *stack = gtk_check_menu_item_new_with_label("Stack Tabs Vertically");
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(stack), settings.terminal_vertical);
+        g_signal_connect(stack, "activate", callback([](GtkMenuItem *, Window *w) { w->run_command("toggle_terminal_tabs"); }), this);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), stack);
+    }
     gtk_widget_show_all(menu);
     g_signal_connect(menu, "deactivate", callback([](GtkWidget *menu, gpointer) {
         // Activation follows deactivation: destroy the menu after it.
@@ -445,7 +526,7 @@ void Window::terminal_menu(Terminal &t, GdkEventButton *event) {
             return G_SOURCE_REMOVE;
         }, menu);
     }), nullptr);
-    if (trace) std::fprintf(stderr, "terminal menu\n");
+    if (trace) std::fprintf(stderr, "terminal menu bar=%d tab=%d\n", int(bar), int(t != nullptr));
     gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
 }
 

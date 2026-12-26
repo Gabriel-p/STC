@@ -157,6 +157,7 @@ void read(Reader &in, const char *group, Values &v) {
     in.flag(group, "detect_indentation", v.detect);
     in.flag(group, "auto_indent", v.auto_indent);
     in.flag(group, "word_wrap", v.wrap);
+    in.flag(group, "minimap", v.minimap);
     in.flag(group, "highlight_line", v.look.caret_line);
     in.flag(group, "indent_guides", v.look.guides);
     in.flag(group, "line_numbers", v.look.numbers);
@@ -212,6 +213,9 @@ auto_indent=true
 # Show lines longer than the window in several rows. The file does not change.
 # This is for files as they are opened; Alt+Z turns it on or off for one tab.
 word_wrap=false
+# Show the minimap at the right of the text. This too is for files as they are
+# opened; View > Minimap shows or hides it for one tab.
+minimap=true
 # Shade the line of the caret.
 highlight_line=true
 # Thin vertical lines at each level of indentation.
@@ -296,6 +300,9 @@ click_command=
 # STC's terminals and in your shell. Right or End takes it. false: STC neither
 # remembers commands nor reads the history of the shell.
 suggest_commands=true
+# Put the tabs of the terminals one below the other at the left, instead of side
+# by side on top. A right click on the tabs changes it too.
+vertical_tabs=false
 
 [Python]
 # ty or pyright for types, completion and navigation, or none.
@@ -548,6 +555,7 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.text("git", "click_command", git_click);
 
     in.flag("terminal", "suggest_commands", terminal_suggest);
+    in.flag("terminal", "vertical_tabs", terminal_vertical);
 
     in.choice("Python", "type_checker", python.type_checker, {"ty", "pyright", "none"});
     in.flag("Python", "ruff", python.ruff);
