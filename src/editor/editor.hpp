@@ -30,6 +30,7 @@ constexpr int change_marks = 0xf << added_marker;  // Any of the four, as a mask
 constexpr int inline_marker = 15;  // Lines whose change is shown in the text (hunks.cpp).
 constexpr int change_margin = 0, number_margin = 1, symbol_margin = 2, fold_margin = 3;
 constexpr int old_style = 200, old_part_style = 201;  // What such a line was before.
+constexpr int ghost_style = 202;  // Suggested lines that are not in the file (copilot.cpp).
 constexpr unsigned kCopied = 2900;  // Scintilla tells what was copied (patches/scintilla-tell-copies.patch).
 constexpr int info_marker = 20, warning_marker = 21, error_marker = 22;
 const char *language_name(Language language);

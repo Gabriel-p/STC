@@ -295,6 +295,61 @@ def replace_with_recheck(v, home):
         print("replace_with_recheck: replaced 2, skipped the changed match")
 
 
+def replace_as_typed(v, home):
+    """A backslash in the replacement is only a letter, unless regular expressions are on."""
+    configure(home)
+    proj = home / "tex"
+    shutil.rmtree(proj, ignore_errors=True)
+    proj.mkdir()
+
+    def field(text):
+        sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+        v.key(CTRL, "a")
+        v.key(CTRL, "v")
+        sleep(0.1)
+
+    def fill(find, replacement):
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        field(find)
+        v.key("Tab")
+        v.key("Tab")
+        field(replacement)
+        v.key("Return")
+
+    words = ("\\section", "\\textbf", "\\usepackage", "C:\\new")
+    texts = {name: "".join(f"x foo{i} y\n" for i in range(len(words))) for name in ("a.tex", "b.tex")}
+    for name, text in texts.items():
+        (proj / name).write_text(text)
+    (proj / "c.py").write_text("unrelated\n")
+    (proj / "hard.txt").write_text("ab=1\n" + "a" * 40 + "\ncd=2\n")
+    with start(v, home, [proj, proj / "c.py"], "c.py (tex)", fresh=True) as app:
+        app.wait("index files=4 ")
+        for i, word in enumerate(words):
+            fill(f"FOO{i}", word)
+            app.wait("dialog Replace 2 matches in 2 files?", count=i + 1)
+            sleep(0.2)
+            v.key(ALT, "r")
+            app.wait("replaced 2 skipped=0", count=i + 1)
+        command(v, "save all")
+        want = "".join(f"x {word} y\n" for word in words)
+        for name in texts:
+            wait_for(lambda: (proj / name).read_text() == want, f"{name}: {(proj / name).read_text()!r}", 6)
+        # As a regular expression that is an error, said before anything changes.
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        v.click(35, 487)  # The first of the options.
+        sleep(0.1)
+        fill("x (.)", "\\section")
+        app.wait("message Find in Files: Replacement: ")
+        # A search that gave up somewhere is no ground for replacing.
+        fill(r"(\w+)+=", "z")
+        app.wait("1 not searched to the end (hard.txt: ")
+        app.wait("message Nothing was replaced, because 1 file could not be searched to the end")
+        assert app.text().count("dialog Replace") == len(words)
+    print("replace_as_typed: LaTeX commands are written as typed, and errors stop a replacement")
+
+
 def search_folders(v, home):
     """Where takes folders outside the project, several at once, with globs; context lines surround matches."""
     configure(home)
@@ -385,7 +440,7 @@ def quit_while_streaming(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = (ignore_rules_and_tree, replace_with_recheck, navigate_while_indexing, find_and_cancel, search_folders,
+        tests = (ignore_rules_and_tree, replace_with_recheck, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
                  quit_while_streaming)
         for test in tests:
             if not sys.argv[1:] or test.__name__ in sys.argv[1:]:

@@ -188,7 +188,7 @@ void Window::load_python_state() {
         gsize groups_count = 0;
         char **roots = g_key_file_get_groups(key, &groups_count);
         for (gsize i = 0; i < groups_count; ++i) {
-            for (const char *name : {"interpreter", "checker", "trusted"}) {
+            for (const char *name : {"interpreter", "checker", "trusted", "copilot"}) {
                 if (char *value = g_key_file_get_string(key, roots[i], name, nullptr)) {
                     python_choices[std::string(roots[i]) + "|" + name] = value;
                     g_free(value);
@@ -890,6 +890,7 @@ void Window::schedule_python_status() {
 
 void Window::python_status() {
     latex_status();
+    copilot_status();
     if (!python_label || closed) return;
     Buffer *b = current().shown;
     status_shown = b;
@@ -1667,7 +1668,10 @@ void Window::sort_imports(const BufferPtr &b, std::function<void(bool sorted, bo
 void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrite) {
     const size_t revision = b->revision;
     auto snapshot = std::make_shared<std::string>();
-    with_doc(b.get(), [&](Editor &e) { *snapshot = e.text(); });
+    with_doc(b.get(), [&](Editor &e) {
+        *snapshot = e.text();
+        mark_save(b.get(), e);
+    });
     b->saving = true;  // Further saves queue behind this one.
     message("Formatting " + b->name() + "…");
     std::weak_ptr<Buffer> weak = b;
@@ -1683,7 +1687,7 @@ void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrit
         }
         // Typing continued: save the requested text, which leaves the newer text unsaved.
         if (late) b->save_note = "not formatted: Ruff did not answer in time, and the newer text is not saved";
-        start_save(b, target, overwrite, false, snapshot.get(), *expected);
+        start_save(b, target, overwrite, false, snapshot.get());
     };
     when_ruff_ready(b, [this, weak, finish, expected, snapshot] {
         auto b = weak.lock();
@@ -1704,7 +1708,10 @@ void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrit
             if (late) return finish(false, true);
             if (sorted) {
                 *expected = b->revision;
-                with_doc(b.get(), [&](Editor &e) { *snapshot = e.text(); });
+                with_doc(b.get(), [&](Editor &e) {
+                    *snapshot = e.text();
+                    mark_save(b.get(), e);
+                });
             }
             format();
         });
@@ -2068,14 +2075,17 @@ void Window::show_python_log() {
         if (!ws->missing[i].empty()) text += "\n" + ws->missing[i] + "\n";
         if (ws->servers[i]) text += "\n" + ws->servers[i]->log() + "\n";
     }
-    // Shown in a fresh untitled buffer.
+    show_log(text, "Language server log");
+}
+
+void Window::show_log(const std::string &text, const std::string &name) {
     new_file();
     Group &g = current();
     g.view->edit.send(SCI_SETTEXT, 0, reinterpret_cast<sptr_t>(text.c_str()));
     g.view->edit.send(SCI_SETSAVEPOINT);
     g.view->edit.send(SCI_EMPTYUNDOBUFFER);
     if (Buffer *log = g.shown) {
-        log->label = "Language server log";
+        log->label = name;
         update_tabs(log);
     }
 }

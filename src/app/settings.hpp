@@ -77,6 +77,14 @@ struct CsvPrefs {
     bool operator==(const CsvPrefs &) const = default;
 };
 
+// [Copilot]: suggestions of GitHub Copilot (copilot.cpp).
+struct CopilotPrefs {
+    bool enabled = false;    // Sends code to GitHub, so only after asking.
+    bool automatic = true;   // When typing pauses, or only when asked.
+    std::string command;     // Instead of the server that STC downloaded.
+    bool operator==(const CopilotPrefs &) const = default;
+};
+
 // [server NAME]: a language server for files that are not Python. Only the user's
 // settings can name one, since STC runs its command.
 struct ServerPrefs {
@@ -120,6 +128,7 @@ struct Settings {
     PythonPrefs python;
     LatexPrefs latex;
     CsvPrefs csv;
+    CopilotPrefs copilot;
     std::vector<ServerPrefs> servers;  // In the order of the file.
 
     // Takes over what the lines of settings-user.ini say. What is wrong with them is

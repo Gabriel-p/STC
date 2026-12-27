@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <fstream>
 #include <fcntl.h>
+#include <new>
 #include <sys/file.h>
 #include <random>
 #include <sys/stat.h>
@@ -25,17 +26,22 @@ constexpr std::string_view signature = "\xef\xbb\xbf";
 // Scintilla counts lines in 32 bits unless told otherwise, and so do searches.
 constexpr off_t kMostBytes = off_t(2047) * MiB;
 mode_t creation_mask = 022;
+constexpr size_t kSuffix = 12;  // Letters of a temporary name's random end.
 
 // Removes temporary files left by saves that were killed before the rename.
 // A live save holds an exclusive lock on its temporary file, and the lock
 // disappears with the process, so a lockable file is abandoned. The age check
 // covers the moment between creating the file and locking it.
+// Only the names that suffix() makes: another program may use the same prefix.
 void remove_abandoned(const fs::path &dir, const std::string &prefix) {
     DIR *d = ::opendir(dir.c_str());
     if (!d) return;
     const time_t cutoff = ::time(nullptr) - 2;
     while (const dirent *e = ::readdir(d)) {
-        if (std::strncmp(e->d_name, prefix.c_str(), prefix.size()) != 0) continue;
+        const std::string_view name = e->d_name;
+        if (!name.starts_with(prefix) || name.size() != prefix.size() + kSuffix ||
+            name.find_first_not_of("0123456789abcdef", prefix.size()) != name.npos)
+            continue;
         const fs::path file = dir / e->d_name;
         const int fd = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0) continue;
@@ -107,6 +113,13 @@ std::string describe_errno(int error) {
     case ENOENT: return "the folder no longer exists";
     default: return std::strerror(error);
     }
+}
+
+Descriptor::~Descriptor() {
+    if (fd < 0) return;
+    const int kept = errno;
+    ::close(fd);
+    errno = kept;
 }
 
 bool write_all(int fd, std::string_view data) {
@@ -217,19 +230,28 @@ void *LoadJob::take() {
 }
 
 void LoadJob::run() {
-    const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    // Without this a file there is no memory for would open as an empty one.
+    try {
+        load();
+    } catch (const std::bad_alloc &) {
+        error = "There is not enough memory to open it.";
+    } catch (const std::exception &e) {
+        error = std::string("It could not be read: ") + e.what() + ".";
+    }
+}
+
+void LoadJob::load() {
+    const Descriptor fd(::open(file.c_str(), O_RDONLY | O_CLOEXEC));
     if (fd < 0) {
         error = errno == ENOENT ? "File not found." : "Cannot read this file: " + describe_errno(errno) + ".";
         return;
     }
     struct stat before;
     if (::fstat(fd, &before) || !S_ISREG(before.st_mode)) {
-        ::close(fd);
         error = "Select a readable, regular file.";
         return;
     }
     if (before.st_size > kMostBytes) {
-        ::close(fd);
         error = "STC opens files up to 2 GiB.";
         return;
     }
@@ -237,7 +259,6 @@ void LoadJob::run() {
     if (before.st_size > static_cast<off_t>(128 * MiB)) {
         const uint64_t need = static_cast<uint64_t>(before.st_size) * 5 / 2, have = available_memory();
         if (have && have < need) {
-            ::close(fd);
             error = "Opening it needs about " + std::to_string(need / MiB) + " MiB of memory, and " +
                 std::to_string(have / MiB) + " MiB are free.";
             return;
@@ -249,7 +270,6 @@ void LoadJob::run() {
         const auto count = ::read(fd, data.data() + done, data.size() - done);
         if (count < 0 && errno == EINTR) continue;
         if (count < 0) {
-            ::close(fd);
             error = "Read failed: " + describe_errno(errno) + ".";
             return;
         }
@@ -260,7 +280,6 @@ void LoadJob::run() {
     const bool changed = ::fstat(fd, &after) || done != static_cast<size_t>(before.st_size)
         || after.st_size != before.st_size || after.st_mtim.tv_sec != before.st_mtim.tv_sec
         || after.st_mtim.tv_nsec != before.st_mtim.tv_nsec;
-    ::close(fd);
     if (changed) {
         error = "The file changed while loading. Try again.";
         return;
@@ -293,6 +312,17 @@ void LoadJob::run() {
 }
 
 void SaveJob::run() {
+    try {
+        write();
+    } catch (const std::exception &e) {
+        if (status != Ok) {  // Else the file was replaced already.
+            status = Failed;
+            error = dynamic_cast<const std::bad_alloc *>(&e) ? "There is not enough memory to save it." : std::string(e.what()) + ".";
+        }
+    }
+}
+
+void SaveJob::write() {
     if (!from_utf8(bytes, charset)) charset.clear();
     fs::path real = target;
     struct stat st;
@@ -376,14 +406,14 @@ void SaveJob::run() {
         error = "Could not replace the file: " + describe_errno(saved) + ". The original is unchanged.";
         return;
     }
+    status = Ok;
+    result = Stamp::of(real);
     const int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dfd >= 0) {
         ::fsync(dfd);
         ::close(dfd);
     }
-    result = Stamp::of(real);
     written = real;
-    status = Ok;
 }
 
 }  // namespace stc

@@ -97,10 +97,12 @@ void Window::restart() {
         message("Only a window that keeps its session or project can restart. Close this one and open it again.");
         return;
     }
-    if (!settings.hot_exit) {
+    if (!settings.hot_exit || !journal_works()) {
         for (auto &b : buffers)
             if (b->dirty) {
-                message("Save or close the unsaved files first. With hot_exit=false a restart would not keep them.");
+                message(std::string("Save or close the unsaved files first. ") +
+                        (settings.hot_exit ? "Without its recovery folder a restart would not keep them."
+                                           : "With hot_exit=false a restart would not keep them."));
                 return;
             }
     }

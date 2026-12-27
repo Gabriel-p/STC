@@ -302,6 +302,8 @@ void Editor::colors(Language language, bool paper, bool slant) {
         send(SCI_STYLESETBACK, style, rgb(mixed(page.back, theme::now.red, (page.light() ? 0.16 : 0.2) + (style == old_part_style ? 0.2 : 0))));
         send(SCI_STYLESETFORE, style, rgb(mixed(page.text, page.back, 0.15)));
     }
+    send(SCI_STYLESETBACK, ghost_style, rgb(page.back));
+    send(SCI_STYLESETFORE, ghost_style, rgb(mixed(page.text, page.back, 0.5)));
     // Call tips keep the text font and size. A smaller size is one more font
     // for the first frame to load, about 8 ms of every launch.
     send(SCI_CALLTIPSETBACK, rgb(theme::now.chrome));

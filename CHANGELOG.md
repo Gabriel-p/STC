@@ -2,6 +2,25 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.8-alpha · 27 December 2026
+
+- GitHub Copilot suggests how to go on, in grey at the caret, when typing pauses, in every kind of file. Tab takes the suggestion, Ctrl+Right its next word, and Escape hides it. Typing what it says goes on with it. Alt+Enter asks at any moment, and again for the next suggestion if there are several.
+- It is off until you turn it on with "Copilot…" in the Tools menu, which says what is sent to GitHub, downloads GitHub's own server for it (about 150 MB) and signs in through your browser. The same list turns it off for one project, has it suggest only when asked, updates its server, signs out, and removes it all.
+- "Copilot…", with dots, at the bottom means that it is thinking. Files that usually hold passwords or keys, such as `.env` or those in `~/.ssh`, and STC's own settings are kept from it.
+- The panel with the terminal keeps its height from one start to the next. If the window got its size late, as a maximized one may, the panel took the difference and that was remembered. Panes also lost some pixels at each start.
+- While the list of names is open too, Tab takes the suggestion and Enter the name, until the arrows choose in the list.
+- Undo during a save, or later back to before it when you had typed on, could show a tab as saved with other text than the file. It is now marked as changed.
+- If the folder for unsaved text cannot be used, STC says so when it starts and asks before closing. It used to close without a word, and the unsaved text was lost.
+- Unsaved text of the last session that cannot be taken over, as on a full disk, stays where it is for the next start. Part or all of it could be deleted.
+- Edits made after a recovery are kept also when the file they went to can no longer be written.
+- Replace in Find in Files writes the replacement exactly as typed. A backslash in it was read as a code, even without regular expressions: `\section` deleted the matches, `\usepackage` wrote `Sepackage` and `\textbf` a tab and `extbf`. With regular expressions on, a replacement that is not valid is refused, and the question before replacing shows what one of the matches becomes.
+- Find in Files says when a pattern was too hard for a file or a file could not be read. After the first, nothing is replaced.
+- Unsaved text of the last session is no longer lost if STC is stopped while it takes it over, or if its last edits cannot be read then. Edits in a damaged file are reported, and the file is kept in `~/.local/state/stc/damaged`.
+- An STC that cannot tell whether another one still runs leaves its unsaved text alone.
+- A file that was refused for lack of memory stayed open inside STC, and lack of memory during Find in Files closed STC.
+- A save removed old files beside yours whose names only began like STC's temporary ones, such as `.draft.txt.stc-backup`.
+- A file for which there is not enough memory gives a message instead of an empty tab.
+
 ## 0.8.7-alpha · 26 December 2026
 
 - STC works with any language server that speaks LSP over its standard input and output, not only ty, Pyright and Ruff: problems, completion, documentation, arguments, definitions, references, corrections and formatting for LaTeX with texlab, C and C++ with clangd, Fortran with fortls and others. "Set Up Language Servers…", in Tools > Language Servers, adds the most used ones to your settings, and a `[server NAME]` section adds any other. None runs until you do. In LaTeX, STC's own lists, definitions and previews come first.

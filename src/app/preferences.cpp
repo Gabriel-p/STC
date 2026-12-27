@@ -139,6 +139,7 @@ void Window::apply_new_settings() {
             if (w->general.empty()) restart_python_servers(*w);
     apply_settings();
     if (all.servers != settings.servers) retrack_servers();
+    if (all.copilot != settings.copilot) copilot_settings();
 }
 
 bool Window::has_setting(const std::string &section, const std::string &key) const {

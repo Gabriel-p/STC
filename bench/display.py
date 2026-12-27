@@ -37,6 +37,7 @@ button = bind(T, "XTestFakeButtonEvent", I, P, I, I, W)
 sync = bind(X, "XSync", I, P, I)
 close = bind(X, "XCloseDisplay", I, P)
 focus = bind(X, "XSetInputFocus", I, P, W, I, W)
+resize = bind(X, "XResizeWindow", I, P, W, c.c_uint, c.c_uint)
 
 
 class XImage(c.Structure):

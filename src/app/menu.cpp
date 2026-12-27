@@ -333,6 +333,7 @@ void Window::build_menu() {
         m.separator(servers);
         m.item(servers, "Format File", "format_file");
         m.item(servers, "Find References", "find_references");
+        m.item(tools, "Copilot…", "copilot");
         m.table(m.submenu(tools, "CSV"));
         GtkWidget *latex = m.submenu(tools, "LaTeX");
         m.item(latex, "Build", "build");

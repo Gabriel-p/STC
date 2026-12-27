@@ -138,6 +138,12 @@ struct Buffer {
     JournalMeta meta;     // For buffers restored from a journal.
     uint64_t gen = 0;     // 0: nothing on disk.
     bool need_base = false;
+    // While a save runs Scintilla's save point is where its text was taken,
+    // and this says where it was before, or -1.
+    struct SaveMark {
+        int before = -1, at = 0;
+    };
+    std::optional<SaveMark> save_mark;
     std::string pending;
     uint64_t logged = 0;
 
@@ -241,6 +247,7 @@ struct Pane {
     Group *group = nullptr;   // Set for a leaf.
     bool vertical = false;    // A divider with its parts above and below.
     double ratio = 0.5;       // The first part's share.
+    int extent = 0;           // The room that both had when it was last placed or moved.
     std::unique_ptr<Pane> first, second;
     Pane *parent = nullptr;
     GtkWidget *paned = nullptr;
@@ -461,6 +468,9 @@ struct Window {
     void watch_themes();
     void themes_changed();
     void set_dirty(Buffer *b, bool dirty);
+    void mark_save(Buffer *b, Editor &e);
+    void end_save_mark(Buffer *b, bool saved);
+    bool journal_works() const { return journal && journal->ok(); }
     template <typename F> void with_doc(Buffer *b, F &&f) {
         if (Group *g = group_showing(b)) {
             f(g->view->edit);
@@ -534,7 +544,7 @@ struct Window {
     void save(const BufferPtr &b, bool as = false);
     // text: save these bytes (a snapshot of an earlier revision) instead of the current text.
     void start_save(const BufferPtr &b, fs::path target, bool overwrite, bool break_links,
-                    const std::string *text = nullptr, size_t text_revision = 0);
+                    const std::string *text = nullptr);
     void save_all();
     void revert(const BufferPtr &b);
     void compare_with_disk(const BufferPtr &b);
@@ -956,6 +966,8 @@ struct Window {
     std::vector<std::string> result_files;
     std::vector<ResultRef> result_refs;  // By results line.
     std::vector<SearchFile> search_found;  // Kept for Replace.
+    TextSearch::Trouble search_trouble;    // Of the last search, and whether it stopped at the limit.
+    bool search_cut = false;
     guint search_timer = 0;
     // Results are written a few hundred files at a time, so typing and
     // painting continue while they stream in; this continues a large batch.
@@ -977,6 +989,26 @@ struct Window {
     void step_result(int direction);
     size_t result_cursor = 0;
     void apply_replacements(const BufferPtr &b, const SearchFile &file, int &done, int &skipped);
+
+    // Suggestions of GitHub Copilot (copilot.cpp).
+    struct Copilot;
+    struct CopilotDelete {
+        void operator()(Copilot *c) const;
+    };
+    std::unique_ptr<Copilot, CopilotDelete> copilot;  // While the settings have it on.
+    GtkWidget *copilot_label = nullptr;
+    std::string copilot_said;
+    void copilot_settings();  // After they were read.
+    void copilot_status();
+    void copilot_menu();
+    void copilot_turn_on();
+    void copilot_suggest();
+    void copilot_edited(const Buffer *b, const SCNotification *n);
+    void copilot_sync();
+    void copilot_hide();
+    void copilot_forget(const Buffer *b);
+    bool copilot_key(guint key, unsigned mods);  // Whether it was for the suggestion shown.
+    void copilot_draw(const View &v, cairo_t *cr);
 
     // Python language services (python.cpp).
     std::vector<std::unique_ptr<PythonWorkspace>> workspaces;
@@ -1169,6 +1201,7 @@ struct Window {
     void choose_interpreter();
     void choose_checker();
     void show_python_log();
+    void show_log(const std::string &text, const std::string &name);  // In a new tab.
     // Ruff may still be starting when a file is saved.
     struct RuffWait {
         std::weak_ptr<Buffer> buf;
@@ -1235,9 +1268,14 @@ struct Window {
     void latex_status();
     int panel_height = 0;  // Of the panel and its divider, as last seen; 0 until then.
     bool panel_placed = false;
+    int panel_room = 0, panel_seen = 0;  // The height it shares with the editors, and its own when last laid out.
+    guint panel_again = 0;               // Puts both dividers back after the window changed its size.
+    bool panel_put = false, split_put = false;  // Done, and what GTK made of it is not seen yet.
     double messages_at = 0.5;  // The part of the width that the terminal has beside the messages,
     int split_width = 0;       // and that width when both were last laid out.
+    int split_seen = -1;       // Where the divider was then.
     void measure_panel();
+    void place_panel();
     void ensure_panel();
     bool panel_showing(GtkWidget *child) const;
     void show_panel(GtkWidget *child, bool visible);

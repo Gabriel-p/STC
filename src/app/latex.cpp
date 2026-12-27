@@ -995,25 +995,68 @@ void Window::ensure_panel() {
     gtk_paned_pack2(GTK_PANED(body_paned), panel_stack, false, true);
 }
 
-// Follows the dividers as they are dragged, for the session.
+// Follows the dividers as they are dragged, for the session. Only a divider that
+// moves while the room stays the same was dragged: when the room changes, as when
+// the window gets its final size after the start, GTK may give the difference to
+// the panel, and then it goes back to the height and division that it had.
 void Window::measure_panel() {
     if (closed || !gtk_widget_get_visible(panel_stack)) return;
-    const int height = gtk_widget_get_allocated_height(body_paned) - gtk_paned_get_position(GTK_PANED(body_paned));
+    const int room = gtk_widget_get_allocated_height(body_paned), height = room - gtk_paned_get_position(GTK_PANED(body_paned));
     const int width = gtk_widget_get_allocated_width(panel_split), at = gtk_paned_get_position(GTK_PANED(panel_split));
-    bool changed = false, wider = false;
-    if (panel_placed && height > 60 && height != panel_height) {
-        panel_height = height;
-        changed = true;
+    bool changed = false, wider = false, moved = false;
+    if (panel_placed && height > 60) {
+        const bool put = std::exchange(panel_put, false) && panel_room == room;
+        const bool same = std::exchange(panel_room, room) == room && panel_seen;
+        const bool dragged = std::exchange(panel_seen, height) != height && same;
+        if (height != panel_height) {
+            if (dragged || !panel_height) {
+                panel_height = height;
+                changed = true;
+            } else if (!same && !put) {
+                moved = true;
+            }
+        }
     }
     if (width > 100 && panel_showing(terminal_box) && panel_showing(notes_box)) {
         wider = std::exchange(split_width, width) != width;
+        const bool put = std::exchange(split_put, false) && !wider;
+        const bool same = !wider && split_seen >= 0;
+        const bool dragged = std::exchange(split_seen, at) != at && same;
         if (const double part = double(at) / width; std::abs(part - messages_at) * width >= 1) {
-            messages_at = part;
-            changed = true;
+            if (dragged) {
+                messages_at = part;
+                changed = true;
+            } else if (!same && !put) {
+                moved = true;
+            }
         }
     }
     if (changed) schedule_session();
-    if (trace && (changed || wider)) std::fprintf(stderr, "panel height=%d split=%d of %d\n", panel_height, at, width);
+    if (moved && !panel_again)
+        // Not while GTK gives out the room, and before it draws.
+        panel_again = g_idle_add_full(GTK_PRIORITY_RESIZE - 1, [](gpointer data) -> gboolean {
+            auto *w = static_cast<Window *>(data);
+            w->panel_again = 0;
+            w->place_panel();
+            return G_SOURCE_REMOVE;
+        }, this, nullptr);
+    if (trace && (changed || wider)) std::fprintf(stderr, "panel height=%d split=%d of %d\n", height, at, width);
+}
+
+// Puts the dividers where they belong. Where there is no room for that, what GTK
+// makes of it is not taken for a wish.
+void Window::place_panel() {
+    if (closed || !gtk_widget_get_visible(panel_stack)) return;
+    if (panel_height && panel_height != panel_seen) {
+        gtk_paned_set_position(GTK_PANED(body_paned), std::clamp(panel_room - panel_height, panel_room / 10, std::max(panel_room / 10, panel_room - 60)));
+        panel_seen = 0;
+        panel_put = true;
+    }
+    if (split_width && panel_showing(terminal_box) && panel_showing(notes_box)) {
+        gtk_paned_set_position(GTK_PANED(panel_split), static_cast<int>(std::lround(split_width * std::clamp(messages_at, 0.1, 0.9))));
+        split_seen = -1;
+        split_put = true;
+    }
 }
 
 bool Window::panel_showing(GtkWidget *child) const {
@@ -1039,6 +1082,8 @@ void Window::show_panel(GtkWidget *child, bool visible) {
     }
     // What was open before a build took the place does not come back with this.
     if (other && !beside) gtk_widget_hide(other);
+    if (!gtk_widget_get_visible(panel_stack)) panel_seen = 0;
+    if (!was) split_seen = -1;
     gtk_widget_show_all(child);
     gtk_stack_set_visible_child(GTK_STACK(panel_stack), gtk_widget_get_parent(child) == panel_split ? panel_split : child);
     gtk_widget_show(panel_stack);

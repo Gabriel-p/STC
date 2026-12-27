@@ -251,6 +251,7 @@ void Window::start_search(bool then_replace) {
     options.context = active(search_context) ? 2 : 0;
     options.replacement = gtk_entry_get_text(GTK_ENTRY(search_replace));
     options.replace = then_replace || !options.replacement.empty();
+    options.find_only = !then_replace;
     if (const char *delay = g_getenv("STC_SEARCH_DELAY_US")) options.delay_us = std::atoi(delay);
     const std::string where = gtk_entry_get_text(GTK_ENTRY(where_entry));
     if (options.pattern.empty()) {
@@ -340,10 +341,11 @@ void Window::start_search(bool then_replace) {
     file_search = std::make_unique<TextSearch>(project_root.empty() ? fs::path("/") : project_root, std::move(sources), options);
     if (!file_search->error().empty()) {
         message("Find in Files: " + file_search->error());
-        gtk_label_set_text(GTK_LABEL(search_status), "Invalid pattern");
+        gtk_label_set_text(GTK_LABEL(search_status), file_search->error().starts_with("Replacement") ? "Invalid replacement" : "Invalid pattern");
         file_search.reset();
         return;
     }
+    options.replace = file_search->replacing();
     const gint64 created_at = g_get_monotonic_time();
     search_options = options;
     search_where = where;
@@ -532,7 +534,13 @@ void Window::finish_search() {
     std::string summary = plural(search_matches, "match") + " in " + plural(search_files, "file");
     if (file_search->limited()) summary += " · stopped at " + count(search_options.max_matches) + " matches";
     else if (stopped) summary += " · cancelled after " + count(file_search->searched()) + " of " + count(file_search->total()) + " files";
-    if (file_search->skipped()) summary += " · " + count(file_search->skipped()) + " binary or unreadable skipped";
+    if (file_search->skipped()) summary += " · " + count(file_search->skipped()) + " binary skipped";
+    if (file_search->oversized()) summary += " · " + count(file_search->oversized()) + " over 64 MiB skipped";
+    search_trouble = file_search->trouble();
+    if (search_trouble.unread) summary += " · " + count(search_trouble.unread) + " could not be read";
+    if (search_trouble.partial) summary += " · " + count(search_trouble.partial) + " not searched to the end";
+    if (search_trouble.unread + search_trouble.partial) summary += " (" + search_trouble.example + ": " + search_trouble.reason + ")";
+    search_cut = file_search->limited();
     const long ms = long((g_get_monotonic_time() - search_started) / 1000);
     append_results(summary + "\n", {{0, static_cast<sptr_t>(summary.size()), dim_indicator}});
     result_refs.push_back({});
@@ -648,12 +656,46 @@ void Window::replace_in_files() {
     }
     size_t total = 0;
     for (const auto &f : search_found) total += f.matches;
+    if (search_trouble.partial) {
+        // More matches may follow where the search gave up.
+        message("Nothing was replaced, because " + plural(search_trouble.partial, "file") + " could not be searched to the end: " +
+                search_trouble.example + ", " + search_trouble.reason + ". Try a simpler pattern, or leave it out under Where.");
+        return;
+    }
     if (!total) {
         message("Nothing to replace.");
         return;
     }
+    // What a replacement really writes shows best in one of them.
+    auto shown = [](const std::string &text) {
+        std::string out;
+        size_t letters = 0;
+        for (const char *p = text.c_str(), *end = p + text.size(); p < end; ++letters) {
+            if (letters == 60) return "“" + out + "…”";
+            const gunichar c = g_utf8_get_char_validated(p, end - p);
+            const bool valid = c != static_cast<gunichar>(-1) && c != static_cast<gunichar>(-2);
+            const char *next = valid ? g_utf8_next_char(p) : p + 1;
+            if (!valid) out += "�";
+            else if (c < 32) out += c == '\n' ? "⏎" : c == '\t' ? "⇥" : "\xe2\x90" + std::string(1, static_cast<char>(0x80 + c));  // ␀ to ␟
+            else out.append(p, next);
+            p = next;
+        }
+        return "“" + out + "”";
+    };
+    std::string example;
+    for (const auto &line : search_found.front().lines) {
+        if (line.matches.empty()) continue;
+        const SearchMatch &m = line.matches.front();
+        example = m.replacement.empty() ? shown(m.text) + " is deleted" : shown(m.text) + " becomes " + shown(m.replacement);
+        example += " in " + search_found.front().path + ", line " + std::to_string(line.line + 1) + ".\n\n";
+        break;
+    }
+    if (search_trouble.unread)
+        example += plural(search_trouble.unread, "file") + " could not be read and will not change (" + search_trouble.example + ": " +
+            search_trouble.reason + ").\n\n";
+    if (search_cut) example += "The search stopped at " + count(search_options.max_matches) + " matches, so others will stay.\n\n";
     const int answer = ask("Replace " + plural(total, "match") + " in " + plural(search_found.size(), "file") + "?",
-                           "Each file opens with the changes unsaved, so you can review them and save (File: Save All). "
+                           example + "Each file opens with the changes unsaved, so you can review them and save (File: Save All). "
                            "Matches whose text changed since the search are skipped.",
                            {{"_Cancel", 0}, {"_Replace", 1}}, 0);
     if (answer != 1) return;

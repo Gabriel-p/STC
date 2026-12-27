@@ -118,6 +118,8 @@ void Window::build_layout() {
             gtk_widget_get_allocation(pane->paned, &a);
             const int extent = (pane->vertical ? a.height : a.width) - handle_size(pane->paned);
             if (extent <= 1) return;
+            // GTK moves it with the room, never quite in proportion. Only what was dragged counts.
+            if (std::exchange(pane->extent, extent) != extent) return;
             pane->ratio = std::clamp(gtk_paned_get_position(GTK_PANED(pane->paned)) / double(extent), 0.02, 0.98);
             w->schedule_session();
         }), this);
@@ -144,6 +146,7 @@ void Window::apply_ratios() {
         if (p.group) return;
         const int extent = (p.vertical ? height : width) - handle_size(p.paned);
         const int at = std::max(1, int(std::lround(p.ratio * extent)));
+        p.extent = extent;
         gtk_paned_set_position(GTK_PANED(p.paned), at);
         const int rest = std::max(1, extent - at);
         if (p.vertical) {

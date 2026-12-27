@@ -59,7 +59,7 @@ std::string now_label() {
     return out;
 }
 
-json::Value client_capabilities() {
+json::Value client_capabilities(bool shows_documents) {
     using json::Value;
     Value kinds = Value::array();
     for (const char *k : {"", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite",
@@ -119,8 +119,12 @@ json::Value client_capabilities() {
                 {"resolveSupport", Value::object({{"properties", resolve}})},
             })},
             {"publishDiagnostics", Value::object({{"versionSupport", true}})},
+            {"inlineCompletion", Value::object({{"dynamicRegistration", false}})},
         })},
-        {"window", Value::object({{"workDoneProgress", false}})},
+        {"window", Value::object({
+            {"workDoneProgress", false},
+            {"showDocument", Value::object({{"support", shows_documents}})},
+        })},
     });
 }
 
@@ -149,7 +153,24 @@ std::string uri_path(const std::string &uri) {
     return out;
 }
 
-LspClient::LspClient(Spec s) : spec(std::move(s)) {}
+LspClient::LspClient(Spec s) : spec(std::move(s)) {
+    if (!spec.root_uri.empty()) folders.emplace_back(spec.root_uri, spec.root_name);
+}
+
+json::Value LspClient::folder_list() const {
+    json::Value all = json::Value::array();
+    for (const auto &[uri, name] : folders) all.push(json::Value::object({{"uri", uri}, {"name", name}}));
+    return all;
+}
+
+void LspClient::add_folder(const std::string &uri, const std::string &name) {
+    if (std::any_of(folders.begin(), folders.end(), [&](const auto &f) { return f.first == uri; })) return;
+    folders.emplace_back(uri, name);
+    json::Value added = json::Value::array();
+    added.push(json::Value::object({{"uri", uri}, {"name", name}}));
+    notify("workspace/didChangeWorkspaceFolders", json::Value::object({
+        {"event", json::Value::object({{"added", added}, {"removed", json::Value::array()}})}}));
+}
 
 LspClient::~LspClient() {
     on_state = nullptr;
@@ -234,14 +255,12 @@ void LspClient::launch() {
     pipe->on_exit = [this](int status) { exited(status); };
     set_state(State::Starting);
 
-    json::Value folders = json::Value::array();
-    folders.push(json::Value::object({{"uri", spec.root_uri}, {"name", spec.root_name}}));
     json::Value params = json::Value::object({
         {"processId", static_cast<int64_t>(getpid())},
         {"clientInfo", json::Value::object({{"name", "STC"}, {"version", STC_VERSION}})},
-        {"rootUri", spec.root_uri},
-        {"workspaceFolders", folders},
-        {"capabilities", client_capabilities()},
+        {"rootUri", spec.root_uri.empty() ? json::Value{} : json::Value(spec.root_uri)},
+        {"workspaceFolders", folder_list()},
+        {"capabilities", client_capabilities(on_show_document != nullptr)},
     });
     if (!spec.init_options.is_null()) params.set("initializationOptions", spec.init_options);
     send_request("initialize", std::move(params), [this](const json::Value &result, const json::Value *error) {
@@ -365,17 +384,19 @@ void LspClient::server_request(const std::string &method, const json::Value &id,
             result.push(spec.configuration ? spec.configuration(item["section"].str()) : json::Value{});
         answer(id, std::move(result));
     } else if (method == "workspace/workspaceFolders") {
-        json::Value folders = json::Value::array();
-        folders.push(json::Value::object({{"uri", spec.root_uri}, {"name", spec.root_name}}));
-        answer(id, std::move(folders));
+        answer(id, folder_list());
     } else if (method == "workspace/applyEdit") {
         const bool applied = on_apply_edit && on_apply_edit(params["edit"]);
         answer(id, json::Value::object({{"applied", applied}}));
+    } else if (method == "window/showDocument" && on_show_document) {
+        const bool shown = on_show_document(params["uri"].str());
+        answer(id, json::Value::object({{"success", shown}}));
     } else if (method == "window/workDoneProgress/create" || method == "client/registerCapability" ||
                method == "client/unregisterCapability" || method == "window/showMessageRequest" ||
                method == "workspace/diagnostic/refresh" || method == "workspace/semanticTokens/refresh" ||
                method == "workspace/inlayHint/refresh" || method == "workspace/codeLens/refresh") {
         answer(id, json::Value{});
+        if (method == "window/showMessageRequest" && on_notification) on_notification(method, params);
     } else {
         answer_error(id, -32601, "Method not supported by STC: " + method);
     }

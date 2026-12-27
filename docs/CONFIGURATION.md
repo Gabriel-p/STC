@@ -46,7 +46,8 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.local/state/stc/projects/ID/` | Projects | What a project has on this computer only: its unsaved text in `recovery/`, where its file was last, and `open` while it is. ID is the `id` in the file. |
 | `~/.local/state/stc/last-project` | A project's window | The project that the next start without files opens again |
 | `~/.local/state/stc/recovery/` | Typing | Journals of unsaved text, removed after a save or a discard |
-| `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices |
+| `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices, and where Copilot is off |
+| `~/.local/share/stc/copilot/` | "Copilot…" | GitHub's server for [Copilot](GUIDE.md#copilot), the newest version and the one before. "Turn off Copilot" offers to remove it. The sign-in is the server's own, in `~/.config/github-copilot`. |
 | `~/.local/state/stc/latex.ini` | LaTeX commands | Per-file main document, engine and trust choices |
 | `~/.local/state/stc/terminal-commands` | Terminals | The commands typed in them, one per line with the time and the folder, for suggestions. Only you can read it. "Terminal: Forget Remembered Commands" deletes it. |
 | `~/.local/state/stc/history/` | Saves | The [local history](GUIDE.md#local-history): a folder for each file with its compressed copies. Only you can read it. |
@@ -145,6 +146,10 @@ font_size=13
 | `open_repl_in_group` | `true` | Where F5 and Ctrl+F4 open their tab: `true` for the next pane, if there is one, `false` for the current one, or a pane's number counted from 0. |
 | `view_auto_close` | `false` | Close a tab that runs Python as soon as it ends. |
 | `history_arrows` | `true` | Up and Down step through a prompt's history. With `false`, Alt+P and Alt+N do. |
+| **[Copilot]** | | |
+| `enabled` | `false` | [GitHub Copilot](GUIDE.md#copilot), in every kind of file. "Copilot…" in the Tools menu sets it after saying what is sent to GitHub, and gets the server. |
+| `automatic` | `true` | Suggest when typing pauses. `false`: only when Alt+Enter asks, which also spares the monthly limit of the free plan. |
+| `command` | empty | A `copilot-language-server` of your own, by its full path or its name on PATH. Empty: the one STC downloaded, then one on PATH. |
 | **[LaTeX]** | | |
 | `engine` | `pdflatex` | `pdflatex`, `xelatex` or `lualatex`. A `% !TEX program =` line or "LaTeX: Choose Engine" overrides it. |
 | `latexmk_command` | empty | Full path, when latexmk is not on PATH. |
@@ -492,6 +497,8 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `install_python_tools` | Python: Install ty and Ruff… |  |
 | `restart_language_servers` | Restart Language Servers |  |
 | `language_server_log` | Show Language Server Log |  |
+| `copilot` | Copilot… |  |
+| `copilot_suggest` | Copilot: Suggest Now | `alt+enter` |
 | `set_up_servers` | Set Up Language Servers… |  |
 | `csv_separator` | CSV: Choose Separator… |  |
 | `csv_selected_separator` | CSV: Use Selected Text as Separator |  |
@@ -545,4 +552,5 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `STC_TRACE=1` | Print timing and event traces to stderr, as the tests and benchmarks use. |
 | `STC_PLAIN=1`, `STC_WRAP=1` | Turn off highlighting, or turn on wrap, for every file. Used by the benchmarks to isolate costs. |
 | `STC_CITATION_SERVER` | An address that stands for doi.org, arXiv and ADS, for the tests. |
+| `STC_COPILOT_SERVER` | An address that stands for registry.npmjs.org when Copilot's server is downloaded, for the tests. |
 | `VIRTUAL_ENV` | An active virtual environment is offered first in "Python: Select Interpreter". |

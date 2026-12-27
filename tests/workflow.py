@@ -374,6 +374,8 @@ def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
         for test in (editing_workflow, view_cache, hot_exit_and_session, shortened_file, kill_during_save):
+            if sys.argv[1:] and test.__name__ not in sys.argv[1:]:
+                continue
             print(test.__name__, flush=True)
             test(v, home)
         print("All workflow checks passed")

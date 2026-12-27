@@ -29,7 +29,7 @@ public:
     struct Spec {
         std::string name;  // Shown to the user: "ty", "Ruff", "Pyright".
         JsonPipe::Options process;
-        std::string root_uri, root_name;
+        std::string root_uri, root_name;  // Without one it learns of folders from add_folder.
         json::Value init_options;
         // workspace/configuration: the value of one requested section.
         std::function<json::Value(const std::string &section)> configuration;
@@ -60,12 +60,16 @@ public:
     int64_t request(const std::string &method, json::Value params, Reply reply, int timeout_ms = 0);
     void cancel(int64_t id);  // The reply never runs.
     void notify(const std::string &method, json::Value params);
+    // One more folder that the server works on, now and after a restart.
+    void add_folder(const std::string &uri, const std::string &name);
 
     std::function<void(const std::string &method, const json::Value &params)> on_notification;
     std::function<void()> on_ready;  // Initialized; open documents now.
     std::function<void(const std::string &line)> on_note;  // What the log says next.
     std::function<void()> on_state;  // Any state change, for the status bar.
     std::function<bool(const json::Value &edit)> on_apply_edit;  // workspace/applyEdit.
+    // window/showDocument. Without it a server is told that STC opens nothing.
+    std::function<bool(const std::string &uri)> on_show_document;
 
 private:
     struct Pending {
@@ -85,6 +89,8 @@ private:
     std::map<int64_t, Pending> replies;
     std::deque<gint64> crashes;  // Recent unexpected exits.
     guint restart_timer = 0;
+    std::vector<std::pair<std::string, std::string>> folders;  // Address and name.
+    json::Value folder_list() const;
     std::string events;  // Client-side log lines.
 
     void set_state(State s);

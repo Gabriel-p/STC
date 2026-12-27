@@ -757,6 +757,49 @@ def sizes(v, home):
     print("sizes: the height, and the division with the messages, after a restart, a hidden part and a wider window")
 
 
+def late_size(v, home):
+    """The window changes its size while the terminal comes back, as when a maximized one gets its place late."""
+    from display import resize, sync, wait_window
+    configure(home)
+    shell(home)
+    proj = make(home)
+    with start(v, home, [proj, proj / "b.txt"], "b.txt") as app:
+        app.wait("menus filled")
+        v.key(CTRL, "t")
+        app.wait("terminal started")
+        app.wait("panel height=")
+        sleep(0.3)
+        command(v, "show messages")
+        sleep(0.4)
+        first = re.findall(r"panel height=(\d+)", app.text())[-1]
+        v.key(CTRL, "1")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    session = home / ".local/state/stc/session.ini"
+    for turn in range(3):
+        with start(v, home, [proj / "b.txt"], "b.txt", name=f"late{turn}") as app:
+            window, high = wait_window(v, "b.txt"), 0
+            for _ in range(400):
+                high = (high + 7) % 120
+                resize(v.d, window, 800, 480 + high)
+                sync(v.d, 0)
+                if "messages at" in app.text():
+                    break
+                sleep(0.004)
+            resize(v.d, window, 800, 600)
+            sync(v.d, 0)
+            app.wait("messages at")
+            sleep(0.6)
+            v.key(CTRL, "1")
+            v.key(CTRL, "q")
+            assert app.process.wait(timeout=10) == 0
+            assert "CRITICAL" not in app.text(), app.text()[-1500:]
+        kept = re.findall(r"^panel_height=(\d+)", session.read_text(), re.M)
+        assert kept == [first], f"{kept}, not {first}: {re.findall('panel height.*', app.text())}"
+        assert "messages_at" not in session.read_text(), re.findall("panel height.*", app.text())
+    print("late_size: the panel keeps its height and division when the window gets its size after it")
+
+
 def messages(v, home):
     """The panel lists what was said at the bottom and what the tools did."""
     configure(home)
@@ -788,7 +831,7 @@ def messages(v, home):
 
 
 def run():
-    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, messages]
+    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, late_size, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

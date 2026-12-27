@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.8.7-alpha](https://img.shields.io/badge/version-0.8.7--alpha-3f9c8f)
+![Version 0.8.8-alpha](https://img.shields.io/badge/version-0.8.8--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -30,6 +30,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Saving sorts the imports and formats the file**, or says why it could not.
 - **The arguments of a call** show as you type it, and the list of completions says what each name is.
 - **Rest the pointer on a name** to see its definition, arguments and documentation, or put the caret on it to underline every use.
+- **Suggestions from [GitHub Copilot](https://github.com/features/copilot)**, in grey as you type, if you turn it on and have an account.
 - **F5 runs the file in a tab**, F4 opens a prompt, and tracebacks are clickable.
 - **F9 runs the selection or a `# %%` cell** in a prompt that keeps your variables, as in a notebook.
 - **Finds the right interpreter**: the project's `.venv`, conda, virtualenvs or uv.
@@ -124,10 +125,11 @@ This downloads Scintilla and Lexilla, checks their checksums, builds STC and ins
 | For | Install |
 | --- | --- |
 | Python types, linting and formatting | ty and Ruff. They need [uv](https://docs.astral.sh/uv/) or pipx (`sudo apt install pipx`); then run "Python: Install ty and Ruff…" in STC |
-| Running Python files, SQL queries on tables, and adding citations | Python 3, which Ubuntu already has |
+| Running Python files, SQL queries on tables, adding citations, and downloading Copilot's server | Python 3, which Ubuntu already has |
 | Marks on changed lines against git, and the branch | git, from the first line above |
 | Building LaTeX, and previews of formulas | TeX Live with `latexmk`; `poppler-utils` for the previews |
 | Jumping between source and PDF | Okular or zathura |
+| Copilot's suggestions | GitHub's server for it, which "Copilot…" in STC's Tools menu downloads after asking, and a GitHub account with Copilot |
 | Problems and completion in other languages | Their language server; "Set Up Language Servers…" in STC says how |
 | The terminal | The VTE library, `libvte-2.91-0`, which Ubuntu's desktop already has. It uses your own shell: bash, zsh or another |
 | Spell checking | The Hunspell library, `libhunspell-1.7-0`, which most desktops already have. English and Spanish dictionaries come with STC. |

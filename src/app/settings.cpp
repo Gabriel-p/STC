@@ -397,6 +397,17 @@ view_auto_close=false
 # Up and Down step through a prompt's history. false: Alt+P and Alt+N do.
 history_arrows=true
 
+[Copilot]
+# Suggest in grey at the caret how to go on, from GitHub Copilot, in every kind
+# of file. Tab takes it and Escape hides it. It sends the text around the caret,
+# and maybe parts of related files, to GitHub, and needs a GitHub account.
+# "Copilot…" in the Tools menu turns it on and gets what it needs.
+enabled=false
+# Suggest when typing pauses. false: only when Alt+Enter asks.
+automatic=true
+# Full path of copilot-language-server, instead of the one STC downloaded.
+command=
+
 [LaTeX]
 # pdflatex, xelatex or lualatex. A "% !TEX program = xelatex" line in the
 # main document, or LaTeX: Choose Engine, overrides this.
@@ -648,6 +659,10 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     });
     in.flag("Python", "view_auto_close", python.view_auto_close);
     in.flag("Python", "history_arrows", python.history_arrows);
+
+    in.flag("Copilot", "enabled", copilot.enabled);
+    in.flag("Copilot", "automatic", copilot.automatic);
+    in.text("Copilot", "command", copilot.command);
 
     in.choice("LaTeX", "engine", latex.engine, {"pdflatex", "xelatex", "lualatex"});
     in.text("LaTeX", "latexmk_command", latex.latexmk_command);

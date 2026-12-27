@@ -599,6 +599,8 @@ void Window::register_commands() {
         }
     });
     add_command("language_server_log", "Show Language Server Log", [this] { show_python_log(); });
+    add_command("copilot", "Copilot…", [this] { copilot_menu(); });
+    add_command("copilot_suggest", "Copilot: Suggest Now", [this] { copilot_suggest(); }, true);
     add_command("set_up_servers", "Set Up Language Servers…", [this] { set_up_servers(); });
 
     // Tables.

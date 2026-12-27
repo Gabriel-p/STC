@@ -155,6 +155,7 @@ const std::pair<const char *, const char *> defaults[] = {
     {"run_cell", "f9"},
     {"run_cell_advance", "shift+f9"},
     {"complete", "ctrl+space"},
+    {"copilot_suggest", "alt+enter"},
     {"show_signature", "ctrl+shift+space"},
     {"show_hover", "ctrl+k ctrl+i"},
     {"goto_definition", "f12"},

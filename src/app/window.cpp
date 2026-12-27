@@ -422,6 +422,19 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         else w->choose_interpreter();
         return true;
     }), this);
+    copilot_label = gtk_event_box_new();
+    gtk_widget_set_name(copilot_label, "pylabel");
+    auto *copilot_text = gtk_label_new("");
+    gtk_widget_show(copilot_text);
+    gtk_label_set_ellipsize(GTK_LABEL(copilot_text), PANGO_ELLIPSIZE_END);
+    gtk_container_add(GTK_CONTAINER(copilot_label), copilot_text);
+    gtk_widget_set_no_show_all(copilot_label, true);
+    gtk_box_pack_start(GTK_BOX(bottom), copilot_label, false, false, 0);
+    g_signal_connect(copilot_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
+        w->copilot_menu();
+        return true;
+    }), this);
+    if (settings.copilot.enabled) copilot_settings();
     latex_label = gtk_event_box_new();
     gtk_widget_set_name(latex_label, "pylabel");
     auto *latex_text = gtk_label_new("");
@@ -515,6 +528,12 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         startup_notes.push_back(std::to_string(journal->kept_buffers) +
                                 " unsaved buffer(s) from a different STC version are kept in " +
                                 display_path(journal->kept_folders.front().parent_path()) + ".");
+    if (journal->stuck_buffers)
+        startup_notes.push_back(std::to_string(journal->stuck_buffers) + " unsaved buffer(s) could not be opened (" + journal->stuck_reason +
+                                ") and are kept in " + display_path(journal->stuck_folder) + " for the next start.");
+    if (!journal->ok() && kind != WindowKind::Settings)
+        startup_notes.push_back("Unsaved text is not protected, so save often: the folder " + display_path(own_state / "recovery") +
+                                " cannot be used (" + journal->problem() + ").");
     crash_reports(startup_notes);
     restore_session(std::move(orphans), with_files);
     bring_terminals_soon();
@@ -580,7 +599,7 @@ void Window::stop_timers() {
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
-                          &message_timer, &count_timer, &notes_timer, &kept_timer, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
+                          &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -590,6 +609,7 @@ void Window::stop_timers() {
 
 Window::~Window() {
     stop_timers();
+    copilot.reset();
     latex_roots.clear();  // Stops running builds.
     if (inverse_monitor) {
         g_file_monitor_cancel(inverse_monitor);
@@ -761,6 +781,7 @@ Group &Window::ensure_group(int index) {
 
 void Window::focus_group(int index) {
     if (index >= columns || index < 0) return;
+    if (index != focus) copilot_hide();
     focus = index;
     mark_pane();
     gtk_widget_grab_focus(groups[index]->view->edit.widget);
@@ -1060,6 +1081,10 @@ View &Window::add_view(Group &g) {
         view->group->win->fold_pointer(*view, -1);
         return false;
     }), &v);
+    g_signal_connect_after(v.edit.widget, "draw", callback([](GtkWidget *, cairo_t *cr, View *view) -> gboolean {
+        view->group->win->copilot_draw(*view, cr);
+        return false;
+    }), &v);
     tab_drop_target(v.edit.widget, g, true);
     gtk_container_add(GTK_CONTAINER(g.stack), v.edit.widget);
     gtk_widget_show(v.edit.widget);
@@ -1190,6 +1215,7 @@ void Window::show(Group &g, int index) {
     if (hover_card) hide_hover();
     hide_signature();
     hide_detail();
+    copilot_hide();
     save_state(g);
     if (index < 0 || index >= static_cast<int>(g.tabs.size())) {
         g.active = -1;
@@ -1219,6 +1245,7 @@ void Window::show(Group &g, int index) {
 
 void Window::select(Group &g, int index) {
     if (g.index != focus) {
+        copilot_hide();
         focus = g.index;
         mark_pane();
     }
@@ -1591,6 +1618,33 @@ void Window::set_dirty(Buffer *b, bool dirty) {
     }
 }
 
+namespace {
+// Where the save point was before the save, unless the steps up to there are
+// gone: Scintilla then moved its own save point, or the text was behind it.
+int point_before(const Buffer::SaveMark &mark, Editor &e) {
+    return mark.before <= mark.at && e.send(SCI_GETUNDOSAVEPOINT) == mark.at ? mark.before : -1;
+}
+}  // namespace
+
+// The text of this moment is what a save writes. Undo and Redo may leave it
+// and come back meanwhile, and later too, so Scintilla has to know the point.
+void Window::mark_save(Buffer *b, Editor &e) {
+    const int before = b->save_mark ? point_before(*b->save_mark, e) : static_cast<int>(e.send(SCI_GETUNDOSAVEPOINT));
+    b->save_mark = {before, static_cast<int>(e.send(SCI_GETUNDOCURRENT))};
+    e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(b->save_mark->at));
+}
+
+void Window::end_save_mark(Buffer *b, bool saved) {
+    if (!b->save_mark) return;
+    const auto mark = *std::exchange(b->save_mark, std::nullopt);
+    bool differs = false;
+    with_doc(b, [&](Editor &e) {
+        if (!saved) e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(point_before(mark, e)));
+        differs = e.send(SCI_GETMODIFY);
+    });
+    set_dirty(b, differs);
+}
+
 void Window::notify(Group &g, View &view, SCNotification *n) {
     // Hidden views share documents with visible ones; only the visible view
     // of each group reports changes.
@@ -1600,7 +1654,8 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         if (g.shown) set_dirty(g.shown, true);
         break;
     case SCN_SAVEPOINTREACHED:
-        if (g.shown) set_dirty(g.shown, false);
+        // The text a save is still writing is not on the disk yet.
+        if (g.shown && !g.shown->save_mark) set_dirty(g.shown, false);
         break;
     case SCN_UPDATEUI:
         // Content also stands for diagnostics and marks, which leave the text as it was.
@@ -1622,6 +1677,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) signature_soon(50);
         }
         if ((n->updated & SC_UPDATE_SELECTION) && g.shown && g.shown->repl) repl_guard(g.shown);
+        if (copilot && g.index == focus && (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT))) copilot_sync();
         break;
     case SCN_MODIFIED:
         minimap_changed(g, *n);
@@ -1648,6 +1704,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (b->workspace) lsp_record(b, view.edit, n);
             else if (!b->diagnostics.empty() || !b->fields.empty()) shift_positions(b, n);
             schedule_spell(400);
+            if (copilot) copilot_edited(b, n);
             if (latex_fresh_shown && (b->lang == Language::LaTeX || b->lang == Language::BibTeX)) {
                 latex_fresh_shown = false;
                 schedule_python_status();  // The PDF is now stale.
@@ -1678,6 +1735,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         note_copy(std::string(n->text, static_cast<size_t>(n->length)));
         break;
     case SCN_CHARADDED:
+        if (copilot && g.index == focus) copilot_sync();  // Before the text is drawn.
         if (g.shown && g.shown->hard_wrap && n->characterSource != SC_CHARACTERSOURCE_TENTATIVE_INPUT) hard_wrap_typed(g.shown, view.edit, n->ch);
         if (g.shown && g.shown->lang == Language::Python && !g.shown->repl && settings.python.auto_complete) {
             const int ch = n->ch;
@@ -1860,6 +1918,7 @@ bool Window::key(GdkEventKey *event) {
     const bool in_entry = focused && GTK_IS_ENTRY(focused);
     const unsigned mods = event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK);
     if (Terminal *t = terminal_focused()) return !event->is_modifier && terminal_key(*t, event);
+    if (copilot && focused && focused == current().view->edit.widget && copilot_key(event->keyval, mods)) return true;
     if (focused && IS_SCINTILLA(focused) && !mods) {
         // Lists and tips belong to Scintilla while they are open.
         auto *sci = SCINTILLA_OBJECT(focused);

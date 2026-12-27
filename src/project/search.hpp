@@ -16,8 +16,9 @@ namespace stc {
 struct SearchOptions {
     std::string pattern;
     bool regex = false, case_sensitive = false, whole_word = false;
-    bool replace = false;  // Expand `replacement` for every match.
+    bool replace = false;  // Give every match its replacement: as typed, or expanded for a regex.
     std::string replacement;
+    bool find_only = false;  // Search all the same, without replacing, if the replacement is not valid.
     uint32_t context = 0;  // Lines to show around each match.
     size_t max_matches = 100000;
     int delay_us = 0;  // Per file, for tests that cancel a running search.
@@ -56,7 +57,8 @@ public:
     ~TextSearch();
     TextSearch(const TextSearch &) = delete;
 
-    const std::string &error() const { return error_; }  // Pattern error; no search ran.
+    const std::string &error() const { return error_; }  // In the pattern or the replacement; no search ran.
+    bool replacing() const { return options.replace; }
     // Moves finished results, in order, into out: at most `most` files with
     // matches. Returns true once every source is done (or the search was
     // cancelled) and all results are taken.
@@ -67,12 +69,22 @@ public:
     size_t total() const { return sources.size(); }
     size_t matches() const { return found; }
     bool limited() const { return limit_hit; }
-    size_t skipped() const { return binary; }  // Binary or unreadable files.
+    size_t skipped() const { return binary; }   // Files that are not text.
+    size_t oversized() const { return large; }  // Too large to search.
+    // Files that may hold matches nobody was told of. Complete once take() is.
+    struct Trouble {
+        size_t unread = 0;   // Could not be read.
+        size_t partial = 0;  // The pattern was given up in them; what came before is in the results.
+        std::string example, reason;  // One of them, a partial one if there is any.
+    };
+    Trouble trouble() const;
 
 private:
     void worker();
     void search_one(size_t index);
     bool match_text(const std::string &data, SearchFile &file);
+    std::string check_replacement() const;  // What is wrong with it for a regular expression.
+    void note_trouble(const std::string &path, const std::string &reason, bool partial);
     void add_context(std::string_view text, SearchFile &file) const;
 
     fs::path root;
@@ -83,7 +95,9 @@ private:
     std::vector<std::unique_ptr<SearchFile>> results;
     std::unique_ptr<std::atomic<uint8_t>[]> done;
     std::atomic<size_t> cursor{0};
-    std::atomic<size_t> found{0}, binary{0};
+    std::atomic<size_t> found{0}, binary{0}, large{0};
+    mutable std::mutex trouble_mutex;
+    Trouble troubles;
     std::atomic<bool> stop{false}, limit_hit{false};
     size_t next_taken = 0;
     std::atomic<size_t> finished{0};  // Files searched to the end.

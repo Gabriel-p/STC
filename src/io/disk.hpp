@@ -26,6 +26,17 @@ struct Stamp {
 
 uint64_t fnv1a(std::string_view data, uint64_t hash = 1469598103934665603ull);
 bool write_all(int fd, std::string_view data);
+
+// A descriptor that is closed on every way out, exceptions included.
+struct Descriptor {
+    explicit Descriptor(int number) : fd(number) {}
+    ~Descriptor();
+    Descriptor(const Descriptor &) = delete;
+    operator int() const { return fd; }
+
+private:
+    int fd;
+};
 std::string describe_errno(int error);
 
 struct Indentation {
@@ -54,6 +65,9 @@ struct LoadJob {
     ~LoadJob();
     void run();
     void *take();
+
+private:
+    void load();
 };
 
 // Atomically replaces a file: sibling temporary file, flush, external-change
@@ -70,6 +84,9 @@ struct SaveJob {
     fs::path written;
     std::string error, warning;
     void run();
+
+private:
+    void write();
 };
 
 // Records the process umask. Call once on the main thread before saving.

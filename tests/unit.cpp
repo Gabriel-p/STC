@@ -23,6 +23,7 @@
 #include "project/hunks.hpp"
 #include "tools/blocks.hpp"
 #include "tools/cite.hpp"
+#include "tools/ghost.hpp"
 #include "tools/csv.hpp"
 #include "tools/json.hpp"
 #include "tools/lsp.hpp"
@@ -225,17 +226,24 @@ void test_save(const fs::path &dir) {
 
     // A temporary file left by a killed save is removed by the next save,
     // unless it is recent or a live save still holds its lock.
-    const fs::path dead = dir / ".a.py.stc-dead", fresh = dir / ".a.py.stc-fresh",
-                   busy = dir / ".a.py.stc-busy";
+    // Files that only look similar are somebody else's.
+    const fs::path dead = dir / ".a.py.stc-0123456789ab", fresh = dir / ".a.py.stc-fe5400000000",
+                   busy = dir / ".a.py.stc-b05100000000";
+    const fs::path others[] = {dir / ".a.py.stc-backup", dir / ".a.py.stc-0123456789a", dir / ".a.py.stc-0123456789abc", dir / ".a.py.stc-0123456789AB"};
     for (auto &p : {dead, fresh, busy}) write(p, "partial");
     struct timespec old[2] = {{1, 0}, {1, 0}};
     ::utimensat(AT_FDCWD, dead.c_str(), old, 0);
     ::utimensat(AT_FDCWD, busy.c_str(), old, 0);
+    for (auto &p : others) {
+        write(p, "mine");
+        ::utimensat(AT_FDCWD, p.c_str(), old, 0);
+    }
     const int held = ::open(busy.c_str(), O_RDONLY);
     CHECK(::flock(held, LOCK_EX) == 0);
     stamp = Stamp::of(file);
     CHECK(save(file, "clean\n", stamp).status == SaveJob::Ok);
     CHECK(!fs::exists(dead) && fs::exists(fresh) && fs::exists(busy));
+    for (auto &p : others) CHECK(read(p) == "mine" && fs::remove(p));
     ::close(held);
     fs::remove(fresh);
     fs::remove(busy);
@@ -300,12 +308,14 @@ void test_journal(const fs::path &dir) {
     FakeLoader loader;
     bool done = false;
     std::string error = "pending";
-    next.recover(orphans[0].meta, &loader, [&](std::string e) {
-        error = std::move(e);
+    std::string lost = "pending";
+    next.recover(orphans[0].meta, &loader, [&](const Journal::Recovery &r) {
+        error = r.error;
+        lost = r.lost;
         done = true;
     });
     wait_main(done);
-    CHECK(done && error.empty());
+    CHECK(done && error.empty() && lost.empty());  // A write cut short is nothing to tell.
     CHECK(loader.text == "base text plus edits");
 
     // A cleanly closed instance leaves nothing behind for the next one.
@@ -317,6 +327,260 @@ void test_journal(const fs::path &dir) {
 }
 
 // A rollback to an older STC must not delete or damage a newer journal.
+// What cannot be written is reported, and what cannot be moved stays.
+void test_journal_failures(const fs::path &dir) {
+    const fs::path root = dir / "recovery-failures";
+    JournalMeta meta;
+    meta.id = "abc";
+    meta.path = dir / "notes.tex";
+    meta.gen = 1;
+    std::string records;
+    record_insert(records, 0, "new ", 4);
+    auto leave = [&] {
+        Journal crashed(root);
+        crashed.checkpoint(meta, "text");
+        crashed.append(meta.id, 1, records);
+        crashed.drain();
+        CHECK(crashed.take_failures().empty());
+        return crashed.dir();
+    };
+    for (const char *part : {".1.base", ".1.log", ".meta"}) {
+        const fs::path folder = leave();
+        {
+            Journal next(root);
+            CHECK(next.ok() && next.problem().empty());
+            const fs::path wall = next.dir() / (meta.id + part);  // A folder there refuses the file.
+            fs::create_directories(wall / "x");
+            CHECK(next.adopt().empty());
+            CHECK(next.stuck_buffers == 1 && next.kept_buffers == 0 && next.stuck_folder == folder && !next.stuck_reason.empty());
+            for (const char *each : {".1.base", ".1.log", ".meta"}) CHECK(fs::is_regular_file(folder / (meta.id + each)));
+            fs::remove_all(wall);
+        }
+        // It is offered whole as soon as it can be moved.
+        Journal later(root);
+        const auto found = later.adopt();
+        CHECK(found.size() == 1 && later.stuck_buffers == 0 && !fs::exists(folder));
+        if (found.empty()) return;
+        FakeLoader loader;
+        std::string error = "-";
+        bool follows = false, done = false;
+        later.recover(found[0].meta, &loader, [&](const Journal::Recovery &r) { error = r.error, follows = r.follows, done = true; });
+        wait_main(done);
+        CHECK(error.empty() && follows && loader.text == "new text");
+        // Edits without a log are lost, which has to be said, until all is written again.
+        later.append(meta.id, 7, records);
+        later.append("nobody", 1, records);
+        later.drain();
+        CHECK(later.take_failures().size() == 2);
+        later.append(meta.id, 7, records);
+        meta.gen = 8;
+        later.checkpoint(meta, "whole");
+        later.append(meta.id, 8, records);
+        later.drain();
+        CHECK(later.take_failures().empty());
+        later.remove(meta.id);
+        later.mark_closed();
+        later.drain();
+        meta.gen = 1;
+    }
+    struct Full : FakeLoader {
+        int SCI_METHOD AddData(const char *, Sci_Position) override { throw std::bad_alloc(); }
+    } full;
+    leave();
+    Journal last(root);
+    const auto found = last.adopt();
+    CHECK(found.size() == 1);
+    if (found.empty()) return;
+    if (::geteuid() != 0) {
+        const fs::path log = last.dir() / (meta.id + ".1.log");
+        ::chmod(log.c_str(), 0400);
+        FakeLoader loader;
+        std::string error = "-";
+        bool follows = true, done = false;
+        last.recover(found[0].meta, &loader, [&](const Journal::Recovery &r) { error = r.error, follows = r.follows, done = true; });
+        wait_main(done);
+        CHECK(error.empty() && !follows && loader.text == "new text");
+        ::chmod(log.c_str(), 0600);
+    }
+    std::string error;
+    bool done = false;
+    last.recover(found[0].meta, &full, [&](const Journal::Recovery &r) { error = r.error, done = true; });
+    wait_main(done);
+    CHECK(error.find("not enough memory") != std::string::npos && fs::exists(last.dir() / (meta.id + ".1.base")));
+    const fs::path file = dir / "memory.txt";
+    write(file, "text\n");
+    LoadJob job;
+    job.file = file;
+    job.loader = &full;
+    job.run();
+    CHECK(job.error.find("not enough memory") != std::string::npos);
+
+    if (::geteuid() != 0) {
+        const fs::path locked = dir / "recovery-locked";
+        fs::create_directory(locked);
+        ::chmod(locked.c_str(), 0500);
+        Journal none(locked);
+        CHECK(!none.ok() && !none.problem().empty());
+        ::chmod(locked.c_str(), 0700);
+    }
+}
+
+// Unsaved text is whole for the next start wherever a takeover was stopped,
+// and a log that cannot be read, or not to its end, is not taken for a short one.
+void test_journal_takeover(const fs::path &dir) {
+    const fs::path root = dir / "recovery-takeover";
+    JournalMeta meta;
+    meta.id = "abc";
+    meta.path = dir / "notes.tex";
+    meta.gen = 1;
+    auto record = [](const char *text) {
+        std::string out;
+        record_insert(out, 0, text, std::strlen(text));
+        return out;
+    };
+    auto leave = [&](const char *text) {
+        Journal crashed(root);
+        crashed.checkpoint(meta, text);
+        crashed.append(meta.id, meta.gen, record("one "));
+        crashed.append(meta.id, meta.gen, record("two "));
+        crashed.drain();
+        return crashed.dir();
+    };
+    struct Got {
+        size_t offered = 0;
+        std::string text, error, lost;
+        bool follows = false;
+    };
+    auto take = [&](Journal &j) {
+        Got got;
+        const auto found = j.adopt();
+        got.offered = found.size();
+        if (found.empty()) return got;
+        FakeLoader loader;
+        bool done = false;
+        j.recover(found[0].meta, &loader, [&](const Journal::Recovery &r) {
+            got.error = r.error, got.lost = r.lost, got.follows = r.follows, done = true;
+        });
+        wait_main(done);
+        got.text = loader.text;
+        return got;
+    };
+    auto clear = [&] { fs::remove_all(root); };
+    const std::vector<std::string> parts{"abc.1.base", "abc.1.log", "abc.meta"};
+    // Stopped after each file got its second name, in a folder read before and after the old one.
+    for (const char *other : {"0-stopped", "zzz-stopped"})
+        for (size_t made = 0; made <= parts.size(); ++made) {
+            const fs::path from = leave("text"), to = root / other;
+            fs::create_directory(to);
+            for (size_t i = 0; i < made; ++i) fs::create_hard_link(from / parts[i], to / parts[i]);
+            {
+                Journal next(root);
+                const Got got = take(next);
+                CHECK(got.offered == 1 && got.text == "two one text" && got.error.empty() && got.lost.empty() && got.follows);
+                CHECK(!fs::exists(from) && !fs::exists(to) && !next.stuck_buffers);
+            }
+            clear();
+        }
+    // The old names that were left do not come back in place of newer text.
+    const fs::path older = leave("old");
+    meta.gen = 2;
+    const fs::path newer = leave("new");
+    meta.gen = 1;
+    CHECK(older != newer);
+    {
+        Journal next(root);
+        const Got got = take(next);
+        CHECK(got.offered == 1 && got.text == "two one new");
+    }
+    clear();
+
+    if (::geteuid() != 0) {
+        // The old description cannot be removed: all stays, and nothing is offered twice.
+        const fs::path fixed = leave("text");
+        ::chmod(fixed.c_str(), 0500);
+        {
+            Journal next(root);
+            CHECK(next.adopt().empty() && next.stuck_buffers == 1);
+            for (const auto &part : parts) CHECK(fs::exists(fixed / part) && !fs::exists(next.dir() / part));
+        }
+        // It cannot be listed, which does not mean that it is empty.
+        ::chmod(fixed.c_str(), 0300);
+        {
+            Journal next(root);
+            CHECK(next.adopt().empty() && next.stuck_buffers == 1 && next.stuck_folder == fixed);
+        }
+        ::chmod(fixed.c_str(), 0700);
+
+        // The lock of a running STC cannot be opened for writing, or not at all.
+        {
+            Journal live(root);
+            CHECK(take(live).text == "two one text");
+            for (const mode_t mode : {0400, 0000}) {
+                ::chmod((live.dir() / "lock").c_str(), mode);
+                Journal second(root);
+                CHECK(second.adopt().empty() && fs::exists(live.dir() / "abc.meta"));
+                CHECK(second.stuck_buffers == (mode ? 0u : 1u));
+            }
+            ::chmod((live.dir() / "lock").c_str(), 0600);
+        }
+        // The log can be written but not read.
+        std::string whole;
+        {
+            Journal next(root);
+            CHECK(next.adopt().size() == 1);
+            const fs::path log = next.dir() / "abc.1.log";
+            whole = read(log);
+            ::chmod(log.c_str(), 0200);
+        }
+        {
+            Journal next(root);
+            const Got got = take(next);
+            CHECK(got.offered == 1 && got.text.empty() && got.error.find("last edits cannot be read") != std::string::npos);
+            ::chmod((next.dir() / "abc.1.log").c_str(), 0600);
+            CHECK(read(next.dir() / "abc.1.log") == whole);
+        }
+        Journal next(root);
+        CHECK(take(next).text == "two one text");
+    }
+    clear();
+
+    // One wrong letter in the first of two edits.
+    {
+        const fs::path log = leave("text") / "abc.1.log";
+        std::string data = read(log);
+        data[header.size() + 18] ^= 1;
+        write(log, data);
+        Journal next(root);
+        const Got got = take(next);
+        CHECK(got.text == "text" && got.error.empty() && got.follows && got.lost.find("damaged and kept as") != std::string::npos);
+        CHECK(read(dir / "damaged/abc.1.log") == data);
+    }
+    clear();
+    {
+        fs::remove(leave("text") / "abc.1.log");
+        Journal next(root);
+        const Got got = take(next);
+        CHECK(got.text == "text" && got.error.empty() && got.lost.find("gone") != std::string::npos);
+    }
+    clear();
+
+    const std::string sound = header + record("one ") + record("two ");
+    std::string text;
+    size_t valid = 0;
+    auto damaged = [&](const std::string &log) {
+        replay("", log, text, valid);
+        return log_damaged(log, valid);
+    };
+    CHECK(!damaged(sound) && valid == sound.size() && !damaged(header) && !damaged(""));
+    for (size_t cut = header.size(); cut < sound.size(); ++cut) CHECK(!damaged(sound.substr(0, cut)));  // Cut short anywhere.
+    CHECK(!damaged(sound + std::string(500, '\0')));  // Room that was never written.
+    for (size_t at = header.size(); at < header.size() + record("one ").size(); ++at) {
+        std::string wrong = sound;
+        wrong[at] ^= 0x40;
+        CHECK(damaged(wrong) && text.empty());
+    }
+}
+
 void test_journal_versions(const fs::path &dir) {
     const fs::path root = dir / "recovery-versions";
     JournalMeta readable, newer;
@@ -358,8 +622,8 @@ void test_journal_versions(const fs::path &dir) {
         FakeLoader loader;
         bool done = false;
         std::string error;
-        next.recover(orphans[0].meta, &loader, [&](std::string e) {
-            error = std::move(e);
+        next.recover(orphans[0].meta, &loader, [&](const Journal::Recovery &r) {
+            error = r.error;
             done = true;
         });
         wait_main(done);
@@ -619,6 +883,60 @@ void test_history(const fs::path &dir) {
     history::add(root, file, "x", now);
     history::forget(root, file);
     CHECK(!history::any(root, file));
+}
+
+void test_ghost() {
+    const auto line = [](const std::optional<ghost::Shown> &s) {
+        std::string out;
+        if (!s) return std::string("none");
+        for (const auto &p : s->line) out += p.here ? "[" + p.text + "]" : p.text;
+        for (const auto &b : s->below) out += "|" + b;
+        return out;
+    };
+    CHECK(line(ghost::fit("x = sum(a)", "x = s", "", "")) == "um(a)");
+    CHECK(line(ghost::fit("x = sum(a)", "x = t", "", "")) == "none");
+    CHECK(line(ghost::fit("x = sum(a)", "x = sum(a)", "", "")) == "none");
+    CHECK(line(ghost::fit("print(\"a\")", "print(", ")", "")) == "\"a\"[)]");
+    CHECK(line(ghost::fit("print(a, b)", "print(", ")", "  # why")) == "a, b[)  # why]");
+    CHECK(line(ghost::fit("f(a[0], b)", "f(", "])", "")) == "a[0[]], b[)]");
+    CHECK(line(ghost::fit("print(a)", "print(", "]", "")) == "none");
+    CHECK(line(ghost::fit("print(a)", "print(a", ")", "")) == "none");  // It is all there.
+    CHECK(line(ghost::fit("    a = 1\n\n    return a", "    ", "", "  ")) == "a = 1||    return a");
+    CHECK(line(ghost::fit("a = 1\nb = 2", "a", "", " + c")) == "none");  // Would push code down.
+    CHECK(line(ghost::fit("f(\n    a,\n)", "f(", ")", "")) == "|    a,|)");
+    CHECK(line(ghost::fit("f(\n    a", "f(", ")", "")) == "none");
+    CHECK(line(ghost::fit("a\n", "", "", "")) == "a|");
+    CHECK(line(ghost::fit("abc", "", "b\nc", "")) == "none");
+    CHECK(ghost::next_word("um(values)") == 2 && ghost::next_word("(values)") == 1 && ghost::next_word("  a b") == 3);
+    CHECK(ghost::next_word("\n    return x") == 11 && ghost::next_word(" \n") == 2 && ghost::next_word("") == 0 && ghost::next_word("ñu = 1") == 3);
+    const auto call = ghost::fit("print(a, b) + 1", "print(", ")", "");
+    CHECK(line(call) == "a, b[)] + 1" && ghost::replaced(*call, 4) == 0 && ghost::replaced(*call, 5) == 1 && ghost::replaced(*call, 99) == 1);
+    const auto down = ghost::fit("f(\n    a,\n)", "f(", ")", "");
+    CHECK(ghost::replaced(*down, 6) == 0);
+    // Rows for a narrow page, with letters one wide.
+    {
+        const auto wide = [](const std::string &t) { return double(g_utf8_strlen(t.c_str(), -1)); };
+        ghost::Shown s;
+        s.line = {{"the stars of the cluster", false}};
+        s.below = {"", "  and ñandú"};
+        auto laid = ghost::lay(s, 10, 12, wide);
+        CHECK(laid.line == std::vector<ghost::Piece>({{"the stars", false}}));
+        CHECK(laid.below == std::vector<std::string>({"of the", "cluster", "", "  and ñandú"}));
+        laid = ghost::lay(s, 2, 24, wide);  // No room for a word at the caret.
+        CHECK(laid.line.empty() && laid.below[0] == "the stars of the cluster");
+        laid = ghost::lay(s, 100, 100, wide);
+        CHECK(laid.line == s.line && laid.below == s.below);
+        s.line = {{"ñññññññ", false}};
+        s.below.clear();
+        laid = ghost::lay(s, 3, 4, wide);  // Nor for one in a row, which is cut between letters.
+        CHECK(laid.line.empty() && laid.below == std::vector<std::string>({"ññññ", "ñññ"}));
+        s.line = {{"long enough", false}, {"}", true}};
+        CHECK(ghost::lay(s, 3, 4, wide).line == s.line);
+    }
+    for (const char *file : {"/a/.env", "/a/.env.local", "/a/prod.env", "/home/x/.ssh/config", "/a/server.PEM", "/a/id_ed25519", "/a/.netrc", "/a/credentials.json"}) CHECK(ghost::secret(file));
+    for (const char *file : {"/a/environment.yml", "/a/key.py", "/a/paper.tex", "/a/keys.md", "/a/envelope.txt"}) CHECK(!ghost::secret(file));
+    CHECK(ghost::open_end("}$") && ghost::open_end("$.") == false);
+    CHECK(ghost::open_end("") && ghost::open_end(")") && ghost::open_end("\"]):  ") && ghost::open_end(" ,") && !ghost::open_end(" + b") && !ghost::open_end("name"));
 }
 
 void test_cite() {
@@ -911,7 +1229,47 @@ void test_search(const fs::path &dir) {
         CHECK(found[0].lines[1].matches[0].text == "foo_bar");
         CHECK(found[0].lines[1].matches[0].replacement == "goo<bar>");
     }
+    // What is typed is what is written, unless regular expressions are on.
+    for (const char *typed : {"\\section", "\\textbf", "\\usepackage", "\\label", "\\1", "\\\\", "C:\\new", "tail\\", ""})
+        for (int toggles = 0; toggles < 4; ++toggles) {
+            SearchOptions plain;
+            plain.pattern = "foo";
+            plain.case_sensitive = toggles & 1;
+            plain.whole_word = toggles & 2;
+            plain.replace = true;
+            plain.replacement = typed;
+            found = run_search(root, {{"a.py", nullptr}}, plain);
+            CHECK(found.size() == 1 && found[0].lines[0].matches[0].replacement == typed);
+        }
     std::string error;
+    r.pattern = "(f)(?<rest>o+)";
+    for (const char *right : {"\\1", "\\2\\1", "\\0", "\\g<rest>", "\\g<2>", "\\\\section", "\\n", ""}) {
+        r.replacement = right;
+        CHECK(run_search(root, {{"a.py", nullptr}}, r, &error).size() == 1 && error.empty());
+    }
+    for (const char *wrong : {"\\section", "\\cite{\\1}", "tail\\", "\\3", "\\12", "\\g<none>", "\\g<3>"}) {
+        r.replacement = wrong;
+        r.find_only = false;
+        CHECK(run_search(root, {{"a.py", nullptr}}, r, &error).empty() && error.starts_with("Replacement: "));
+        r.find_only = true;  // Only looking, with that still in the field.
+        CHECK(run_search(root, {{"a.py", nullptr}}, r, &error).size() == 1 && error.empty());
+    }
+    r.replacement = "x";
+    // The engine gives up in one file, and another cannot be read.
+    touch(root / "hard.txt", "ab=1\n" + std::string(40, 'a') + "\ncd=2\n");
+    touch(root / "locked.txt", "ab=1\n");
+    ::chmod((root / "locked.txt").c_str(), 0000);
+    {
+        SearchOptions hard;
+        hard.pattern = "(\\w+)+=";
+        hard.regex = true;
+        TextSearch search(root, {{"locked.txt", nullptr}, {"hard.txt", nullptr}, {"gone.txt", nullptr}, {"c.bin", nullptr}}, hard);
+        std::vector<SearchFile> out;
+        for (int i = 0; i < 10000 && !search.take(out); ++i) g_usleep(1000);
+        const auto trouble = search.trouble();
+        CHECK(out.size() == (::geteuid() ? 1u : 2u) && trouble.partial == 1 && trouble.example == "hard.txt" && !trouble.reason.empty());
+        CHECK(trouble.unread == (::geteuid() ? 1u : 0u) && search.skipped() == 1);
+    }
     r.pattern = "(unclosed";
     run_search(root, {{"a.py", nullptr}}, r, &error);
     CHECK(!error.empty());
@@ -2424,6 +2782,8 @@ int main() {
     test_save(dir);
     test_journal(dir);
     test_journal_versions(dir);
+    test_journal_failures(dir);
+    test_journal_takeover(dir);
     test_glob();
     test_ignore();
     test_fuzzy();
@@ -2436,6 +2796,7 @@ int main() {
     test_pycell();
     test_history(dir);
     test_cite();
+    test_ghost();
     test_texpreview();
     test_index(dir);
     test_search(dir);

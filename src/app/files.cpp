@@ -171,26 +171,30 @@ void Window::load(const BufferPtr &b) {
         return;
     }
     if (b->from_journal) {
-        journal->recover(b->meta, loader, [this, weak, loader](std::string error) {
+        journal->recover(b->meta, loader, [this, weak, loader](const Journal::Recovery &got) {
             auto b = weak.lock();
             if (!b || closed) {
                 loader->Release();
                 return;
             }
             b->loading = false;
-            if (!error.empty()) {
+            if (!got.error.empty()) {
                 loader->Release();
                 b->failed = true;
                 b->dirty = false;
                 b->gen = 0;  // Closing the tab must not delete what could not be read.
                 update_tabs(b.get());
-                message(b->name() + ": " + error);
+                message(b->name() + ": " + got.error);
                 return;
             }
             b->doc = reinterpret_cast<sptr_t>(loader->ConvertToDocument());
             b->bom = b->meta.bom;
             b->charset = b->meta.charset;
             b->reduced = b->meta.base_size > reduced_bytes;
+            if (!got.follows) {
+                b->need_base = true;  // Its log takes no more edits, so a new one starts.
+                schedule_flush();
+            }
             b->eol = b->meta.eol;
             b->disk = b->meta.disk;
             Stamp now;
@@ -199,7 +203,10 @@ void Window::load(const BufferPtr &b) {
                 b->conflict = b->disk.exists ? !now.same(b->disk) : now.exists;
             }
             loaded(b);
-            auto report = [this](const BufferPtr &b) {
+            auto report_lost = [this, lost = got.lost](const BufferPtr &b) {
+                if (!lost.empty()) message("The last edits of " + b->name() + " could not be recovered: " + lost + ".");
+            };
+            auto report = [this, report_lost](const BufferPtr &b) {
                 if (trace)
                     std::fprintf(stderr, "recovered %s conflict=%d\n", b->name().c_str(), int(b->conflict));
                 if (b->conflict) {
@@ -209,6 +216,7 @@ void Window::load(const BufferPtr &b) {
                 } else if (b->crashed) {
                     message("Recovered unsaved text for " + b->name() + ".");
                 }
+                report_lost(b);
             };
             size_t length = b->bom ? 3 : 0;
             with_doc(b.get(), [&](Editor &e) { length += e.send(SCI_GETLENGTH); });
@@ -226,7 +234,7 @@ void Window::load(const BufferPtr &b) {
                 std::ifstream in(file, std::ios::binary);
                 std::string data(text->size(), '\0');
                 *same = in.read(data.data(), data.size()) && in.peek() == EOF && data == *text;
-            }, [this, weak, same, now, report] {
+            }, [this, weak, same, now, report, report_lost] {
                 auto b = weak.lock();
                 if (!b || closed) return;
                 if (!*same || !Stamp::of(b->path).same(now)) {
@@ -239,6 +247,7 @@ void Window::load(const BufferPtr &b) {
                 set_dirty(b.get(), false);
                 if (trace) std::fprintf(stderr, "recovered %s saved=1\n", b->name().c_str());
                 message(b->name() + " was saved before STC stopped.");
+                report_lost(b);
             });
         });
         return;
@@ -315,6 +324,7 @@ void Window::loaded(const BufferPtr &b) {
 
 void Window::forget(Buffer *b) {
     python_untrack(b);
+    copilot_forget(b);
     for (auto &fn : std::exchange(b->after_save, {})) fn(false);
     journal_clean(b);
     for (auto &g : groups) release_views(*g, b);
@@ -432,7 +442,7 @@ void Window::save(const BufferPtr &b, bool as) {
 }
 
 void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, bool break_links,
-                        const std::string *text, size_t text_revision) {
+                        const std::string *text) {
     auto job = std::make_shared<SaveJob>();
     const Values &v = settings.get(b->lang);
     if (text) {
@@ -442,6 +452,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
         with_doc(b.get(), [&](Editor &e) {
             if (v.trim) e.trim_trailing_whitespace();
             if (v.final_newline) e.ensure_newline(b->eol);
+            mark_save(b.get(), e);
             if (b->bom) job->bytes = "\xef\xbb\xbf";
             job->bytes += e.text();
         });
@@ -455,14 +466,14 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
     job->expected = target == b->path ? b->disk : Stamp{};
     job->overwrite = overwrite;
     job->break_links = break_links;
-    const size_t revision_at = text ? text_revision : b->revision;
     b->saving = true;
     message("Saving " + b->name() + "…");
-    auto finished = [this, job, b, kept, revision_at, target, break_links, charset = b->charset] {
+    auto finished = [this, job, b, kept, target, break_links, charset = b->charset] {
         b->saving = false;
         if (closed) return;
         if (trace) std::fprintf(stderr, "save %s bytes=%zu\n", trace_status(job->status), job->bytes.size());
         bool keep_quitting = false, retried = false;
+        if (job->status != SaveJob::Ok) end_save_mark(b.get(), false);  // Before any question.
         switch (job->status) {
         case SaveJob::Ok: {
             const bool moved = b->path != target;
@@ -489,11 +500,9 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
                 b->untitled = 0;
                 python_track(b.get());
             }
-            if (b->revision == revision_at) {
-                with_doc(b.get(), [](Editor &e) { e.send(SCI_SETSAVEPOINT); });
-                set_dirty(b.get(), false);
-            } else if (moved) {
-                b->need_base = true;  // Journal metadata must name the new path.
+            end_save_mark(b.get(), true);
+            if (b->dirty) {  // Typed on, or undone, meanwhile.
+                b->need_base = true;  // Journal metadata must name the new path and what is on the disk.
                 schedule_flush();
             }
             if (kept) keep_version(target, kept);
@@ -516,8 +525,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
             b->user_settings = target == settings_path();
             if (b->user_settings) apply_new_settings();
             keep_quitting = true;
-            if (b->close_when_saved && !b->dirty) {
-                b->close_when_saved = false;
+            if (std::exchange(b->close_when_saved, false) && !b->dirty) {
                 for (auto &g : groups)
                     for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
                         if (g->tabs[i].buf == b) drop_tab(*g, i);
@@ -707,7 +715,8 @@ void Window::request_quit(bool signal) {
             return;
         }
     // The settings are not kept unsaved: their window has no session.
-    if (!quit_signal && (!settings.hot_exit || kind == WindowKind::Settings)) {
+    // Without the journal unsaved text cannot be kept either.
+    if (!quit_signal && (!settings.hot_exit || kind == WindowKind::Settings || !journal_works())) {
         std::vector<BufferPtr> dirty;
         for (auto &b : buffers)
             if (b->dirty) dirty.push_back(b);
@@ -788,6 +797,7 @@ void Window::finish_quit() {
     closed = true;
     // Language servers and their callbacks go before the widgets they update.
     stop_timers();
+    copilot.reset();  // Its pause and its answers would find no window.
     if (file_search) {
         // Results must not reach the widgets destroyed below.
         file_search->cancel();
