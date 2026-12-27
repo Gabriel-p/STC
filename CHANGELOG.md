@@ -2,6 +2,20 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.0-alpha · 27 December 2026
+
+- Fixed: `\x00` in the replacement of a regular expression, in the find bar, wrote a file that STC then refused to open, and could put letters from elsewhere in memory into it. It is now refused in both searches.
+- Fixed: a save while Ruff was starting could take in what was typed after Ctrl+S. It now saves the text as it was then, and the newer text stays unsaved.
+- Replace in Find in Files searches a file again if it changed since the search, and replaces only what still matches. It looked at the letters of the match, but not at what the pattern asks of the text around it.
+- Replace All checks first that there is memory for it. Without it, STC says so and nothing changes; it used to end.
+- The count in the find bar, Enter and Replace All go through the same matches, also with expressions that can match nothing, such as `^|foo`. Find in Files says when it leaves out empty matches.
+- Replacing one match at a time works when the pattern takes in the line before, as `abc\n\Kdef` does.
+- STC asks before it edits in more than 5,000 places at once ("Find All", Alt+F3 and "Split into Lines"), where each key can take seconds.
+- The first jump to the end of a large file no longer stops STC: the minimap gets its colours over several frames.
+- When the local history cannot keep a copy of a saved file, STC says so and why, once until it works again.
+- Files with the longest names that a disk takes (238 to 255 bytes) can be saved, and a named pipe is refused at once.
+- A language server that stops reading is ended also while you do not type, and at most 256 MiB wait for one that reads slowly. If a file's whole text is still waiting right before a newer one, only the newer is sent.
+
 ## 0.8.9-alpha · 27 December 2026
 
 - Fixed: a regular expression in the find bar could end STC in a line of some 10,000 letters or more. The find bar now has the engine of Find in Files (PCRE2), with a limit of time and memory. "Pattern too slow" says when one was given up.
@@ -15,7 +29,7 @@ Measurements and checks for each version are in the reports under [bench](bench/
 - "Unsaved text not kept" stays in the bottom bar while STC cannot keep a copy of unsaved text, as with a full disk. It tells why, and STC tries again every 15 seconds.
 - When there is no memory for a save or for that copy, STC says so and the text stays open and unsaved. It used to close. The same goes for listing a project.
 - The first save of a new file no longer replaces one that another program made at that moment. STC asks.
-- A language server that stops reading, or Copilot's, is started again once 64 MiB wait for it. What waited grew without a limit.
+- A language server that stops reading, or Copilot's, is started again once 64 MiB wait for it and it has read nothing for 10 seconds. What waited grew without a limit.
 - Fixed: the list of names could log a GTK warning about its scroll bar when it opened.
 
 ## 0.8.8-alpha · 27 December 2026

@@ -25,6 +25,7 @@ public:
 
     const std::string &error() const { return error_; }  // Why it cannot be used.
     int groups() const { return groups_; }
+    bool may_be_empty() const { return empty_; }  // A match can have no letters, as of ^ or a*.
     int group(const std::string &name) const;  // Its number, or -1.
 
 private:
@@ -32,6 +33,7 @@ private:
     pcre2_real_code_8 *code = nullptr;     // As fast as it goes.
     pcre2_real_code_8 *watched = nullptr;  // The same, calling back at each of its parts.
     int groups_ = 0;
+    bool empty_ = false;
     bool lines = false;  // It asks for the start of a line.
     std::string error_;
 };

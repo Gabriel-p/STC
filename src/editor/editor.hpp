@@ -1,5 +1,7 @@
 #pragma once
 
+#include <concepts>
+
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -64,6 +66,10 @@ struct Editor {
     sptr_t send(unsigned msg, uptr_t w, const std::string &text) const {
         return send(msg, w, reinterpret_cast<sptr_t>(text.c_str()));
     }
+    // As it is: a std::string made of it would end at its first zero, and the length in w would go past that.
+    template <std::same_as<const char *> T> sptr_t send(unsigned msg, uptr_t w, T text) const {
+        return send(msg, w, reinterpret_cast<sptr_t>(text));
+    }
 
     // View level.
     void configure(const Look &look, bool paper = false);
@@ -86,6 +92,8 @@ struct Editor {
     // Editing commands. Each is a single undo step.
     void select_next(bool skip);
     void select_all_matches();
+    size_t matches_of_selection();  // How many that would select.
+    size_t lines_selected();
     bool single_selection();
     void toggle_comment(Language language);
     void delete_lines();

@@ -202,6 +202,26 @@ int temporaries(const fs::path &dir) {
     return n;
 }
 
+// A file system's longest names leave no room for a temporary one after them.
+void test_long_names(const fs::path &dir) {
+    const fs::path folder = dir / "long-names";
+    fs::create_directory(folder);
+    std::vector<std::string> names;
+    for (size_t size : {200, 236, 237, 238, 239, 255}) names.push_back(std::string(size, 'n'));
+    for (size_t odd : {0, 1}) {  // Cut between letters, not in one.
+        names.push_back(std::string(odd, 'x'));
+        while (names.back().size() + 2 <= 255) names.back() += "\xc3\xb1";
+    }
+    names.push_back("n" + std::string(254, 'm'));  // Starts as another.
+    for (const std::string &name : names) {
+        CHECK(save(folder / name, "one", {}).status == SaveJob::Ok);
+        CHECK(save(folder / name, "two", Stamp::of(folder / name)).status == SaveJob::Ok);
+        CHECK(read(folder / name) == "two");
+    }
+    CHECK(temporaries(folder) == 0);
+    CHECK(memory_for(1 << 20) && !memory_for(uint64_t(1) << 50));
+}
+
 void test_save(const fs::path &dir) {
     init_umask();
     const fs::path file = dir / "a.py";
@@ -937,6 +957,18 @@ void test_history(const fs::path &dir) {
     history::add(root, file, "x", now);
     history::forget(root, file);
     CHECK(!history::any(root, file));
+    // What cannot be kept says why.
+    const fs::path closed = dir / "closed-history", saved = dir / "kept.txt";
+    fs::create_directory(closed);
+    std::ofstream(saved) << "text";
+    ::chmod(closed.c_str(), 0500);
+    if (::access(closed.c_str(), W_OK)) {
+        CHECK(!history::add(closed, saved, "text", now) && errno == EACCES);
+        CHECK(!history::keep_first(closed, saved) && errno == EACCES);
+    }
+    ::chmod(closed.c_str(), 0700);
+    CHECK(history::keep_first(closed, saved) && history::keep_first(closed, saved) && history::keep_first(closed, dir / "none.txt"));
+    CHECK(history::list(closed, saved).size() == 1);
 }
 
 void test_ghost() {
@@ -1280,10 +1312,11 @@ void test_pattern() {
     CHECK(all_matches("(\\w+)=(?<right>\\w+)", "ab=cd", "\\g<right>=\\1\\\\x\\t\\x41\\x{e9}\\0") == "0-5:cd=ab\\x\tA\xc3\xa9" "ab=cd ");
     CHECK(all_matches("(\\w+) (\\w+)", "one \xc3\xb1two", "\\u\\1 \\U\\2\\E \\u\\L\\1x\\E") == "0-9:One \xc3\x91TWO Onex ");
     CHECK(all_matches("(a)|(b)", "ab", "<\\2>") == "0-1:<> 1-2:<b> ");
-    for (const char *wrong : {"\\section", "tail\\", "\\2", "\\12", "\\g<none>", "\\g<1", "\\x", "\\x{zz}", "\\x{110000}"})
+    for (const char *wrong : {"\\section", "tail\\", "\\2", "\\12", "\\g<none>", "\\g<1", "\\x", "\\x{zz}", "\\x{110000}", "\\x00", "a\\x{0}", "\\000", "\\x{0000}b"})
         CHECK(all_matches("(a)", "a", wrong) == "replacement");
     CHECK(Pattern("ab(c", true, true, false).error() == "missing closing parenthesis, after character 4");
     CHECK(Pattern("a(b", false, true, true).error().empty());
+    CHECK(Pattern("^|foo", true, true, false).may_be_empty() && !Pattern("fo+", true, true, false).may_be_empty() && !Pattern("^", false, true, false).may_be_empty());
     // Long lines ended the program with std::regex, from some 10,000 letters.
     const std::string line(1000000, 'a');
     CHECK(all_matches(".+", line, "") == "0-1000000: ");
@@ -1938,6 +1971,35 @@ void test_stalled_pipe() {
         pipe.send(text(1));
         until([&] { return status != -1; });
         CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    }
+    {
+        // Also when nothing more is sent.
+        JsonPipe pipe;
+        int status = -1;
+        pipe.on_exit = [&](int s) { status = s; };
+        CHECK(pipe.start({{"/bin/sh", "-c", "sleep 60"}, {}, {}, "/"}, error));
+        for (int i = 0; i < 3; ++i) pipe.send(text(3 << 20));
+        const gint64 begin = g_get_monotonic_time();
+        until([&] { return status != -1; });
+        CHECK(pipe.stalled() && pipe.queued() == 0 && g_get_monotonic_time() - begin < 2 * G_USEC_PER_SEC);
+    }
+    {
+        // A file's newer text takes the place of the one that still waits right before it.
+        JsonPipe pipe;
+        CHECK(pipe.start({{"/bin/sh", "-c", "sleep 60"}, {}, {}, "/"}, error));
+        pipe.send(text(1 << 20));
+        until([&] { return pipe.queued() == 0; });  // Being written, to a child that does not read.
+        for (int i = 0; i < 20; ++i) pipe.send(text(600 << 10), "a");
+        CHECK(pipe.queued() == 1);
+        pipe.send(text(10), "b");
+        pipe.send(text(10));
+        pipe.send(text(10));
+        pipe.send(text(10), "a");
+        pipe.send(text(10), "a");
+        CHECK(pipe.queued() == 5);
+        g_usleep(300000);
+        g_main_context_iteration(nullptr, FALSE);
+        CHECK(!pipe.stalled());  // Under the limit.
     }
     {
         // One that is slow to begin and then reads all is left alone.
@@ -3089,6 +3151,7 @@ int main() {
     test_index(dir);
     test_index_memory(dir);
     test_pattern();
+    test_long_names(dir);
     test_search(dir);
     test_json();
     test_utf16();

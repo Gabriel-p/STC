@@ -61,6 +61,20 @@ std::string suffix() {
     return text;
 }
 
+// The start of the names of a file's temporary ones: its own name, or a part of
+// it and a hash when the whole would be too long for the file system.
+std::string temporary_prefix(const fs::path &dir, const std::string &name) {
+    static constexpr std::string_view mark = ".stc-";
+    const long most = ::pathconf(dir.c_str(), _PC_NAME_MAX);
+    const size_t room = static_cast<size_t>(most > 0 ? most : 255), more = 1 + mark.size() + kSuffix;
+    if (name.size() + more <= room) return "." + name + std::string(mark);
+    char hash[20];
+    std::snprintf(hash, sizeof hash, "~%016" PRIx64, fnv1a(name));
+    size_t keep = room > more + 17 ? std::min(name.size(), room - more - 17) : 0;
+    while (keep && keep < name.size() && (name[keep] & 0xc0) == 0x80) --keep;
+    return "." + name.substr(0, keep) + hash + std::string(mark);
+}
+
 // Bytes the system can still give without swapping, or 0 when unknown.
 uint64_t available_memory() {
     std::ifstream in("/proc/meminfo");
@@ -97,6 +111,16 @@ std::string preview_text(std::string_view text) {
     return result;
 }
 }  // namespace
+
+bool memory_for(uint64_t bytes) {
+    if (const uint64_t have = available_memory(); have && have < bytes) return false;
+    void *room = std::malloc(bytes);  // The limit may also be of this process.
+    if (!room) return false;
+    // Else a compiler may leave both out.
+    asm volatile("" : : "r"(room) : "memory");
+    std::free(room);
+    return true;
+}
 
 void init_umask() {
     creation_mask = ::umask(0);
@@ -241,7 +265,8 @@ void LoadJob::run() {
 }
 
 void LoadJob::load() {
-    const Descriptor fd(::open(file.c_str(), O_RDONLY | O_CLOEXEC));
+    // Opening a named pipe would else wait until something writes to it.
+    const Descriptor fd(::open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     if (fd < 0) {
         error = errno == ENOENT ? "File not found." : "Cannot read this file: " + describe_errno(errno) + ".";
         return;
@@ -381,7 +406,7 @@ void SaveJob::write() {
     const fs::path dir = real.has_parent_path() ? real.parent_path() : fs::path(".");
     fs::path temp;
     int fd = -1;
-    const std::string prefix = "." + real.filename().string() + ".stc-";
+    const std::string prefix = temporary_prefix(dir, real.filename().string());
     remove_abandoned(dir, prefix);
     for (int attempt = 0; attempt < 8 && fd < 0; ++attempt) {
         temp = dir / (prefix + suffix());

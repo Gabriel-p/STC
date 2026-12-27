@@ -295,6 +295,55 @@ def replace_with_recheck(v, home):
         print("replace_with_recheck: replaced 2, skipped the changed match")
 
 
+def replace_after_change(v, home):
+    """What a pattern asks of the text around a match, or a group in it, is checked again before replacing."""
+    configure(home)
+    proj = home / "ctx"
+    shutil.rmtree(proj, ignore_errors=True)
+    proj.mkdir()
+    names = ("a.txt", "b.txt", "c.txt", "d.txt")
+
+    def field(text):
+        sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+        v.key(CTRL, "a")
+        v.key(CTRL, "v")
+        sleep(0.1)
+
+    for name in names:
+        (proj / name).write_text("foo bar\n")
+    (proj / "e.py").write_text("unrelated\n")
+    with start(v, home, [proj, proj / "e.py"], "e.py (ctx)", fresh=True) as app:
+        app.wait("index files=5 ")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.3)
+        v.click(35, 487)  # Regular expressions, the first of the options.
+        sleep(0.2)
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        field("foo(?= bar)")
+        v.key("Tab")
+        v.key("Tab")
+        field("new")
+        v.key("Return")
+        app.wait("dialog Replace 4 matches in 4 files?")
+        (proj / "a.txt").write_text("foo baz\n")  # No longer a match.
+        (proj / "b.txt").write_text("foo bar\nmore\n")  # Changed, and one still.
+        (proj / "c.txt").write_text("qux bar\n")
+        v.key(ALT, "r")
+        app.wait("replaced 2 skipped=2")
+        command(v, "save all")
+        wait_for(lambda: (proj / "d.txt").read_text() == "new bar\n", "d.txt not replaced", 6)
+        sleep(0.3)
+        got = [(proj / name).read_text() for name in names]
+        assert got == ["foo baz\n", "new bar\nmore\n", "qux bar\n", "new bar\n"], got
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        field("^|more")
+        v.key("Return")
+        app.wait("1 match in 1 file · empty matches are not listed")
+    print("replace_after_change: only what still matches is replaced")
+
+
 def replace_as_typed(v, home):
     """A backslash in the replacement is only a letter, unless regular expressions are on."""
     configure(home)
@@ -440,7 +489,7 @@ def quit_while_streaming(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = (ignore_rules_and_tree, replace_with_recheck, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
+        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
                  quit_while_streaming)
         for test in tests:
             if not sys.argv[1:] or test.__name__ in sys.argv[1:]:

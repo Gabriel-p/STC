@@ -46,6 +46,9 @@ struct Indentation {
 Indentation detect_indentation(std::string_view text);
 
 // Above this size a file opens without highlighting or wrapping.
+// Whether there is room for that many bytes more, as far as the system tells.
+bool memory_for(uint64_t bytes);
+
 constexpr uint64_t reduced_bytes = 10u << 20;
 
 // Reads a file into a detached Scintilla loader on a worker thread, as UTF-8.

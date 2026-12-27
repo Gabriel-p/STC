@@ -2,7 +2,7 @@
 
 ## Build
 
-STC needs GCC with C++20 support, GTK 3 development headers, Fontconfig, pkg-config, CMake 3.20 or later, Ninja, curl, tar and patch.
+STC needs GCC with C++20 support, GTK 3 development headers (with them come GLib's and PCRE2's), Fontconfig, pkg-config, CMake 3.20 or later, Ninja, curl, tar and patch.
 
 ```sh
 ./build.sh           # The program is build/stc; ./stc runs it

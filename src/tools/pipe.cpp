@@ -15,6 +15,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace stc {
 
@@ -32,7 +33,12 @@ struct JsonPipe::State {
 
     std::mutex lock;
     std::condition_variable wake;
-    std::deque<std::pair<json::Value, size_t>> outbox;  // With about how many bytes they hold.
+    struct Waiting {
+        json::Value message;
+        size_t size;  // About how many bytes it holds.
+        std::string instead;
+    };
+    std::deque<Waiting> outbox;
     size_t waiting = 0;  // The sum of those.
     bool stop = false, stalled = false;
     std::atomic<gint64> moved{0};  // When the child last read something, or had nothing to read.
@@ -129,8 +135,8 @@ void write_messages(const StatePtr &st) {
             std::unique_lock guard(st->lock);
             st->wake.wait(guard, [&] { return st->stop || !st->outbox.empty(); });
             if (st->stop) break;
-            message = std::move(st->outbox.front().first);
-            st->waiting -= st->outbox.front().second;
+            message = std::move(st->outbox.front().message);
+            st->waiting -= st->outbox.front().size;
             st->outbox.pop_front();
             st->moved = g_get_monotonic_time();
         }
@@ -235,6 +241,7 @@ JsonPipe::JsonPipe() : state(std::make_shared<State>()) {
 
 JsonPipe::~JsonPipe() {
     state->owner = nullptr;
+    if (watch) g_source_remove(watch);
     {
         std::lock_guard guard(state->lock);
         state->stop = true;
@@ -295,25 +302,58 @@ bool JsonPipe::start(const Options &options, std::string &error) {
     return true;
 }
 
-void JsonPipe::send(json::Value message) {
+void JsonPipe::send(json::Value message, std::string instead) {
     const size_t size = cost(message);
-    decltype(state->outbox) dropped;
+    if (over()) return;
+    json::Value useless;
+    bool much = false;
     {
         std::lock_guard guard(state->lock);
         if (state->stop || state->stalled) return;
-        // One message of any size gets through: only what waits already counts.
-        const bool still = g_get_monotonic_time() - state->moved > limits.still_us;
-        if ((state->waiting > limits.waiting && still) || (state->waiting > limits.most && state->outbox.size() > 1)) {
-            state->stalled = true;
-            state->waiting = 0;
-            dropped.swap(state->outbox);
+        if (!instead.empty() && !state->outbox.empty() && state->outbox.back().instead == instead) {
+            auto &last = state->outbox.back();
+            state->waiting += size - last.size;
+            useless = std::exchange(last.message, std::move(message));
+            last.size = size;
         } else {
             state->waiting += size;
-            state->outbox.emplace_back(std::move(message), size);
+            state->outbox.push_back({std::move(message), size, std::move(instead)});
         }
+        much = state->waiting > limits.waiting;
     }
-    if (stalled()) return kill(SIGKILL);
     state->wake.notify_one();
+    if (much && !watch)
+        watch = g_timeout_add(static_cast<guint>(std::clamp<int64_t>(limits.still_us / 4000, 10, 1000)), [](gpointer data) -> gboolean {
+            auto *pipe = static_cast<JsonPipe *>(data);
+            bool more = !pipe->over();
+            if (more) {
+                std::lock_guard guard(pipe->state->lock);
+                more = !pipe->state->stop && !pipe->state->exited && pipe->state->waiting > limits.waiting;
+            }
+            if (!more) pipe->watch = 0;
+            return more;
+        }, this);
+}
+
+bool JsonPipe::over() {
+    std::deque<State::Waiting> dropped;
+    {
+        std::lock_guard guard(state->lock);
+        if (state->stop || state->stalled) return state->stalled;
+        // One message of any size gets through: only what waits already counts.
+        const bool still = g_get_monotonic_time() - state->moved > limits.still_us;
+        if (!(state->waiting > limits.waiting && still) && !(state->waiting > limits.most && state->outbox.size() > 1)) return false;
+        state->stalled = true;
+        state->waiting = 0;
+        dropped.swap(state->outbox);
+    }
+    kill(SIGKILL);
+    return true;
+}
+
+size_t JsonPipe::queued() const {
+    std::lock_guard guard(state->lock);
+    return state->outbox.size();
 }
 
 bool JsonPipe::stalled() const {

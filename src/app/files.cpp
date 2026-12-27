@@ -448,6 +448,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
     auto job = std::make_shared<SaveJob>();
     const Values &v = settings.get(b->lang);
     std::shared_ptr<const std::string> kept;
+    auto first_kept = std::make_shared<int>(0);  // Why the text before the first save could not be kept, as errno.
     try {
         if (text) {
             job->bytes = *text;
@@ -475,7 +476,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
     job->break_links = break_links;
     b->saving = true;
     message("Saving " + b->name() + "…");
-    auto finished = [this, job, b, kept, target, break_links, charset = b->charset] {
+    auto finished = [this, job, b, kept, first_kept, target, break_links, charset = b->charset] {
         b->saving = false;
         if (closed) return;
         if (trace) std::fprintf(stderr, "save %s bytes=%zu\n", trace_status(job->status), job->bytes.size());
@@ -512,7 +513,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
                 b->need_base = true;  // Journal metadata must name the new path and what is on the disk.
                 schedule_flush();
             }
-            if (kept) keep_version(target, kept);
+            if (kept) keep_version(target, kept, *first_kept);
             remember_recent(target);
             note_saved(target);
             b->base_stale = true;
@@ -591,10 +592,10 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
             request_quit(quit_signal);
         }
     };
-    auto begin = [job, finished, kept, root = history_folder()] {
-        background([job, kept, root] {
+    auto begin = [job, finished, kept, first_kept, root = history_folder()] {
+        background([job, kept, first_kept, root] {
             if (!job->error.empty()) return;
-            if (kept) history::keep_first(root, job->target);
+            if (kept && !history::keep_first(root, job->target)) *first_kept = errno ? errno : EIO;
             job->run();
         }, finished);
     };

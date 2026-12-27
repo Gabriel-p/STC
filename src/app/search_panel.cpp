@@ -4,6 +4,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <tuple>
+#include <set>
+#include <optional>
 #include <thread>
 
 namespace stc {
@@ -20,7 +23,13 @@ bool active(GtkWidget *t) {
     return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(t));
 }
 
-std::string count(size_t n) {
+std::string plural(size_t n, const char *word) {
+    const std::string w = word;
+    return grouped(n) + " " + w + (n == 1 ? "" : w.ends_with("ch") ? "es" : "s");
+}
+}  // namespace
+
+std::string grouped(size_t n) {
     std::string digits = std::to_string(n), out;
     for (size_t i = 0; i < digits.size(); ++i) {
         if (i && (digits.size() - i) % 3 == 0) out += ',';
@@ -28,12 +37,6 @@ std::string count(size_t n) {
     }
     return out;
 }
-
-std::string plural(size_t n, const char *word) {
-    const std::string w = word;
-    return count(n) + " " + w + (n == 1 ? "" : w.ends_with("ch") ? "es" : "s");
-}
-}  // namespace
 
 // Three rows as in Sublime Text: the options, then a named field and its button.
 // What the search found is told under the options.
@@ -277,19 +280,27 @@ void Window::start_search(bool then_replace) {
         return;
     }
     // Unsaved buffers are searched at their current text instead of the disk.
-    std::map<std::string, std::shared_ptr<const std::string>> unsaved;
+    struct Unsaved {
+        std::shared_ptr<const std::string> text;
+        uint64_t buffer = 0, revision = 0;
+    };
+    std::map<std::string, Unsaved> unsaved;
     for (auto &b : buffers) {
         if (!b->ready || !b->dirty || b->path.empty() || b->preview) continue;
         auto text = std::make_shared<std::string>();
         with_doc(b.get(), [&](Editor &e) { *text = e.text(); });
-        unsaved[project_relative(b->path).value_or(b->path.string())] = std::move(text);
+        unsaved[project_relative(b->path).value_or(b->path.string())] = {std::move(text), b->serial, b->revision};
     }
+    auto source = [&](std::string key) {
+        const auto it = unsaved.find(key);
+        if (it == unsaved.end()) return TextSearch::Source{std::move(key), nullptr};
+        return TextSearch::Source{std::move(key), it->second.text, it->second.buffer, it->second.revision};
+    };
     std::vector<TextSearch::Source> sources;
     std::set<std::string> listed;  // Absolute or project-relative, to search each file once.
     auto add = [&](std::string key) {
         if (!listed.insert(key).second) return;
-        auto it = unsaved.find(key);
-        sources.push_back({std::move(key), it == unsaved.end() ? nullptr : it->second});
+        sources.push_back(source(std::move(key)));
     };
     if (whole) {
         // Alone, the project's files cannot repeat: skip the check for speed.
@@ -301,13 +312,13 @@ void Window::start_search(bool then_replace) {
                 std::string key = chunk->base.empty() ? std::string(rel) : chunk->base + "/" + std::string(rel);
                 auto it = unsaved.find(key);
                 if (it != unsaved.end() || !alone) listed.insert(key);
-                sources.push_back({std::move(key), it == unsaved.end() ? nullptr : it->second});
+                sources.push_back(source(std::move(key)));
             }
         // Unsaved files that are not on disk yet.
         for (auto &[key, text] : unsaved)
             if ((!key.starts_with("/") || !project_folder(key).empty()) && !listed.count(key) &&
                 filter_where.accepts(display_path(project_root / key)))
-                sources.push_back({key, text});
+                sources.push_back(source(key));
     }
     for (const auto &place : filter_where.places) {
         std::error_code ec;
@@ -495,7 +506,7 @@ void Window::poll_search() {
     std::stable_sort(marks.begin(), marks.end(), [](const auto &a, const auto &b) { return std::get<2>(a) < std::get<2>(b); });
     append_results(text, marks);
     gtk_label_set_text(GTK_LABEL(search_status),
-                       (count(file_search->searched()) + "/" + count(file_search->total()) + " files · "
+                       (grouped(file_search->searched()) + "/" + grouped(file_search->total()) + " files · "
                         + plural(search_matches, "match"))
                            .c_str());
     if (!done) show_search_going(true);
@@ -532,14 +543,15 @@ void Window::finish_search() {
     if (!file_search) return;
     const bool stopped = file_search->cancelled() && !file_search->limited();
     std::string summary = plural(search_matches, "match") + " in " + plural(search_files, "file");
-    if (file_search->limited()) summary += " · stopped at " + count(search_options.max_matches) + " matches";
-    else if (stopped) summary += " · cancelled after " + count(file_search->searched()) + " of " + count(file_search->total()) + " files";
-    if (file_search->skipped()) summary += " · " + count(file_search->skipped()) + " binary skipped";
-    if (file_search->oversized()) summary += " · " + count(file_search->oversized()) + " over 64 MiB skipped";
+    if (file_search->limited()) summary += " · stopped at " + grouped(search_options.max_matches) + " matches";
+    else if (stopped) summary += " · cancelled after " + grouped(file_search->searched()) + " of " + grouped(file_search->total()) + " files";
+    if (file_search->skipped()) summary += " · " + grouped(file_search->skipped()) + " binary skipped";
+    if (file_search->oversized()) summary += " · " + grouped(file_search->oversized()) + " over 64 MiB skipped";
     search_trouble = file_search->trouble();
-    if (search_trouble.unread) summary += " · " + count(search_trouble.unread) + " could not be read";
-    if (search_trouble.partial) summary += " · " + count(search_trouble.partial) + " not searched to the end";
+    if (search_trouble.unread) summary += " · " + grouped(search_trouble.unread) + " could not be read";
+    if (search_trouble.partial) summary += " · " + grouped(search_trouble.partial) + " not searched to the end";
     if (search_trouble.unread + search_trouble.partial) summary += " (" + search_trouble.example + ": " + search_trouble.reason + ")";
+    if (file_search->leaves_empty()) summary += " · empty matches are not listed";
     search_cut = file_search->limited();
     const long ms = long((g_get_monotonic_time() - search_started) / 1000);
     append_results(summary + "\n", {{0, static_cast<sptr_t>(summary.size()), dim_indicator}});
@@ -693,7 +705,7 @@ void Window::replace_in_files() {
     if (search_trouble.unread)
         example += plural(search_trouble.unread, "file") + " could not be read and will not change (" + search_trouble.example + ": " +
             search_trouble.reason + ").\n\n";
-    if (search_cut) example += "The search stopped at " + count(search_options.max_matches) + " matches, so others will stay.\n\n";
+    if (search_cut) example += "The search stopped at " + grouped(search_options.max_matches) + " matches, so others will stay.\n\n";
     const int answer = ask("Replace " + plural(total, "match") + " in " + plural(search_found.size(), "file") + "?",
                            example + "Each file opens with the changes unsaved, so you can review them and save (File: Save All). "
                            "Matches whose text changed since the search are skipped.",
@@ -707,7 +719,7 @@ void Window::replace_in_files() {
     std::shared_ptr<Progress> progress(new Progress, [this, wanted = search_found.size()](Progress *p) {
         if (!closed) {
             std::string text = "Replaced " + plural(p->done, "match") + " in " + plural(p->files, "file");
-            if (p->skipped) text += " · " + count(p->skipped) + " skipped because the text changed";
+            if (p->skipped) text += " · " + grouped(p->skipped) + " skipped because the text changed";
             if (p->files < wanted) text += " · " + plural(wanted - p->files, "file") + " could not be opened";
             message(text + ". Review and save the changed files.");
             if (trace) std::fprintf(stderr, "replaced %d skipped=%d\n", p->done, p->skipped);
@@ -722,21 +734,42 @@ void Window::replace_in_files() {
         const fs::path path = where.starts_with("/") ? fs::path(where) : project_root / where;
         BufferPtr b = open_hidden(path);
         std::weak_ptr<Buffer> weak = b;
-        auto apply = [this, weak, found, i, progress] {
+        auto apply = [this, weak, found, i, progress, options = search_options] {
             const auto buf = weak.lock();
             if (!buf) return;
             ++progress->files;
-            apply_replacements(buf, (*found)[i], progress->done, progress->skipped);
+            apply_replacements(buf, (*found)[i], options, progress->done, progress->skipped);
         };
         if (b->ready) apply();
         else b->when_ready.push_back(apply);
     }
 }
 
-void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, int &done, int &skipped) {
+void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, const SearchOptions &options, int &done, int &skipped) {
     if (b->preview || b->results) {
         skipped += static_cast<int>(file.matches);
         return;
+    }
+    // In a text that changed since the search the same letters may no longer
+    // match, or become something else: a pattern may ask for what is around
+    // them. So it is searched again, and only what is found again goes on.
+    const bool same = file.buffer ? b->serial == file.serial && b->revision == file.revision : !b->dirty && b->disk.same(file.stamp);
+    std::set<std::tuple<uint32_t, uint32_t, std::string, std::string>> still;  // Line, column, text and replacement.
+    if (!same) {
+        std::optional<SearchFile> now;
+        try {
+            std::string text;
+            with_doc(b.get(), [&](Editor &e) { text = e.text(); });
+            now = TextSearch::again(options, std::move(text), 2 * G_USEC_PER_SEC);
+        } catch (const std::bad_alloc &) {
+        }
+        if (!now) {
+            skipped += static_cast<int>(file.matches);
+            return;
+        }
+        for (const auto &line : now->lines)
+            for (const auto &m : line.matches) still.emplace(line.line, m.column, m.text, m.replacement);
+        if (trace) std::fprintf(stderr, "searched again %s matches=%zu\n", b->name().c_str(), now->matches);
     }
     int changed = 0;
     with_doc(b.get(), [&](Editor &e) {
@@ -750,12 +783,12 @@ void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, int 
                     continue;
                 }
                 // Recheck: the text must still be what the search showed.
-                if (e.range(from, to) != m->text) {
+                if (e.range(from, to) != m->text || (!same && !still.count({line->line, m->column, m->text, m->replacement}))) {
                     ++skipped;
                     continue;
                 }
                 e.send(SCI_SETTARGETRANGE, from, to);
-                e.send(SCI_REPLACETARGET, m->replacement.size(), reinterpret_cast<sptr_t>(m->replacement.data()));
+                e.send(SCI_REPLACETARGET, m->replacement.size(), m->replacement.c_str());
                 ++changed;
             }
         }

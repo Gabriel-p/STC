@@ -505,6 +505,27 @@ void Editor::select_all_matches() {
     send(SCI_MULTIPLESELECTADDEACH);
 }
 
+size_t Editor::matches_of_selection() {
+    const sptr_t main = send(SCI_GETMAINSELECTION), from = send(SCI_GETSELECTIONNSTART, main), to = send(SCI_GETSELECTIONNEND, main);
+    if (from == to) return 1;  // Its word is selected first.
+    const std::string text = range(from, to);
+    const bool words = send(SCI_GETSELECTIONS) == 1 ? false : word_mode;
+    send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (words ? SCFIND_WHOLEWORD : 0));
+    size_t count = 0;
+    for (sptr_t pos = 0, length = send(SCI_GETLENGTH); pos < length; ++count) {
+        send(SCI_SETTARGETRANGE, pos, length);
+        if (send(SCI_SEARCHINTARGET, text.size(), text.c_str()) < 0) break;
+        pos = send(SCI_GETTARGETEND);
+    }
+    return count;
+}
+
+size_t Editor::lines_selected() {
+    size_t count = 0;
+    for (const auto &span : selected_lines()) count += static_cast<size_t>(span.last - span.first + 1);
+    return count;
+}
+
 void Editor::select(sptr_t caret, sptr_t anchor) const {
     const sptr_t end = send(SCI_GETLENGTH);
     // To the start of the character, in case the bytes there are others now.

@@ -59,7 +59,7 @@ public:
     // runs at once with lsp_not_running). A timeout of 0 waits indefinitely.
     int64_t request(const std::string &method, json::Value params, Reply reply, int timeout_ms = 0);
     void cancel(int64_t id);  // The reply never runs.
-    void notify(const std::string &method, json::Value params);
+    void notify(const std::string &method, json::Value params, std::string instead = {});  // As in JsonPipe::send.
     // One more folder that the server works on, now and after a restart.
     void add_folder(const std::string &uri, const std::string &name);
 

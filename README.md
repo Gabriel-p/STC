@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.8.9-alpha](https://img.shields.io/badge/version-0.8.9--alpha-3f9c8f)
+![Version 0.9.0-alpha](https://img.shields.io/badge/version-0.9.0--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -118,7 +118,7 @@ This downloads Scintilla and Lexilla, checks their checksums, builds STC and ins
 ~/.local/lib/stc/current/install.sh --uninstall  # Remove it, keeping your settings
 ```
 
-**What comes with STC:** the editing engine (Scintilla and Lexilla), the DejaVu Sans Mono font, English and Spanish dictionaries, the file icons and the themes. GTK 3 is the only library it cannot run without, and the first line above installs it.
+**What comes with STC:** the editing engine (Scintilla and Lexilla), the DejaVu Sans Mono font, English and Spanish dictionaries, the file icons and the themes. It cannot run without GTK 3 and the libraries that come with it, such as PCRE2, and the first line above installs them.
 
 **What does not:** the programs and libraries below. STC works without any of them, uses those it finds, and never installs one without asking. Without one, only its feature is missing.
 

@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -46,10 +47,16 @@ bool write_new(const fs::path &target, std::string_view bytes) {
     const fs::path temp = target.string() + "." + std::to_string(::getpid()) + ".new";
     const int fd = ::open(temp.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600);
     if (fd < 0) return false;
-    const bool ok = write_all(fd, bytes);
-    ::close(fd);
+    bool ok = write_all(fd, bytes);
+    int reason = errno;
+    if (::close(fd) && ok) {
+        ok = false;
+        reason = errno;
+    }
     if (ok && !::rename(temp.c_str(), target.c_str())) return true;
+    if (ok) reason = errno;
     ::unlink(temp.c_str());
+    errno = reason;
     return false;
 }
 
@@ -98,6 +105,7 @@ std::vector<Version> list(const fs::path &root, const fs::path &path) {
 }
 
 bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits) {
+    errno = EFBIG;
     if (bytes.size() > limits.file_bytes) return false;
     const fs::path folder = folder_of(root, path);
     std::vector<Entry> have = entries(folder);
@@ -109,7 +117,10 @@ bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int
     if (!have.empty()) when_ms = std::max(when_ms, have[0].when_ms + 1);
     std::unique_ptr<GZlibCompressor, decltype(&g_object_unref)> zip(g_zlib_compressor_new(G_ZLIB_COMPRESSOR_FORMAT_GZIP, 6), g_object_unref);
     std::string packed;
-    if (!convert(G_CONVERTER(zip.get()), bytes, packed, SIZE_MAX)) return false;
+    if (!convert(G_CONVERTER(zip.get()), bytes, packed, SIZE_MAX)) {
+        errno = EIO;
+        return false;
+    }
     char name[80];
     std::snprintf(name, sizeof name, "%lld-%zu-%016llx.gz", static_cast<long long>(when_ms), bytes.size(), static_cast<unsigned long long>(hash));
     if (!write_new(folder / name, packed)) return false;
@@ -119,14 +130,15 @@ bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int
     return true;
 }
 
-void keep_first(const fs::path &root, const fs::path &path, const Limits &limits) {
+bool keep_first(const fs::path &root, const fs::path &path, const Limits &limits) {
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
     std::string text;
-    if (ec || size > limits.file_bytes || any(root, path) || !slurp(path, text)) return;
+    if (ec || size > limits.file_bytes || any(root, path) || !slurp(path, text)) return true;
     to_utf8(text);
     struct stat st {};
-    if (::stat(path.c_str(), &st) == 0) add(root, path, text, int64_t(st.st_mtim.tv_sec) * 1000 + st.st_mtim.tv_nsec / 1000000, limits);
+    if (::stat(path.c_str(), &st)) return true;
+    return add(root, path, text, int64_t(st.st_mtim.tv_sec) * 1000 + st.st_mtim.tv_nsec / 1000000, limits);
 }
 
 bool read(const Version &version, std::string &out) {

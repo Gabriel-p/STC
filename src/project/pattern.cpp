@@ -71,6 +71,9 @@ Pattern::Pattern(const std::string &text, bool regex, bool case_sensitive, bool 
     uint32_t count = 0;
     pcre2_pattern_info(code, PCRE2_INFO_CAPTURECOUNT, &count);
     groups_ = static_cast<int>(count);
+    uint32_t empty = 0;
+    pcre2_pattern_info(code, PCRE2_INFO_MATCHEMPTY, &empty);
+    empty_ = empty;
     lines = regex && text.find('^') != text.npos;
 }
 
@@ -90,6 +93,7 @@ int Pattern::group(const std::string &name) const {
 
 Replacement::Replacement(const std::string &text, const Pattern &pattern) {
     static const std::string unknown = "Replacement: unknown backslash sequence. For a backslash type \\\\.";
+    static const std::string zero = "Replacement: a text file cannot hold the character U+0000.";
     Case first = Case::Keep, all = Case::Keep;
     auto add = [&](int group, std::string_view literal) {
         if (group < 0 && first == Case::Keep && !parts.empty() && parts.back().group < 0 && parts.back().all == all) {
@@ -106,7 +110,7 @@ Replacement::Replacement(const std::string &text, const Pattern &pattern) {
     auto letter = [&](const std::string &number, int base) {
         char out[6];
         const auto c = static_cast<gunichar>(std::stoul(number, nullptr, base));
-        if (!g_unichar_validate(c)) return false;
+        if (!c || !g_unichar_validate(c)) return false;
         add(-1, {out, static_cast<size_t>(g_unichar_to_utf8(c, out))});
         return true;
     };
@@ -131,11 +135,15 @@ Replacement::Replacement(const std::string &text, const Pattern &pattern) {
             const size_t end = i + 1 + open + n;
             if (!n || (open && (end >= text.size() || text[end] != '}')) || !letter(text.substr(i + 1 + open, n), 16)) {
                 error_ = unknown;
+                if (n && text.find_first_not_of('0', i + 1 + open) >= i + 1 + open + n) error_ = zero;
                 return;
             }
             i = end - !open;
         } else if (const size_t octal = c == '0' ? digits(i + 1, 2, [](char d) { return d >= '0' && d <= '7'; }) : 0) {
-            letter(text.substr(i + 1, octal), 8);
+            if (!letter(text.substr(i + 1, octal), 8)) {
+                error_ = zero;
+                return;
+            }
             i += octal;
         } else if (g_ascii_isdigit(c) || (c == 'g' && i + 1 < text.size() && text[i + 1] == '<')) {
             std::string name;

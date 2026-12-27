@@ -119,6 +119,8 @@ void TextSearch::search_one(size_t index, Finder *matcher) {
     bool ok;
     if (src.text) {
         file->buffer = true;
+        file->serial = src.buffer;
+        file->revision = src.revision;
         ok = match_text(*src.text, *file, matcher);
     } else {
         std::string data;
@@ -147,6 +149,24 @@ void TextSearch::search_one(size_t index, Finder *matcher) {
     }
     if (ok && file->matches && options.context && src.text) add_context(strip_bom(*src.text), *file);
     if (ok && file->matches) results[index] = std::move(file);
+}
+
+std::optional<SearchFile> TextSearch::again(const SearchOptions &options, std::string text, int64_t us) {
+    SearchOptions same = options;
+    same.find_only = false;
+    same.context = 0;
+    same.delay_us = 0;
+    TextSearch search({}, {{"text", std::make_shared<const std::string>(std::move(text))}}, same, 1);
+    if (!search.error().empty()) return std::nullopt;
+    std::vector<SearchFile> out;
+    const gint64 end = g_get_monotonic_time() + us;
+    while (!search.take(out)) {
+        if (g_get_monotonic_time() > end) search.cancel();
+        g_usleep(200);
+    }
+    const Trouble trouble = search.trouble();
+    if (search.cancelled() || trouble.partial || trouble.unread) return std::nullopt;
+    return out.empty() ? SearchFile{} : std::move(out.front());
 }
 
 bool TextSearch::match_text(const std::string &data, SearchFile &file, Finder *matcher) {

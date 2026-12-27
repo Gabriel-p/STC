@@ -28,13 +28,16 @@ public:
 
     bool start(const Options &options, std::string &error);
     // Queues a message. Serialization and writing happen on the writer thread.
-    // A child that lets too much wait, and reads none of it, is killed.
-    void send(json::Value message);
+    // A child that lets too much wait, and reads none of it, is killed. A message
+    // takes the place of the one queued just before it if both have the same
+    // `instead`: a file's whole text makes the one before it useless.
+    void send(json::Value message, std::string instead = {});
+    size_t queued() const;  // Messages.
     bool stalled() const;  // It was, for that.
     struct Limits {
         size_t waiting = 64u << 20;       // Bytes, not counting what is being written.
         int64_t still_us = 10'000'000;    // Without reading anything.
-        size_t most = size_t(1) << 30;    // Also of a child that reads, only too slowly.
+        size_t most = size_t(256) << 20;  // Also of a child that reads, only too slowly.
     };
     static Limits limits;  // Main thread.
     // Signals the child's process group.
@@ -50,6 +53,8 @@ public:
     struct State;
 
 private:
+    bool over();  // Kills the child if too much waits.
+    unsigned watch = 0;  // Looks at the queue also while nothing is sent.
     std::shared_ptr<State> state;
 };
 

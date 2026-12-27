@@ -394,7 +394,7 @@ int Window::Copilot::tell_text(Buffer *b, Editor &e) {
             o.doc = b->doc;
             o.revision = b->revision;
             client->notify("textDocument/didChange", json::Value::object({
-                {"textDocument", json::Value::object({{"uri", uri}, {"version", ++o.version}})}, {"contentChanges", std::move(changes)}}));
+                {"textDocument", json::Value::object({{"uri", uri}, {"version", ++o.version}})}, {"contentChanges", std::move(changes)}}), uri);
         }
     }
     if (looked_at != b->serial) {

@@ -9,6 +9,7 @@ import shutil
 import subprocess as sp
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from editor import APP, CTRL, desktop, selected, sleep, wait_for
@@ -874,8 +875,9 @@ def find_leftovers(v, home):
     print("find_leftovers: no highlights stay behind, and a wrong pattern changes nothing")
 
 
-def expressions(v, home):
-    """Regular expressions in the find bar: long lines, what is replaced, steps, and patterns without an end."""
+@contextmanager
+def regex_bar(v, home):
+    """STC with a file and the find bar set to regular expressions: the app, a way to fill it in, and one to replace."""
     file = home / "a.txt"
     file.write_text("start\n")
 
@@ -929,6 +931,12 @@ def expressions(v, home):
             v.key(SHIFT, "Tab")
         v.key("space")
         sleep(0.1)
+        yield app, fill, replaced
+
+
+def expressions(v, home):
+    """Regular expressions in the find bar: long lines, what is replaced, steps, and patterns without an end."""
+    with regex_bar(v, home) as (app, fill, replaced):
         for text, find, becomes, want in (
             ("    a\n  b\n", "^  ", "", "  a\nb\n"),  # One time in each line.
             ("foobar foo\n", "foo(?=bar)", "X", "Xbar foo\n"),
@@ -977,6 +985,89 @@ def expressions(v, home):
         assert app.clipboard().decode() == long
         assert app.process.poll() is None
     print("expressions: long lines, replacements, empty matches, and slow patterns are given up")
+
+
+def counted(v, home):
+    """The matches counted, visited, replaced and selected are the same ones, and nothing unreadable is written."""
+    with regex_bar(v, home) as (app, fill, replaced):
+        def all_of(text, find, becomes, want, count):
+            seen = len(app.text())
+            got = replaced(text, find, becomes)
+            new = app.text()[seen:]
+            assert got == want, (find, got, want)
+            found = re.findall(r"^find .*", new, re.M)
+            assert any(f" of {count} match" in line for line in found), (find, found)
+            assert f"message Replaced {count} match" in new, (find, re.findall(r"^message .*", new, re.M))
+
+        all_of("foo bar\nfoo baz\n", "^|foo", "X", "XX bar\nXX baz\n", 4)
+        all_of("a abb c", ".*?", "-", "-" * 15, 15)
+        # A line break before the match is part of what finds it.
+        got = replaced("abc\ndef\n", r"abc\n\Kdef", "X", one=1)
+        assert got == "abc\nX\n", got
+        got = replaced("aa\naa\n", r"a\Ka", "X", one=2)
+        assert got == "aX\naX\n", got
+        # Enter visits an empty match and the one that starts there.
+        fill("foo bar\nfoo baz", "^|foo")
+        app.wait("find 1 of 4 matches")
+        for n in (2, 3, 4, 1):
+            app.seen = len(app.text())
+            v.key("Return")
+            app.wait_new(rf"^find {n} of 4 matches")
+        for n in (4, 3, 2, 1):
+            app.seen = len(app.text())
+            v.key(SHIFT, "Return")
+            app.wait_new(rf"^find {n} of 4 matches")
+        # A file with this letter in it would not open again.
+        for find, becomes in (("foo", r"a\x00b"), ("foo", r"\x{0}"), ("foo", r"\000"), ("(f)oo", r"\x00")):
+            before = app.text().count("message Replacement: ")
+            for one in (0, 2):
+                assert replaced("before foo after\n", find, becomes, one=one) == "before foo after\n", becomes
+            assert app.text().count("message Replacement: ") >= before + 2, becomes
+        assert replaced("before foo after\n", "foo", r"a\tb") == "before a\tb after\n"
+    print("counted: what is counted is what Enter visits and Replace All changes")
+
+
+def many_carets(v, home):
+    """Thousands of carets make each key slow, so STC asks first."""
+    configure(home)
+    file = home / "many.txt"
+    file.write_text("a b c d\n" * 6000)
+    with start(v, home, [file], "many.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, "f")
+        sleep(0.2)
+        type_text(v, "a")
+        app.wait("find 1 of ")  # On a slow computer not all are counted.
+        v.key(ALT, "Return")
+        app.wait("dialog Edit in 6,000 places at once?")
+        sleep(0.2)
+        v.key("Escape")
+        app.wait("answer 0")
+        sleep(0.2)
+        assert "message 6000 selections" not in app.text()
+        v.key("Escape")
+        # Alt+F3, whose first press takes the word, and Split into Lines ask
+        # too, and go on when told to.
+        v.key(CTRL, "Home")
+        v.key(ALT, "F3")
+        sleep(0.2)
+        v.key(ALT, "F3")
+        app.wait("dialog Edit in 6,000 places at once?", count=2)
+        sleep(0.2)
+        v.key("Escape")
+        app.wait("answer 0", count=2)
+        sleep(0.2)
+        v.key(CTRL, "a")
+        v.key(CTRL, SHIFT, "l")
+        app.wait("dialog Edit in 6,000 places at once?", count=3)
+        sleep(0.2)
+        v.key(ALT, "e")
+        sleep(1.5)
+        v.key("x")
+        sleep(3)
+        app.save()
+        assert file.read_text().count("x") == 6000, file.read_text().count("x")
+    print("many_carets: STC asks before it makes thousands")
 
 
 def carry(v, points, start):
@@ -2243,7 +2334,7 @@ def lost_selection(v, home):
     print("lost_selection: the colour of the selection stays dark behind the text")
 
 
-TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

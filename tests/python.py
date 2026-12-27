@@ -514,6 +514,22 @@ chmod +x {local}/$3
             wait_for(lambda: path.read_bytes() == b"y = 1\n", lambda: f"not formatted: {path.read_bytes()}\n{app.text()}")
             app.wait("message Saved")
             assert not dirty(v, "fmt.py"), titles(v)
+        # Typed on while the save waits: what is saved is what was there at Ctrl+S.
+        for before, saved in ((b"v=1  \n", b"xv=1  \n"), (b"v = 1\n", b"xv = 1\n")):
+            path.write_bytes(before)
+            v.env["FAKE_LSP_DELAY_MS"] = "700"
+            waits = "save waits for Ruff"
+            with start(v, home, [path], "fmt.py", fresh=True) as app:
+                v.key("x")
+                app.wait("edit us=")
+                v.key(CTRL, "s")
+                app.wait(waits)
+                v.key("y")
+                app.wait("message Saved", 8)
+                sleep(0.3)
+                assert path.read_bytes() == saved, path.read_bytes()
+                assert dirty(v, "fmt.py"), titles(v)
+                assert app.clipboard() == b"xy" + before, app.clipboard()
         # It takes longer than the limit: saved as typed.
         path.write_text("z = 1  \n")
         v.env["FAKE_LSP_DELAY_MS"] = "3000"

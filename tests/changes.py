@@ -216,7 +216,45 @@ def history(v, home):
     assert not kept.exists() or not list(kept.rglob("*.gz"))
 
 
-TESTS = [inline, reverting, blaming, history]
+def history_full(v, home):
+    """A version that cannot be kept is said once, until it works again."""
+    configure(home)
+    f = home / "notes.txt"
+    f.write_text("original\n")
+    kept = home / ".local/state/stc/history"
+    kept.mkdir(parents=True)
+    kept.chmod(0o500)
+    says = "message notes.txt is saved, but the local history cannot keep a copy: permission denied."
+    try:
+        with start(v, home, [f], "notes.txt") as app:
+            sleep(0.3)
+            type_text(v, "a")
+            app.save()
+            app.wait(says)
+            assert f.read_text() == "aoriginal\n"
+            assert "history kept" not in app.text()
+            type_text(v, "b")
+            app.save()
+            sleep(0.5)
+            assert app.text().count(says) == 1
+            kept.chmod(0o700)
+            type_text(v, "c")
+            app.save()
+            app.wait("history kept notes.txt")
+            kept.chmod(0o500)
+            for folder in kept.iterdir():
+                folder.chmod(0o500)
+            type_text(v, "d")
+            app.save()
+            app.wait(says, count=2)
+            for folder in kept.iterdir():
+                folder.chmod(0o700)
+    finally:
+        kept.chmod(0o700)
+    print("history_full: a version that is not kept is said")
+
+
+TESTS = [inline, reverting, blaming, history, history_full]
 
 
 def run():

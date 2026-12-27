@@ -332,9 +332,9 @@ void LspClient::cancel(int64_t id) {
                                               {"params", json::Value::object({{"id", id}})}}));
 }
 
-void LspClient::notify(const std::string &method, json::Value params) {
+void LspClient::notify(const std::string &method, json::Value params, std::string instead) {
     if (state_ != State::Ready || !pipe) return;
-    pipe->send(json::Value::object({{"jsonrpc", "2.0"}, {"method", method}, {"params", std::move(params)}}));
+    pipe->send(json::Value::object({{"jsonrpc", "2.0"}, {"method", method}, {"params", std::move(params)}}), std::move(instead));
 }
 
 void LspClient::answer(const json::Value &id, json::Value result) {

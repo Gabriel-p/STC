@@ -309,8 +309,12 @@ void Window::register_commands() {
     add_command("select_next", "Selection: Add Next Occurrence", [editor] { editor().select_next(false); }, true);
     add_command("skip_next", "Selection: Skip to Next Occurrence", [editor] { editor().select_next(true); }, true);
     add_command("select_all_matches", "Selection: Select All Occurrences",
-                [editor] { editor().select_all_matches(); }, true);
-    add_command("split_selection", "Selection: Split into Lines", [editor] { editor().split_into_lines(); }, true);
+                [this, editor] {
+                    if (many_places(editor().matches_of_selection())) editor().select_all_matches();
+                }, true);
+    add_command("split_selection", "Selection: Split into Lines", [this, editor] {
+        if (many_places(editor().lines_selected())) editor().split_into_lines();
+    }, true);
     add_command("add_caret_above", "Selection: Add Caret Above", [editor] { editor().add_caret(-1); }, true);
     add_command("add_caret_below", "Selection: Add Caret Below", [editor] { editor().add_caret(1); }, true);
     add_command("select_line", "Selection: Expand to Line", [editor] { editor().select_lines(); }, true);

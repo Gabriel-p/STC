@@ -681,7 +681,8 @@ void Window::lsp_flush(Buffer *b) {
         LspClient *s = ws.servers[i].get();
         if (!s || !ws.opened[i].count(b) || s->sync_kind() == 0) continue;
         json::Value changes = json::Value::array();
-        if (b->lsp_reset || s->sync_kind() == 1) {
+        const bool whole = b->lsp_reset || s->sync_kind() == 1;
+        if (whole) {
             if (!have_full) {
                 with_doc(b, [&](Editor &e) { full = e.text(); });
                 have_full = true;
@@ -708,7 +709,7 @@ void Window::lsp_flush(Buffer *b) {
         s->notify("textDocument/didChange", json::Value::object({
             {"textDocument", json::Value::object({{"uri", uri}, {"version", b->lsp_version}})},
             {"contentChanges", std::move(changes)},
-        }));
+        }), whole ? uri : std::string());
     }
     b->lsp_changes.clear();
     b->lsp_reset = false;
@@ -1668,10 +1669,14 @@ void Window::sort_imports(const BufferPtr &b, std::function<void(bool sorted, bo
 void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrite) {
     const size_t revision = b->revision;
     auto snapshot = std::make_shared<std::string>();
-    with_doc(b.get(), [&](Editor &e) {
-        *snapshot = e.text();
-        mark_save(b.get(), e);
-    });
+    try {
+        with_doc(b.get(), [&](Editor &e) {
+            *snapshot = e.text();
+            mark_save(b.get(), e);
+        });
+    } catch (const std::bad_alloc &) {
+        return start_save(b, target, overwrite, false);  // Which tells of it.
+    }
     b->saving = true;  // Further saves queue behind this one.
     message("Formatting " + b->name() + "…");
     std::weak_ptr<Buffer> weak = b;
@@ -1696,11 +1701,14 @@ void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrit
         if (const LspClient *s = b->workspace ? b->workspace->servers[PythonWorkspace::lint].get() : nullptr;
             !s || !s->ready())
             return finish(false, s && b->save_note.empty());
-        auto format = [this, weak, finish] {
+        // What you typed since Ctrl+S is not part of this save, even if Ruff only now begins.
+        auto format = [this, weak, finish, expected] {
             const auto b = weak.lock();
             if (!b || closed) return;
+            if (b->revision != *expected) return finish(false, true);
             format_python(b, finish);
         };
+        if (b->revision != *expected) return finish(false, true);
         if (!settings.python.sort_imports_on_save) return format();
         sort_imports(b, [weak, finish, format, expected, snapshot, this](bool sorted, bool late) {
             const auto b = weak.lock();
@@ -1708,10 +1716,14 @@ void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrit
             if (late) return finish(false, true);
             if (sorted) {
                 *expected = b->revision;
-                with_doc(b.get(), [&](Editor &e) {
-                    *snapshot = e.text();
-                    mark_save(b.get(), e);
-                });
+                try {
+                    with_doc(b.get(), [&](Editor &e) {
+                        *snapshot = e.text();
+                        mark_save(b.get(), e);
+                    });
+                } catch (const std::bad_alloc &) {
+                    return finish(true, false);  // Without a copy the text cannot wait for more.
+                }
             }
             format();
         });

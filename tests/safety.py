@@ -354,6 +354,77 @@ def marked(v, home):
     print("marked: text that cannot be kept is marked until it is")
 
 
+def low_replace(v, home):
+    """Replace All without memory for it changes nothing, and other tabs go on."""
+    configure(home)
+    big = home / "big.txt"
+    text = "foo bar\n" * 600000
+    big.write_text(text)
+    other = home / "other.txt"
+    other.write_text("one\n")
+    with start(v, home, [other, big], "big.txt", fresh=True) as app:
+        app.wait("menus filled")
+        for regex in (False, True):
+            v.key(CTRL, "h")
+            sleep(0.3)
+            if regex:
+                v.key(SHIFT, "Tab")
+                v.key(SHIFT, "Tab")
+                v.key("space")
+                v.key(CTRL, "h")
+                sleep(0.2)
+            else:
+                type_text(v, "foo")
+                v.key("Tab")
+                type_text(v, "bazbazbaz")
+            sleep(1.0)
+            held(app, 32 << 20)
+            v.key(CTRL, ALT, "Return")
+            app.wait("message Nothing was replaced: there is not enough memory", 30, count=1 + regex)
+            held(app, None)
+            v.key("Escape")
+            sleep(0.3)
+            assert not dirty(v, "big.txt")
+        assert app.clipboard().decode() == text
+        v.key(CTRL, "Home")
+        v.key("x")
+        sleep(0.2)
+        app.save()
+        assert big.read_text() == "x" + text
+        v.key(CTRL, "z")
+        v.key(ALT, "1")
+        sleep(0.3)
+        v.key("y")
+        app.save()
+        wait_for(lambda: other.read_text() == "yone\n", other.read_text())
+    print("low_replace: without memory nothing is replaced, and editing goes on")
+
+
+def long_names(v, home):
+    """A name as long as a name may be is saved, and a named pipe is not waited for."""
+    configure(home)
+    names = ["a" * 233 + ".txt", "b" * 234 + ".txt", "c" * 251 + ".txt", "ñ" * 125 + "x.txt"]
+    for name in names:
+        path = home / name
+        path.write_text("one\n")
+        with start(v, home, [path], name[:20] if name.isascii() else "STC", fresh=True) as app:
+            sleep(0.2)
+            v.key("x")
+            app.save()
+            assert path.read_text() == "xone\n", (len(name.encode()), app.text()[-300:])
+            v.key("y")
+            app.save()
+            assert path.read_text() == "xyone\n"
+    assert not [p.name for p in home.iterdir() if ".stc-" in p.name]
+    pipe = home / "pipe.txt"
+    os.mkfifo(pipe)
+    path = home / "plain.txt"
+    path.write_text("one\n")
+    with start(v, home, [path, pipe], "STC", fresh=True) as app:
+        app.wait("Select a readable, regular file.", 3)
+    print("long_names: the longest names are saved, and a pipe is refused at once")
+
+
 def lookalikes(v, home):
     configure(home)
     path = home / "draft.txt"
@@ -372,7 +443,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, marked, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, marked, long_names, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

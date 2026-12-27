@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -41,6 +42,7 @@ struct SearchFile {
     std::string path;   // As given in the source (relative or absolute).
     bool buffer = false;  // Searched an open buffer's current text.
     Stamp stamp;        // Disk version searched.
+    uint64_t serial = 0, revision = 0;  // Of the buffer.
     size_t matches = 0;
     std::vector<SearchLine> lines;
 };
@@ -51,6 +53,7 @@ public:
     struct Source {
         std::string path;                         // Relative to root, or absolute.
         std::shared_ptr<const std::string> text;  // Unsaved text; null reads the disk.
+        uint64_t buffer = 0, revision = 0;        // Which text that is.
     };
     TextSearch(fs::path root, std::vector<Source> sources, SearchOptions options, unsigned threads = 0);
     ~TextSearch();
@@ -63,11 +66,14 @@ public:
     // cancelled) and all results are taken.
     bool take(std::vector<SearchFile> &out, size_t most = SIZE_MAX);
     void cancel();
+    // The same search in one text, for at most so long. None if it did not finish.
+    static std::optional<SearchFile> again(const SearchOptions &options, std::string text, int64_t us);
     bool cancelled() const { return stop; }
     size_t searched() const { return finished; }
     size_t total() const { return sources.size(); }
     size_t matches() const { return found; }
     bool limited() const { return limit_hit; }
+    bool leaves_empty() const { return pattern && pattern->may_be_empty(); }  // Only matches with letters are results.
     size_t skipped() const { return binary; }   // Files that are not text.
     size_t oversized() const { return large; }  // Too large to search.
     // Files that may hold matches nobody was told of. Complete once take() is.

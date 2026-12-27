@@ -25,6 +25,7 @@ constexpr double kColumn = 1.25;    // Pixels per column.
 constexpr double kLeft = 4;         // Pixels before the first column.
 constexpr double kStrength = 0.5;   // Of the text's colours, kept low so that marks stand out.
 constexpr sptr_t kLineBytes = 400;  // Bytes read per line; columns past the width are not drawn.
+constexpr sptr_t kStyledAtOnce = 32 << 10;  // Bytes, between looks at the clock.
 constexpr int kNarrow = 420;        // Groups narrower than this show no overview.
 
 struct Span {
@@ -87,11 +88,21 @@ bool live(Group &g) {
 // editor; asking for the last child of a line with a fold level no line can
 // be under styles just through two lines after it, with no redraw. Scintilla
 // 5.7's Document::GetLastChild is the reference for this.
-void style_through(Editor &main, sptr_t line) {
+// It stops after a few milliseconds; false says that there is more to style.
+bool style_through(Editor &main, sptr_t line) {
     const sptr_t need = main.send(SCI_POSITIONFROMLINE, line + 1);
-    if (need < 0 || main.send(SCI_GETENDSTYLED) >= need) return;
-    if (main.send(SCI_GETLEXER) == 0) return;  // SCLEX_CONTAINER: no lexer to run, as for plain text.
-    main.send(SCI_GETLASTCHILD, std::max<sptr_t>(0, line - 1), SC_FOLDLEVELNUMBERMASK);
+    if (need < 0 || main.send(SCI_GETENDSTYLED) >= need) return true;
+    if (main.send(SCI_GETLEXER) == 0) return true;  // SCLEX_CONTAINER: no lexer to run, as for plain text.
+    const gint64 until = g_get_monotonic_time() + 8000;
+    for (sptr_t done = main.send(SCI_GETENDSTYLED); done < need;) {
+        if (g_get_monotonic_time() > until) return false;
+        const sptr_t next = std::min(line, main.line_of(done + kStyledAtOnce));
+        main.send(SCI_GETLASTCHILD, std::max<sptr_t>(0, next - 1), SC_FOLDLEVELNUMBERMASK);
+        const sptr_t now = main.send(SCI_GETENDSTYLED);
+        if (now <= done) break;  // The lexer went as far as it does.
+        done = now;
+    }
+    return true;
 }
 
 gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
@@ -119,8 +130,9 @@ gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
     const sptr_t last = std::min<sptr_t>({total, top + height / kLine + 1, top + sptr_t(std::ceil(clip_y1 / kLine)) + 1});
     if (last > first) {
         m.styling = true;  // Styling here must not queue these rows again.
-        style_through(main, last - 1);
+        const bool whole = style_through(main, last - 1);
         m.styling = false;
+        if (!whole) gtk_widget_queue_draw(w);  // The colours come in the next frames.
     }
     const int tab = std::max<int>(1, int(main.send(SCI_GETTABWIDTH)));
     const double columns = (width - kLeft) / kColumn;

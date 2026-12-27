@@ -24,10 +24,12 @@ struct Version {
     fs::path file;
 };
 
-// Text equal to the newest version is not kept again.
+// Text equal to the newest version is not kept again. False with the reason in
+// errno if it cannot be kept.
 bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits = {});
 // What is on the disk before STC first saves a file, if nothing is kept of it.
-void keep_first(const fs::path &root, const fs::path &path, const Limits &limits = {});
+// False only if there is such a text and it cannot be kept.
+bool keep_first(const fs::path &root, const fs::path &path, const Limits &limits = {});
 bool any(const fs::path &root, const fs::path &path);
 std::vector<Version> list(const fs::path &root, const fs::path &path);  // The newest first.
 bool read(const Version &version, std::string &out);

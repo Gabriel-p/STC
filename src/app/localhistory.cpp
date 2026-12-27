@@ -5,6 +5,7 @@
 #include "project/linediff.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -51,14 +52,21 @@ std::string when_text(int64_t ms) {
 
 bool Window::keeps_history(const Buffer *b) const { return settings.local_history && b && !b->repl && !b->results && !b->preview && !b->reduced; }
 
-void Window::keep_version(const fs::path &path, std::shared_ptr<const std::string> text) {
+void Window::keep_version(const fs::path &path, std::shared_ptr<const std::string> text, int trouble) {
     if (!keeper) keeper = std::make_unique<Serial>();
     const bool prune = !std::exchange(history_pruned, true);
-    keeper->post([root = history_folder(), path, text = std::move(text), limits = limits_of(settings), prune, now = g_get_real_time() / 1000] {
-        history::add(root, path, *text, now, limits);
+    auto reason = std::make_shared<int>(trouble);
+    keeper->post([root = history_folder(), path, text = std::move(text), limits = limits_of(settings), prune, reason, now = g_get_real_time() / 1000] {
+        if (!history::add(root, path, *text, now, limits)) *reason = errno ? errno : EIO;
         if (prune) history::prune(root, now, limits);
-    }, [this, path] {
-        if (trace && !closed) std::fprintf(stderr, "history kept %s\n", path.filename().c_str());
+    }, [this, path, reason] {
+        if (closed) return;
+        if (!*reason) {
+            history_fails = false;
+            if (trace) std::fprintf(stderr, "history kept %s\n", path.filename().c_str());
+        } else if (!std::exchange(history_fails, true)) {
+            message(path.filename().string() + " is saved, but the local history cannot keep a copy: " + describe_errno(*reason) + ".");
+        }
     });
 }
 

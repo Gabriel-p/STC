@@ -847,3 +847,15 @@ The GTK warning of the list of names had come in some runs only. It comes whenev
 The 28 suites, the Wayland tests and 26 tests with AddressSanitizer passed at the first try. The unit checks stopped there at the new allocation hook of the checks themselves, and passed once that was corrected.
 
 Speed against 0.8.8-alpha `6c44bfcdf2ae`, in alternating runs: opening a small file took 138.5 ms against 137.9, in the median of 60 starts each. Typing had 95th percentiles of 18.0 ms in Python for both, and 17.8 and 17.9 ms in LaTeX against 17.8 and 17.7. Switching tabs had medians of 14.8 to 15.1 ms in four runs against 14.2 to 15.5, and 95th percentiles of 16.9 to 18.9 against 16.2 to 17.9.
+
+## 0.9.0 An outside review of 0.8.9
+
+A review of 0.8.9 made eleven findings. Ten were reproduced on the released build `fa08b4304f72`, and the eleventh was confirmed in the code. The new tests fail there and pass now: `counted` and `many_carets` in `tests/window.py`, `replace_after_change` in `tests/project.py`, `history_full` in `tests/changes.py`, `low_replace` and `long_names` in `tests/safety.py`, and typing on during a delayed save in `format_on_save` of `tests/python.py`.
+
+The first Ctrl+End in a file of 10 MiB took 48 ms in Python and 32 ms in LaTeX, against 882 and 684. Single runs of each. The colours were all there after some 1.2 s in the Python file, and the picture was then the same as that of 0.8.9.
+
+With 20,000 matches, "Find All" took 1.3 s and the next key 4.8 s with 0.8.9. That has not changed; STC now asks first above 5,000.
+
+The results below are of the build `aa1897124bbb`. The 28 suites and the Wayland tests passed at the first try. Of 32 tests with AddressSanitizer, 30 passed. `many_carets` waited there for a count that the slower build does not finish, and passed three times once it no longer did. `low_replace` cannot run there, since AddressSanitizer ends a program that asks for more memory than it can have; it passes with the normal build.
+
+Speed against 0.8.9, in alternating runs: the first frame of a small file came 0.1 ms later and its first typed letter 0.9 ms later, in the median of 20 pairs. In 60 further starts of each the median was 137.8 ms against 139.1. Typing had 95th percentiles of 17.9 ms in Python for both builds, or 18.0, and of 17.8 ms in LaTeX for both, or 17.7. Switching tabs had medians of 14.8 ms twice against 14.5 and 15.2. No slowdown was found.

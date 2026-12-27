@@ -529,10 +529,10 @@ struct Window {
 
     // Copies of files at each save (localhistory.cpp).
     std::unique_ptr<Serial> keeper;  // Writes them.
-    bool history_pruned = false;
+    bool history_pruned = false, history_fails = false;  // Told once, until it works again.
     fs::path history_folder() const { return state_dir / "history"; }
     bool keeps_history(const Buffer *b) const;
-    void keep_version(const fs::path &path, std::shared_ptr<const std::string> text);
+    void keep_version(const fs::path &path, std::shared_ptr<const std::string> text, int trouble = 0);  // An errno, of the version before.
     void show_local_history();
     void show_version(uint64_t serial, const fs::path &version, const std::string &when, bool restore);
     void forget_local_history();
@@ -710,7 +710,8 @@ struct Window {
     uint64_t match_serial = 0;  // The buffer that has the match filled.
     void replace_one();
     void replace_all();
-    int replace_expressions(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem);
+    size_t replace_matches(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem);
+    bool many_places(size_t places);  // Asks before thousands of carets.
     void find_all();
     void find_under();
     // Where the selected word appears.
@@ -1001,7 +1002,7 @@ struct Window {
     void replace_in_files();
     void step_result(int direction);
     size_t result_cursor = 0;
-    void apply_replacements(const BufferPtr &b, const SearchFile &file, int &done, int &skipped);
+    void apply_replacements(const BufferPtr &b, const SearchFile &file, const SearchOptions &options, int &done, int &skipped);
 
     // Suggestions of GitHub Copilot (copilot.cpp).
     struct Copilot;
@@ -1587,6 +1588,8 @@ void fonts_ready();  // Waits until the bundled fonts are registered (main.cpp).
 template <typename F> GCallback callback(F f) {
     return reinterpret_cast<GCallback>(+f);
 }
+
+std::string grouped(size_t n);  // 12,345
 
 // The text of a label that ends in … when the window is narrow, down to a
 // number of characters.
