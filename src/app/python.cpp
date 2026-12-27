@@ -1597,7 +1597,8 @@ void Window::format_python(const BufferPtr &b, std::function<void(bool formatted
             return;
         }
         if (b->revision != revision) {
-            done(false, true);  // The text changed while Ruff worked; its edits are stale.
+            b->save_note = "not formatted: you typed on";  // The edits are for another text.
+            done(false, false);
             return;
         }
         const bool changed = result.is_array() && !result.a.empty();
@@ -1636,7 +1637,7 @@ void Window::sort_imports(const BufferPtr &b, std::function<void(bool sorted, bo
         const auto b = weak.lock();
         if (!b || closed) return;
         if (error) return done(false, (*error)["code"].integer() == lsp_timed_out);
-        if (b->revision != revision) return done(false, true);
+        if (b->revision != revision) return done(false, false);
         const json::Value *found = nullptr;  // None when they are in order already.
         for (const auto &a : result.a)
             if (!found && a["kind"].str().rfind("source.organizeImports", 0) == 0) found = &a;
@@ -1644,7 +1645,7 @@ void Window::sort_imports(const BufferPtr &b, std::function<void(bool sorted, bo
         auto apply = [this, weak, utf8, done, revision](const json::Value &action) {
             const auto b = weak.lock();
             if (!b || closed) return;
-            if (b->revision != revision) return done(false, true);
+            if (b->revision != revision) return done(false, false);
             // Only this file's own edits.
             const std::string uri = file_uri(b->path.string());
             bool sorted = false;
@@ -1668,33 +1669,40 @@ void Window::sort_imports(const BufferPtr &b, std::function<void(bool sorted, bo
 // dropped. Text typed meanwhile is never marked saved.
 void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrite) {
     const size_t revision = b->revision;
-    auto snapshot = std::make_shared<std::string>();
-    try {
+    auto snapshot = std::make_shared<Buffer::Saved>();
+    auto take = [this, snapshot](const BufferPtr &b) {
         with_doc(b.get(), [&](Editor &e) {
-            *snapshot = e.text();
+            snapshot->text = e.text();
             mark_save(b.get(), e);
         });
+        snapshot->revision = b->saving_revision = b->revision;
+    };
+    try {
+        take(b);
     } catch (const std::bad_alloc &) {
-        return start_save(b, target, overwrite, false);  // Which tells of it.
+        return start_save(b, target, overwrite);  // Which tells of it.
     }
     b->saving = true;  // Further saves queue behind this one.
     message("Formatting " + b->name() + "…");
     std::weak_ptr<Buffer> weak = b;
     auto expected = std::make_shared<size_t>(revision);  // Sorting imports moves it on.
-    auto finish = [this, weak, target, overwrite, revision, snapshot, expected](bool formatted, bool late) {
+    auto finish = [this, weak, target, overwrite, snapshot, expected](bool formatted, bool late) {
         auto b = weak.lock();
         if (!b || closed) return;
         b->saving = false;
         if (formatted || b->revision == *expected) {
             if (late) b->save_note = "not formatted: Ruff did not answer in time";
-            start_save(b, target, overwrite, false);
+            start_save(b, target, overwrite);
             return;
         }
         // Typing continued: save the requested text, which leaves the newer text unsaved.
-        if (late) b->save_note = "not formatted: Ruff did not answer in time, and the newer text is not saved";
-        start_save(b, target, overwrite, false, snapshot.get());
+        if (late) b->save_note = "not formatted: Ruff did not answer in time";
+        else if (b->save_note.empty()) b->save_note = "not formatted: you typed on";
+        b->save_note += ", and the newer text is not saved";
+        snapshot->at = b->save_mark ? b->save_mark->at : -1;  // Gone if it was undone, and typed over.
+        start_save(b, target, overwrite, snapshot.get());
     };
-    when_ruff_ready(b, [this, weak, finish, expected, snapshot] {
+    when_ruff_ready(b, [this, weak, finish, expected, take] {
         auto b = weak.lock();
         if (!b || closed) return;
         b->save_note = unformatted_reason(b.get());
@@ -1705,22 +1713,19 @@ void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrit
         auto format = [this, weak, finish, expected] {
             const auto b = weak.lock();
             if (!b || closed) return;
-            if (b->revision != *expected) return finish(false, true);
+            if (b->revision != *expected) return finish(false, false);
             format_python(b, finish);
         };
-        if (b->revision != *expected) return finish(false, true);
+        if (b->revision != *expected) return finish(false, false);
         if (!settings.python.sort_imports_on_save) return format();
-        sort_imports(b, [weak, finish, format, expected, snapshot, this](bool sorted, bool late) {
+        sort_imports(b, [weak, finish, format, expected, take, this](bool sorted, bool late) {
             const auto b = weak.lock();
             if (!b || closed) return;
             if (late) return finish(false, true);
             if (sorted) {
                 *expected = b->revision;
                 try {
-                    with_doc(b.get(), [&](Editor &e) {
-                        *snapshot = e.text();
-                        mark_save(b.get(), e);
-                    });
+                    take(b);
                 } catch (const std::bad_alloc &) {
                     return finish(true, false);  // Without a copy the text cannot wait for more.
                 }

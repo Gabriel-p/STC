@@ -303,7 +303,7 @@ private:
 };
 }  // namespace
 
-bool Window::find_step(bool forward, bool from_selection_start) {
+bool Window::find_step(bool forward, bool from_selection_start, After after) {
     ensure_find();
     Group &g = current();
     const std::string pattern = entry_text(find_entry);
@@ -317,19 +317,24 @@ bool Window::find_step(bool forward, bool from_selection_start) {
     const sptr_t start = e.send(SCI_GETSELECTIONSTART), end = e.send(SCI_GETSELECTIONEND);
     const bool regex = flags & SCFIND_REGEXP;
     const int64_t us = from_selection_start ? kTyping : kAsked;
-    sptr_t found;
+    sptr_t found, origin = 0, limit = 0;
+    bool after_empty = false;
+    auto look = [&](sptr_t from, sptr_t to, bool refuse = false) {
+        origin = from, limit = to, after_empty = refuse;
+        return search(e, pattern, flags, from, to, us, refuse ? Finder::Empty::NotAtStart : Finder::Empty::Allowed);
+    };
     if (forward) {
         const sptr_t from = from_selection_start ? start : end;
-        found = search(e, pattern, flags, from, length, us);
+        found = look(from, length, regex && after == After::Empty);
         // An empty match where the caret is, such as the end of its line, was the last one.
-        if (regex && !from_selection_start && found == from && start == end && e.send(SCI_GETTARGETEND) == found)
-            found = search(e, pattern, flags, from, length, us, Finder::Empty::NotAtStart);
-        if (found == kNone) found = search(e, pattern, flags, 0, regex ? length : from, us);
+        if (regex && !from_selection_start && after == After::Any && found == from && start == end && e.send(SCI_GETTARGETEND) == found)
+            found = look(from, length, true);
+        if (found == kNone) found = look(0, regex ? length : from);
     } else {
-        found = search(e, pattern, flags, start, 0, us);
+        found = look(start, 0);
         if (regex && found == start && start == end && e.send(SCI_GETTARGETEND) == found)
-            found = found > 0 ? search(e, pattern, flags, e.send(SCI_POSITIONBEFORE, found), 0, us) : kNone;
-        if (found == kNone) found = search(e, pattern, flags, length, regex ? 0 : start, us);
+            found = found > 0 ? look(e.send(SCI_POSITIONBEFORE, found), 0) : kNone;
+        if (found == kNone) found = look(length, regex ? 0 : start);
     }
     if (found < 0) {
         // Counting would say "No matches", which nobody knows.
@@ -340,6 +345,7 @@ bool Window::find_step(bool forward, bool from_selection_start) {
         return false;
     }
     const sptr_t match_end = e.send(SCI_GETTARGETEND);
+    found_match = {g.shown->serial, g.shown->revision, pattern, flags, origin, limit, found, match_end, after_empty};
     e.send(SCI_SETSELECTION, match_end, found);
     e.send(SCI_SCROLLRANGE, found, match_end);
     if (find_showing()) mark_match(g, found, match_end);  // At once; the others follow.
@@ -423,26 +429,36 @@ void Window::replace_one() {
         const Replacement with(replacement, c.pattern);
         if (c.pattern.error().empty() && !with.error().empty()) return message(with.error());
         const std::string_view text = whole_text(e);
-        auto is_match = [&](sptr_t from) {
-            return c.matcher.first(text, static_cast<size_t>(from), {kAsked}, Finder::Empty::Allowed, static_cast<size_t>(start)) == Finder::Result::Found
-                && static_cast<sptr_t>(c.matcher.from()) == start && static_cast<sptr_t>(c.matcher.to()) == end;
+        using Result = Finder::Result;
+        auto selected = [&](Result result) {
+            return result == Result::Found && static_cast<sptr_t>(c.matcher.from()) == start && static_cast<sptr_t>(c.matcher.to()) == end;
         };
-        // With \K a match is found from before its start: in its line, or in one
-        // further up, which only all of them in turn can tell.
-        auto among_all = [&] {
+        const FoundMatch &m = found_match;
+        const bool known = m.serial == b->serial && m.revision == b->revision && m.pattern == pattern && m.flags == flags &&
+                           m.from == start && m.to == end;
+        // As Replace All comes to it. Its groups depend on where the search began.
+        bool gave_up = false;
+        auto in_turn = [&] {
             auto empty = Finder::Empty::Allowed;
-            const gint64 deadline = g_get_monotonic_time() + kAsked;
-            for (size_t pos = 0; g_get_monotonic_time() < deadline;) {
-                if (c.matcher.first(text, pos, {kAsked}, empty, static_cast<size_t>(start)) != Finder::Result::Found) return false;
-                const auto from = static_cast<sptr_t>(c.matcher.from()), to = static_cast<sptr_t>(c.matcher.to());
-                if (from == start && to == end) return true;
+            const gint64 deadline = g_get_monotonic_time() + kTyping;
+            for (size_t pos = 0;;) {
+                const gint64 left = deadline - g_get_monotonic_time();
+                const Result result = left > 0 ? c.matcher.first(text, pos, {left}, empty, static_cast<size_t>(start)) : Result::TooHard;
+                gave_up = result == Result::TooHard;
+                if (result != Result::Found) return false;
+                if (selected(result)) return true;
+                empty = c.matcher.from() == c.matcher.to() ? Finder::Empty::NotAtStart : Finder::Empty::Allowed;
                 pos = std::max(pos, c.matcher.to());
-                empty = from == to ? Finder::Empty::NotAtStart : Finder::Empty::Allowed;
             }
-            return false;
         };
-        here = is_match(start) || (pattern.find("\\K") != pattern.npos &&
-            (is_match(e.send(SCI_POSITIONFROMLINE, e.send(SCI_LINEFROMPOSITION, start))) || among_all()));
+        auto once_more = [&] {
+            const auto from = static_cast<size_t>(m.origin);
+            return selected(m.origin > m.limit ? c.matcher.last(text, from, {kAsked})
+                : c.matcher.first(text, from, {kAsked}, m.after_empty ? Finder::Empty::NotAtStart : Finder::Empty::Allowed, static_cast<size_t>(m.limit)));
+        };
+        here = (!known || with.uses_groups()) && in_turn();
+        if (!here && known) here = once_more();
+        else if (!here && gave_up) here = selected(c.matcher.first(text, static_cast<size_t>(start), {kAsked}, Finder::Empty::Allowed, static_cast<size_t>(start)));
         if (here) replacement = c.matcher.expand(text, with);
         e.send(SCI_SETTARGETRANGE, start, end);
     } else {
@@ -452,7 +468,7 @@ void Window::replace_one() {
         const sptr_t length = e.send(SCI_REPLACETARGET, replacement.size(), replacement.c_str());
         e.send(SCI_SETEMPTYSELECTION, start + length);
     }
-    find_step(true);
+    find_step(true, false, !here ? After::Any : start == end ? After::Empty : After::Match);
 }
 
 namespace {
@@ -549,11 +565,15 @@ void Window::replace_all() {
 // So many carets make every key slow, which nobody expects who only wanted to
 // change a word.
 bool Window::many_places(size_t places) {
-    constexpr size_t kMany = 5000;
-    return places <= kMany || ask("Edit in " + grouped(places) + " places at once?",
-                                  "With so many carets each key can take a second or more. Replace All (" + keymap.label("replace") +
-                                      ") changes all matches of a text at once.",
-                                  {{"_Cancel", 0}, {"_Edit Anyway", 1}}, 0) == 1;
+    constexpr size_t kMany = 5000, kTooMany = 50000;
+    const std::string instead = "Replace All (" + keymap.label("replace") + ") changes all matches of a text at once.";
+    if (places <= kMany) return true;
+    if (places > kTooMany) {  // STC would not answer for minutes, or hours.
+        ask(grouped(places) + " places are too many to edit at once", "STC takes up to " + grouped(kTooMany) + ". " + instead, {{"_OK", 0}}, 0);
+        return false;
+    }
+    return ask("Edit in " + grouped(places) + " places at once?", "With so many carets each key can take a second or more. " + instead,
+               {{"_Cancel", 0}, {"_Edit Anyway", 1}}, 0) == 1;
 }
 
 void Window::find_all() {
@@ -563,20 +583,39 @@ void Window::find_all() {
     if (!g.shown || pattern.empty()) return;
     Editor &e = g.view->edit;
     const int flags = search_flags();
-    std::vector<std::pair<sptr_t, sptr_t>> ranges;
-    for (Matches matches(e, pattern, flags); matches.next();)
-        if (matches.to > matches.from) ranges.emplace_back(matches.from, matches.to);
-    const size_t count = ranges.size();
+    // Counted first and selected then, so that no list of them is needed.
+    size_t count = 0, empty = 0;
+    static const std::string slow = "Nothing was selected: the pattern is too slow in this text.";
+    const gint64 deadline = g_get_monotonic_time() + 5 * kAsked;
+    Matches all(e, pattern, flags);
+    while (all.next()) {
+        if (g_get_monotonic_time() > deadline) return message(slow);
+        ++(all.to > all.from ? count : empty);
+    }
+    if (all.from == kTooHard) return message(slow);  // Not a part of them as if it were all.
+    const std::string left_out = !empty ? "" : grouped(empty) + (empty == 1 ? " empty match" : " empty matches") + " left out";
+    if (!count) {
+        if (empty) message("Nothing to select: " + left_out + ".");
+        return;
+    }
     const uint64_t serial = g.shown->serial, revision = g.shown->revision;
     if (!many_places(count)) return;
     // The file may have been loaded again, or closed, while STC asked.
     if (&current() != &g || !g.shown || g.shown->serial != serial || g.shown->revision != revision) return;
-    for (size_t i = 0; i < count; ++i) e.send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(ranges[i].second), ranges[i].first);
-    if (count) {
-        hide_find();
-        e.send(SCI_SCROLLCARET);
-        message(std::to_string(count) + " selections");
+    const sptr_t caret = e.send(SCI_GETCURRENTPOS), anchor = e.send(SCI_GETANCHOR);
+    e.send(SCI_SETSTATUS, SC_STATUS_OK);
+    size_t done = 0;
+    for (Matches matches(e, pattern, flags); done < count && matches.next() && e.send(SCI_GETSTATUS) == SC_STATUS_OK;)
+        if (matches.to > matches.from) e.send(done++ ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(matches.to), matches.from);
+    const bool memory = e.send(SCI_GETSTATUS) != SC_STATUS_BADALLOC;
+    if (!memory || done < count) {
+        e.send(SCI_SETSTATUS, SC_STATUS_OK);
+        e.send(SCI_SETSELECTION, static_cast<uptr_t>(caret), anchor);
+        return message(memory ? slow : "Nothing was selected: there is not enough memory for it.");
     }
+    hide_find();
+    e.send(SCI_SCROLLCARET);
+    message(std::to_string(count) + (count == 1 ? " selection" : " selections") + (empty ? " · " + left_out : ""));
 }
 
 void Window::find_under() {

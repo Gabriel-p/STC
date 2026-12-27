@@ -21,6 +21,7 @@ struct Limits {
 struct Version {
     int64_t when_ms = 0;  // Since 1970.
     uint64_t size = 0;    // Of the text.
+    uint64_t hash = 0;    // Its fnv1a.
     fs::path file;
 };
 
@@ -28,7 +29,7 @@ struct Version {
 // errno if it cannot be kept.
 bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits = {});
 // What is on the disk before STC first saves a file, if nothing is kept of it.
-// False only if there is such a text and it cannot be kept.
+// False with errno if there is such a text and it cannot be read or kept.
 bool keep_first(const fs::path &root, const fs::path &path, const Limits &limits = {});
 bool any(const fs::path &root, const fs::path &path);
 std::vector<Version> list(const fs::path &root, const fs::path &path);  // The newest first.

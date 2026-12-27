@@ -2,6 +2,21 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.1-alpha · 27 December 2026
+
+- Fixed: Ctrl+S during a save, as of a large file or while Ruff formats, could also save what you typed after it. Each save now writes the text as it was when you asked for it, and newer text stays unsaved. Several of them during one save become one, with the text of the last. The same goes for the text that replaces a file after a question, as when it changed on the disk.
+- Fixed: replacing one match of a regular expression at a time gives the same as Replace All where a group depends on what is before the match, as in `(\w+)=\K\d+|\d+`. It could delete the match. It also goes through matches that start where an empty one is.
+- Fixed: "Select All Matches" (Alt+Enter in the find bar) could end STC when memory ran out with millions of matches. They are counted before any is selected, and more than 50,000 places are not taken, here or with Alt+F3 and "Split into Lines".
+- Fixed: closing a tab while Ctrl+S waited for Ruff, and choosing "Don't Save" for the newer text, also dropped that save. The tab now closes once the save has ended, and stays if it fails.
+- The marks of changed lines left of the line numbers stay after saving also in files that git does not know, until the file is opened again. They went with each save. Revert Change and the old text of a change go back to the opened version too.
+- Alt+Enter says how many empty matches it left out. If the pattern is too slow in some part of the text, it selects nothing and says so, where it selected the matches before that part.
+- Undo stops at the text of each Ctrl+S, also when you typed on without a pause.
+- "Save As…" during a save opens once that save ends, and before STC closes the tab or quits. Nothing came of it before. Cancelling it, also when Quit asks for the name of a new file, cancels the quit. That stayed pending, and the next save asked again.
+- A jump from the PDF in Okular from Flatpak is no longer lost when the computer is busy.
+- When you type on while a save waits for Ruff, the message says so and no longer blames Ruff, and the settings for blanks at line ends and for the last line end apply to what is saved.
+- "File: Local History…" tells the version of now from others also in files over 2 MiB and in those with a byte order mark.
+- If the text from before the first save cannot be read for the local history, STC says so.
+
 ## 0.9.0-alpha · 27 December 2026
 
 - Fixed: `\x00` in the replacement of a regular expression, in the find bar, wrote a file that STC then refused to open, and could put letters from elsewhere in memory into it. It is now refused in both searches.

@@ -86,10 +86,11 @@ struct SaveJob {
     Stamp result;
     fs::path written;
     std::string error, warning;
-    void run();
+    void run();  // Again after a question, with the same bytes.
 
 private:
     void write();
+    bool converted = false;
 };
 
 // Records the process umask. Call once on the main thread before saving.

@@ -68,6 +68,23 @@ bool has_nul(std::string_view text) {
 }
 }  // namespace
 
+bool tidy(std::string &text, bool trim, std::string_view last) {
+    const size_t before = text.size();
+    if (trim) {
+        size_t to = 0, kept = 0;  // Written so far, and up to the last letter that is no blank.
+        for (const char c : text) {
+            if (c == '\n' || c == '\r') to = kept;
+            text[to++] = c;
+            if (c != ' ' && c != '\t') kept = to;
+        }
+        text.resize(kept);
+    }
+    const bool trimmed = text.size() != before;
+    if (last.empty() || text.empty() || text.back() == '\n' || text.back() == '\r') return trimmed;
+    text += last;
+    return true;
+}
+
 bool is_ascii(std::string_view text) {
     const char *p = text.data(), *end = p + text.size();
     for (; end - p >= 64; p += 64) {

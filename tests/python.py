@@ -515,7 +515,7 @@ chmod +x {local}/$3
             app.wait("message Saved")
             assert not dirty(v, "fmt.py"), titles(v)
         # Typed on while the save waits: what is saved is what was there at Ctrl+S.
-        for before, saved in ((b"v=1  \n", b"xv=1  \n"), (b"v = 1\n", b"xv = 1\n")):
+        for before, saved in ((b"v=1  \n", b"xv=1  \n"), (b"v = 1\n", b"xv = 1\n")):  # Those blanks stay, as the settings say.
             path.write_bytes(before)
             v.env["FAKE_LSP_DELAY_MS"] = "700"
             waits = "save waits for Ruff"
@@ -528,6 +528,7 @@ chmod +x {local}/$3
                 app.wait("message Saved", 8)
                 sleep(0.3)
                 assert path.read_bytes() == saved, path.read_bytes()
+                assert "not formatted: you typed on, and the newer text is not saved" in app.text(), app.text()[-1500:]
                 assert dirty(v, "fmt.py"), titles(v)
                 assert app.clipboard() == b"xy" + before, app.clipboard()
         # It takes longer than the limit: saved as typed.

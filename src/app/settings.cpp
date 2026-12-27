@@ -307,8 +307,8 @@ fallback_encoding=Windows-1252
 hot_exit=true
 # Reopen the previous tabs and layout at startup.
 remember_session=true
-# Mark the lines that differ from the version in git, or from the file on disk
-# when git does not know it.
+# Mark the lines that differ from the version in git, or from the file as you
+# opened it when git does not know it.
 mini_diff=true
 # Show arrows beside what can be folded, such as functions and sections, when
 # the pointer is at the line numbers, and always beside what is folded.

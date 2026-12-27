@@ -16,7 +16,8 @@ import sys
 from pathlib import Path
 
 from editor import CTRL, desktop, sleep, wait_for
-from python import FAKE, dirty, python_settings
+from project import command
+from python import FAKE, dirty, python_settings, titles
 from workflow import ALT, SHIFT, configure, journals, start, type_text
 
 
@@ -354,6 +355,306 @@ def marked(v, home):
     print("marked: text that cannot be kept is marked until it is")
 
 
+def queued_saves(v, home):
+    """Ctrl+S during a save writes the text of that moment, and not what is typed before its turn."""
+    configure(home, "trim_trailing_white_space_on_save=true\nensure_newline_at_eof_on_save=true\n")
+    large = home / "large.txt"
+    line = "one two three\n"
+    count = 6 << 20
+    large.write_text(line * count)
+    with start(v, home, [large], "large.txt", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.5)
+        v.key("x")
+        app.wait("edit us=")
+        v.key(CTRL, "s")
+        v.key("y")
+        v.key(CTRL, "s")
+        v.key("z")
+        app.wait("saved bytes=", 20, count=2)
+        sleep(0.5)
+        with large.open() as f:
+            assert f.readline() == "xyone two three\n"
+        assert large.stat().st_size == len(line) * count + 2
+        assert dirty(v, "large.txt")
+        # Without typing on, the second is for the text that is being written.
+        app.save()
+        saves = app.saves()
+        v.key("w")
+        v.key(CTRL, "s")
+        v.key(CTRL, "s")
+        app.wait("saved bytes=", 20, count=saves + 1)
+        sleep(1)
+        assert app.saves() == saves + 1 and not dirty(v, "large.txt")
+
+    # With Ruff, which is still starting. The newer text is there after a restart too.
+    python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", sort_imports_on_save="false", format_timeout_ms="4000",
+                    trim_trailing_white_space_on_save="true", ensure_newline_at_eof_on_save="true")
+    v.env["FAKE_LSP_DELAY_MS"] = "900"
+    path = home / "queued.py"
+    for undone in (False, True):
+        path.write_text("v = 1")
+        with start(v, home, [path], "queued.py", fresh=True) as app:
+            v.key("x")
+            app.wait("edit us=")
+            v.key(CTRL, "s")
+            app.wait("save waits for Ruff")
+            v.key("y")
+            sleep(0.05)
+            v.key(CTRL, "s")
+            v.key(CTRL, SHIFT, "s")  # Its dialog comes after both saves.
+            app.wait("message Save As opens once queued.py is saved.")
+            if undone:  # And typed over: that step of the history is gone.
+                v.key(CTRL, "z")
+            v.key("z")
+            app.wait("saved bytes=", 10, count=2)
+            app.wait("dialog file")
+            sleep(0.3)
+            v.key("Escape")
+            sleep(0.2)
+            assert path.read_text() == "xyv = 1\n", path.read_text()
+            assert "message Saved queued.py · not formatted: you typed on, and the newer text is not saved" in app.text(), app.text()[-2000:]
+            assert "did not answer" not in app.text()
+            assert dirty(v, "queued.py")
+            now = app.clipboard().decode()
+            assert now == ("xzv = 1" if undone else "xyzv = 1"), now
+            v.key(CTRL, "q")
+            assert app.process.wait(timeout=10) == 0
+        with start(v, home, [], "queued.py") as app:
+            assert app.clipboard().decode() == now
+            assert dirty(v, "queued.py")
+    v.env.pop("FAKE_LSP_DELAY_MS")
+
+    # A step of the history that is on the disk is clean, also when Undo comes later.
+    python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", sort_imports_on_save="false", format_timeout_ms="4000")
+    v.env["FAKE_LSP_DELAY_MS"] = "700"
+    path.write_text("v = 1\n")
+    with start(v, home, [path], "queued.py", fresh=True) as app:
+        v.key("x")
+        app.wait("edit us=")
+        v.key(CTRL, "s")
+        app.wait("save waits for Ruff")
+        v.key("End")
+        v.key("y")
+        sleep(0.05)
+        v.key(CTRL, "s")
+        v.key("Home")
+        v.key("z")
+        app.wait("saved bytes=", 10, count=2)
+        same(app, v, path, False)
+        v.key(CTRL, "z")
+        same(app, v, path, True)
+        assert path.read_text() == "xv = 1y\n"
+        v.key(CTRL, "z")
+        same(app, v, path, False)
+    # Also when all is typed in one go, which Undo takes for one step.
+    path.write_text("v = 1\n")
+    with start(v, home, [path], "queued.py", fresh=True) as app:
+        v.key("x")
+        app.wait("edit us=")
+        v.key(CTRL, "s")
+        app.wait("save waits for Ruff")
+        v.key("y")
+        sleep(0.05)
+        v.key(CTRL, "s")
+        type_text(v, "zz")
+        app.wait("saved bytes=", 10, count=2)
+        sleep(0.2)
+        for key, text, clean in ((None, "xyzz", False), ("z", "xy", True), ("z", "x", False), ("Z", "xy", True), ("Z", "xyzz", False), ("z", "xy", True)):
+            if key:
+                v.key(CTRL, SHIFT, "z") if key == "Z" else v.key(CTRL, "z")
+            got = same(app, v, path, clean)
+            assert got == text + "v = 1\n", (key, got, text)
+        v.key(CTRL, "z")
+        v.key("w")  # In the place of the saved step.
+        same(app, v, path, False)
+        v.key(CTRL, "z")
+        same(app, v, path, False)
+    v.env.pop("FAKE_LSP_DELAY_MS")
+    print("queued_saves: each save has the text of its Ctrl+S")
+
+
+def closing_in_save(v, home):
+    """Close Tab, Quit and Save As during a save come one after the other, and none takes the text of an earlier Ctrl+S."""
+    python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", sort_imports_on_save="false", format_timeout_ms="4000")
+    v.env["FAKE_LSP_DELAY_MS"] = "900"
+    path, other, copy = home / "closing.py", home / "other.txt", home / "copy.py"
+    asks = "dialog Save changes to “closing.py” before closing?"
+
+    def begin(app, more="y"):
+        v.key("x")
+        app.wait("edit us=")
+        v.key(CTRL, "s")
+        app.wait("save waits for Ruff")
+        if more:
+            v.key(more)
+            sleep(0.05)
+
+    def lines(app):
+        """What happened, in order."""
+        return [line.split(" bytes")[0].split(" to “")[0] for line in re.findall(r"^(?:dialog|answer|saved).*", app.text(), re.M)]
+
+    def fresh():
+        path.write_text("v = 1\n")
+        other.write_text("o\n")
+        copy.unlink(missing_ok=True)
+        return start(v, home, [other, path], "closing.py", fresh=True)
+
+    # The question comes after the save, about the newer text only.
+    for answer, disk in (("d", "xv = 1\n"), ("s", "xyv = 1\n")):
+        for wait in (0.0, 1.2):
+            with fresh() as app:
+                begin(app)
+                sleep(wait)
+                v.key(CTRL, "w")
+                if not wait:
+                    app.wait("message closing.py closes once it is saved.")
+                    assert asks not in app.text()
+                app.wait(asks, 8)
+                assert path.read_text() == "xv = 1\n"
+                sleep(0.2)
+                v.key(ALT, answer)
+                wait_for(lambda: path.read_text() == disk, lambda: path.read_text(), 8)
+                wait_for(lambda: not dirty(v, "closing.py") and not any("closing.py" in t for t in titles(v)), lambda: str(titles(v)), 8)
+                sleep(0.2)
+                assert path.read_text() == disk and not journals(home)
+    # Without newer text there is no question, and two closed at once both go.
+    with fresh() as app:
+        begin(app, "")
+        command(v, "close all tabs")
+        wait_for(lambda: path.read_text() == "xv = 1\n" and not any("closing.py" in t or "other.txt" in t for t in titles(v)), lambda: str(titles(v)), 8)
+        assert "dialog Save" not in app.text()
+    # A save that fails leaves the tab.
+    with fresh() as app:
+        begin(app)
+        path.write_text("another\n")
+        v.key(CTRL, "w")
+        app.wait("dialog “closing.py” changed on disk", 8)
+        sleep(0.3)
+        v.key("Escape")
+        sleep(0.8)
+        assert asks not in app.text() and dirty(v, "closing.py")
+        assert app.clipboard() == b"xyv = 1\n"
+    # Save As goes before Close and before Quit; without a copy neither goes on.
+    for how in ("w", "q"):
+        for copied in (True, False):
+            with fresh() as app:
+                begin(app, "")
+                v.key(CTRL, SHIFT, "s")
+                app.wait("message Save As opens once closing.py is saved.")
+                v.key(CTRL, how)
+                app.wait("dialog file", 8)
+                sleep(0.5)
+                assert lines(app) == ["saved", "dialog file"], lines(app)
+                assert app.process.poll() is None
+                if copied:
+                    v.key(CTRL, "a")
+                    type_text(v, str(copy))
+                    sleep(0.2)
+                    v.key("Return")
+                    wait_for(lambda: copy.exists() and copy.read_text() == "xv = 1\n", "no copy", 8)
+                    if how == "q":
+                        assert app.process.wait(timeout=10) == 0
+                    else:
+                        wait_for(lambda: any("other.txt" in t for t in titles(v)), lambda: str(titles(v)), 8)
+                else:
+                    v.key("Escape")
+                    app.wait("message Save As was cancelled, so " + ("STC" if how == "q" else "closing.py") + " stays open.")
+                    # And a save later on does not go on with it.
+                    sleep(0.3)
+                    v.key("z")
+                    app.save()
+                    sleep(0.5)
+                    assert app.process.poll() is None and any("closing.py" in t for t in titles(v)), titles(v)
+    v.env.pop("FAKE_LSP_DELAY_MS")
+
+    # Quit asks for the name of new text. Cancelled there, a save later on is only a save.
+    configure(home, "hot_exit=false\n")
+    other.write_text("o\n")
+    with start(v, home, [other], "other.txt", fresh=True) as app:
+        v.key(CTRL, "n")
+        sleep(0.3)
+        type_text(v, "new")
+        v.key(CTRL, "q")
+        app.wait("dialog Save changes to 1 file")
+        sleep(0.3)
+        v.key(ALT, "s")
+        app.wait("dialog file")
+        sleep(0.5)
+        v.key("Escape")
+        sleep(0.3)
+        v.key(ALT, "1")
+        sleep(0.3)
+        v.key("y")
+        app.save()
+        sleep(1)
+        assert app.process.poll() is None, "it quit after a save"
+        assert "dialog Save changes" not in app.text().split("saved bytes")[-1], "it asks to quit after a save"
+    print("closing_in_save: the save, then Save As, then Close Tab or Quit")
+
+
+def asked_in_save(v, home):
+    """What is typed before STC asks about a file that changed is not part of the save."""
+    configure(home)
+    path = home / "asked.txt"
+    count = 6 << 20
+    path.write_text("one two three\n" * count)
+    with start(v, home, [path], "asked.txt", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.5)
+        v.key("x")
+        app.wait("edit us=")
+        path.write_text("other\n")
+        v.key(CTRL, "s")
+        v.key("y")
+        app.wait("dialog “asked.txt” changed on disk", 10)
+        sleep(0.3)
+        v.key(ALT, "o")
+        app.wait("saved bytes=", 20)
+        sleep(0.3)
+        with path.open() as f:
+            got = f.readline()
+        typed = "edit us=" in app.text().split("dialog “asked.txt”")[0].split("message Saving")[1]
+        print("  typed before the question:", typed)
+        assert got == "xone two three\n", got
+        assert dirty(v, "asked.txt") == typed
+    print("asked_in_save: the text of Ctrl+S is what replaces the file")
+
+
+def low_find_all(v, home):
+    """Millions of matches are counted without a list of them, and too many are not taken."""
+    configure(home)
+    big, other = home / "big.txt", home / "other.txt"
+    big.write_text("a a c d\n" * 1200000)
+    other.write_text("one\n")
+    with start(v, home, [other, big], "big.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, "f")
+        sleep(0.3)
+        type_text(v, "a")
+        sleep(1)
+        for n, room in enumerate((None, 32 << 20)):  # GTK loads what a dialog needs the first time.
+            v.key(CTRL, "f")
+            sleep(0.3)
+            held(app, room)
+            v.key(ALT, "Return")
+            app.wait("dialog 2,400,000 places are too many to edit at once", 30, count=n + 1)
+            sleep(0.3)
+            v.key("Return")
+            app.wait("answer 0", count=n + 1)
+            sleep(0.3)
+        held(app, None)
+        v.key("Escape")
+        sleep(0.2)
+        assert not dirty(v, "big.txt") and "selections\n" not in app.text()
+        v.key(ALT, "1")
+        sleep(0.3)
+        v.key("y")
+        app.save()
+        assert other.read_text() == "yone\n"
+    print("low_find_all: they are counted first, and STC goes on")
+
+
 def low_replace(v, home):
     """Replace All without memory for it changes nothing, and other tabs go on."""
     configure(home)
@@ -443,7 +744,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, marked, long_names, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, asked_in_save, marked, long_names, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

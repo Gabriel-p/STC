@@ -67,9 +67,7 @@ bool slurp(const fs::path &path, std::string &out) {
     return !in.bad();
 }
 
-struct Entry : Version {
-    uint64_t hash = 0;
-};
+using Entry = Version;
 
 // Of a folder, the newest first. The names are <milliseconds>-<size>-<hash>.gz.
 std::vector<Entry> entries(const fs::path &folder) {
@@ -133,8 +131,17 @@ bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int
 bool keep_first(const fs::path &root, const fs::path &path, const Limits &limits) {
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
+    if (ec) {
+        errno = ec.value();
+        return errno == ENOENT;  // A new file.
+    }
+    if (size > limits.file_bytes || any(root, path)) return true;
     std::string text;
-    if (ec || size > limits.file_bytes || any(root, path) || !slurp(path, text)) return true;
+    errno = 0;
+    if (!slurp(path, text)) {
+        if (!errno) errno = EIO;
+        return false;
+    }
     to_utf8(text);
     struct stat st {};
     if (::stat(path.c_str(), &st)) return true;

@@ -43,6 +43,7 @@ class Replacement {
 public:
     Replacement(const std::string &text, const Pattern &pattern);
     const std::string &error() const { return error_; }
+    bool uses_groups() const;  // Other ones than the whole match.
 
 private:
     friend class Finder;

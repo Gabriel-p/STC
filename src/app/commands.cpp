@@ -70,11 +70,8 @@ void Window::register_commands() {
     });
     add_command("close_all", "File: Close All Tabs", [this] {
         for (auto &g : groups)
-            for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i) {
-                const size_t before = g->tabs.size();
-                close_tab(*g, i);
-                if (g->tabs.size() == before) return;  // Cancelled.
-            }
+            for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
+                if (!close_tab(*g, i)) return;  // Cancelled.
     });
     add_command("close_other_tabs", "File: Close Other Tabs", [this] {
         Group &g = current();

@@ -1,3 +1,4 @@
+#include "app/changes.hpp"
 #include "app/window.hpp"
 #include "io/history.hpp"
 #include "io/encoding.hpp"
@@ -411,7 +412,26 @@ void Window::save(const BufferPtr &b, bool as) {
         return abandon();
     }
     if (b->saving) {
-        if (!as) b->save_again = true;
+        if (as) {
+            b->queued_as = true;
+            message("Save As opens once " + b->name() + " is saved.");
+            return;
+        }
+        // The text of this moment, and not what is typed before its turn comes.
+        // Without a change since then the running save writes it already.
+        if (b->revision == b->saving_revision) {
+            b->queued.reset();
+            return;
+        }
+        if (b->queued && b->queued->revision == b->revision) return;
+        try {
+            with_doc(b.get(), [&](Editor &e) {
+                b->queued = Buffer::Saved{e.text(), b->revision, static_cast<int>(e.send(SCI_GETUNDOCURRENT))};
+                put_save_point(b.get(), e);
+            });
+        } catch (const std::bad_alloc &) {
+            message("There is not enough memory to save " + b->name() + " again before the running save ends.");
+        }
         return;
     }
     fs::path target = b->path;
@@ -419,7 +439,7 @@ void Window::save(const BufferPtr &b, bool as) {
     if (as || target.empty()) {
         auto chosen = choose_path(true, b.get());
         if (!chosen) {
-            b->close_when_saved = false;
+            b->close_when_saved = quit_requested = false;
             return abandon();
         }
         target = normalize(*chosen);
@@ -440,23 +460,41 @@ void Window::save(const BufferPtr &b, bool as) {
             return;
         }
     }
-    start_save(b, target, overwrite, false);
+    start_save(b, target, overwrite);
 }
 
-void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, bool break_links,
-                        const std::string *text) {
-    auto job = std::make_shared<SaveJob>();
+struct Window::SaveRun {
+    BufferPtr b;
+    SaveJob job;
+    std::string charset;  // Asked for.
+    std::shared_ptr<const std::string> kept;  // For the local history.
+    bool keep_opened = false;
+    std::shared_ptr<const std::string> opened;  // What the file had before, for the change marks.
+    int first_kept = 0;  // Why the text before the first save could not be kept, as errno.
+};
+
+void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, Buffer::Saved *from) {
+    auto run = std::make_shared<SaveRun>();
+    run->b = b;
+    SaveJob *job = &run->job;
     const Values &v = settings.get(b->lang);
-    std::shared_ptr<const std::string> kept;
-    auto first_kept = std::make_shared<int>(0);  // Why the text before the first save could not be kept, as errno.
     try {
-        if (text) {
-            job->bytes = *text;
+        if (from) {
+            const char *last = b->eol == SC_EOL_CRLF ? "\r\n" : b->eol == SC_EOL_CR ? "\r" : "\n";
+            // With other blanks than in the editor, no step of its history is what is on the disk.
+            if (tidy(from->text, v.trim, v.final_newline ? last : "")) from->at = -1;
+            with_doc(b.get(), [&](Editor &e) {
+                b->save_mark = {b->save_mark ? b->save_mark->before : static_cast<int>(e.send(SCI_GETUNDOSAVEPOINT)), from->at};
+                put_save_point(b.get(), e);
+            });
+            b->saving_revision = from->revision;
+            job->bytes = std::move(from->text);
         } else {
             with_doc(b.get(), [&](Editor &e) {
                 if (v.trim) e.trim_trailing_whitespace();
                 if (v.final_newline) e.ensure_newline(b->eol);
                 mark_save(b.get(), e);
+                b->saving_revision = b->revision;
                 job->bytes = e.text();
             });
         }
@@ -464,140 +502,35 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
         // A copy for the local history, before the text takes the file's encoding.
         // The settings are not kept: they may hold a token.
         if (keeps_history(b.get()) && target != settings_path() && job->bytes.size() <= history::Limits{}.file_bytes)
-            kept = std::make_shared<const std::string>(job->bytes);
+            run->kept = std::make_shared<const std::string>(job->bytes);
     } catch (const std::bad_alloc &) {
         job->bytes = {};
         job->error = "There is not enough memory to save it.";  // Told below, like any failure.
     }
     job->target = target;
-    job->charset = b->charset;
+    job->charset = run->charset = b->charset;
     job->expected = target == b->path ? b->disk : Stamp{};
     job->overwrite = overwrite;
-    job->break_links = break_links;
+    run->keep_opened = target == b->path && !b->opened && !b->base_git && !b->reduced;
+    run_save(run);
+}
+
+void Window::run_save(const std::shared_ptr<SaveRun> &run) {
+    const BufferPtr &b = run->b;
     b->saving = true;
     message("Saving " + b->name() + "…");
-    auto finished = [this, job, b, kept, first_kept, target, break_links, charset = b->charset] {
-        b->saving = false;
-        if (closed) return;
-        if (trace) std::fprintf(stderr, "save %s bytes=%zu\n", trace_status(job->status), job->bytes.size());
-        bool keep_quitting = false, retried = false;
-        if (job->status != SaveJob::Ok) end_save_mark(b.get(), false);  // Before any question.
-        switch (job->status) {
-        case SaveJob::Ok: {
-            const bool moved = b->path != target;
-            b->path = target;
-            b->label.clear();
-            b->disk = job->result;
-            b->conflict = false;
-            if (job->charset != charset) {
-                if (b->charset == charset) b->charset.clear();
-                job->warning += (job->warning.empty() ? "" : " · ") + charset_label(charset, false) +
-                                " lacks some of its characters, so it was saved as UTF-8";
+    auto begin = [this, run, root = history_folder()] {
+        background([run, root] {
+            if (!run->job.error.empty()) return;
+            if (run->kept && !history::keep_first(root, run->job.target)) run->first_kept = errno ? errno : EIO;
+            if (run->keep_opened) {
+                try {
+                    run->opened = read_opened(run->job.target);
+                } catch (const std::bad_alloc &) {
+                }  // The marks go with the save, then.
             }
-            if (moved) {
-                python_untrack(b.get());
-                Language lang = language_for(target);
-                if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;  // Its text is a table still.
-                if (lang != b->lang || b->untitled) {
-                    b->lang = lang;
-                    b->setup_done = false;
-                    with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
-                }
-                for (auto &g : groups)  // Also a .txt file has its own page.
-                    if (g->shown == b.get()) apply_look(*g, false);
-                b->untitled = 0;
-                python_track(b.get());
-            }
-            end_save_mark(b.get(), true);
-            if (b->dirty) {  // Typed on, or undone, meanwhile.
-                b->need_base = true;  // Journal metadata must name the new path and what is on the disk.
-                schedule_flush();
-            }
-            if (kept) keep_version(target, kept, *first_kept);
-            remember_recent(target);
-            note_saved(target);
-            b->base_stale = true;
-            b->changes_after = g_get_monotonic_time() + 500000;
-            schedule_changes(false);
-            schedule_branch(true);
-            latex_saved(b.get());
-            server_saved(b.get());
-            update_tabs(b.get());
-            title();
-            refresh();
-            schedule_session();
-            if (const std::string note = std::exchange(b->save_note, {}); !note.empty())
-                job->warning += (job->warning.empty() ? "" : " · ") + note;
-            message("Saved " + (job->warning.empty() ? target.string() : target.filename().string() + " · " + job->warning));
-            if (trace) std::fprintf(stderr, "saved bytes=%zu\n", job->bytes.size());
-            b->user_settings = target == settings_path();
-            if (b->user_settings) apply_new_settings();
-            keep_quitting = true;
-            if (std::exchange(b->close_when_saved, false) && !b->dirty) {
-                for (auto &g : groups)
-                    for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
-                        if (g->tabs[i].buf == b) drop_tab(*g, i);
-                forget(b.get());
-            }
-            break;
-        }
-        case SaveJob::Conflict: {
-            const int answer = ask("“" + b->name() + "” changed on disk",
-                "Another program modified this file after STC opened it. Overwrite it with your "
-                "version, or compare the two first.",
-                {{"Co_mpare", 1}, {"_Cancel", 0}, {"_Overwrite", 2}}, 0);
-            if (answer == 2) {
-                retried = true;
-                start_save(b, target, true, break_links);
-            } else if (answer == 1) {
-                compare_with_disk(b);
-            }
-            break;
-        }
-        case SaveJob::Exists: {
-            const int answer = ask("“" + target.filename().string() + "” already exists",
-                                   "Replace it with this text?", {{"_Cancel", 0}, {"_Replace", 2}}, 0);
-            if (answer == 2) {
-                retried = true;
-                start_save(b, target, true, break_links);
-            }
-            break;
-        }
-        case SaveJob::HardLinked: {
-            const int answer = ask("“" + b->name() + "” has other hard links",
-                "Saving replaces this name with a new file. The other links keep the previous text.",
-                {{"_Cancel", 0}, {"Save _Anyway", 2}}, 0);
-            if (answer == 2) {
-                retried = true;
-                start_save(b, target, job->overwrite, true);
-            }
-            break;
-        }
-        default:
-            message("Could not save " + b->name() + ": " + job->error);
-            ask("Could not save “" + b->name() + "”", job->error + " Your text is still open and unsaved.",
-                {{"_OK", 0}}, 0);
-            break;
-        }
-        if (!keep_quitting) {
-            quit_requested = false;
-            b->close_when_saved = false;
-        }
-        if (!retried && !b->save_again)  // A queued save reports instead.
-            for (auto &fn : std::exchange(b->after_save, {})) fn(job->status == SaveJob::Ok);
-        if (b->save_again) {
-            b->save_again = false;
-            save(b);
-        } else if (quit_requested) {
-            request_quit(quit_signal);
-        }
-    };
-    auto begin = [job, finished, kept, first_kept, root = history_folder()] {
-        background([job, kept, first_kept, root] {
-            if (!job->error.empty()) return;
-            if (kept && !history::keep_first(root, job->target)) *first_kept = errno ? errno : EIO;
-            job->run();
-        }, finished);
+            run->job.run();
+        }, [this, run] { save_finished(run); });
     };
     if (journal && journal->ok() && b->dirty) {
         // Edits reach the journal before the file can change, so a crash during
@@ -607,6 +540,187 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
     } else {
         begin();
     }
+}
+
+void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
+    const BufferPtr b = run->b;
+    SaveJob *job = &run->job;
+    const fs::path target = job->target;
+    const std::string &charset = run->charset;
+    // After a question: the same text, whatever was typed before it came up.
+    auto again = [&](bool links) {
+        with_doc(b.get(), [&](Editor &e) {
+            const int at = b->revision == b->saving_revision ? static_cast<int>(e.send(SCI_GETUNDOCURRENT)) : -1;
+            b->save_mark = {static_cast<int>(e.send(SCI_GETUNDOSAVEPOINT)), at};
+            put_save_point(b.get(), e);
+        });
+        job->status = SaveJob::Failed;
+        if (links) job->break_links = true;
+        else job->overwrite = true;
+        run_save(run);
+    };
+    b->saving = false;
+    if (closed) return;
+    if (trace) std::fprintf(stderr, "save %s bytes=%zu\n", trace_status(job->status), job->bytes.size());
+    bool keep_quitting = false, retried = false;
+    if (job->status != SaveJob::Ok) end_save_mark(b.get(), false);  // Before any question.
+    switch (job->status) {
+    case SaveJob::Ok: {
+        const bool moved = b->path != target;
+        if (moved) b->opened.reset();
+        else if (run->opened) b->opened = run->opened;
+        b->path = target;
+        b->label.clear();
+        b->disk = job->result;
+        b->conflict = false;
+        if (job->charset != charset) {
+            if (b->charset == charset) b->charset.clear();
+            job->warning += (job->warning.empty() ? "" : " · ") + charset_label(charset, false) +
+                            " lacks some of its characters, so it was saved as UTF-8";
+        }
+        if (moved) {
+            python_untrack(b.get());
+            Language lang = language_for(target);
+            if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;  // Its text is a table still.
+            if (lang != b->lang || b->untitled) {
+                b->lang = lang;
+                b->setup_done = false;
+                with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
+            }
+            for (auto &g : groups)  // Also a .txt file has its own page.
+                if (g->shown == b.get()) apply_look(*g, false);
+            b->untitled = 0;
+            python_track(b.get());
+        }
+        end_save_mark(b.get(), true);
+        if (b->dirty) {  // Typed on, or undone, meanwhile.
+            b->need_base = true;  // Journal metadata must name the new path and what is on the disk.
+            schedule_flush();
+        }
+        if (run->kept) keep_version(target, run->kept, run->first_kept);
+        remember_recent(target);
+        note_saved(target);
+        b->base_stale = true;
+        b->changes_after = g_get_monotonic_time() + 500000;
+        schedule_changes(false);
+        schedule_branch(true);
+        latex_saved(b.get());
+        server_saved(b.get());
+        update_tabs(b.get());
+        title();
+        refresh();
+        schedule_session();
+        if (const std::string note = std::exchange(b->save_note, {}); !note.empty())
+            job->warning += (job->warning.empty() ? "" : " · ") + note;
+        message("Saved " + (job->warning.empty() ? target.string() : target.filename().string() + " · " + job->warning));
+        if (trace) std::fprintf(stderr, "saved bytes=%zu\n", job->bytes.size());
+        b->user_settings = target == settings_path();
+        if (b->user_settings) apply_new_settings();
+        keep_quitting = true;
+        if (!b->queued && std::exchange(b->close_when_saved, false) && !b->dirty) {
+            for (auto &g : groups)
+                for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
+                    if (g->tabs[i].buf == b) drop_tab(*g, i);
+            forget(b.get());
+        }
+        break;
+    }
+    case SaveJob::Conflict: {
+        const int answer = ask("“" + b->name() + "” changed on disk",
+            "Another program modified this file after STC opened it. Overwrite it with your "
+            "version, or compare the two first.",
+            {{"Co_mpare", 1}, {"_Cancel", 0}, {"_Overwrite", 2}}, 0);
+        if (answer == 2) {
+            retried = true;
+            again(false);
+        } else if (answer == 1) {
+            compare_with_disk(b);
+        }
+        break;
+    }
+    case SaveJob::Exists: {
+        const int answer = ask("“" + target.filename().string() + "” already exists",
+                               "Replace it with this text?", {{"_Cancel", 0}, {"_Replace", 2}}, 0);
+        if (answer == 2) {
+            retried = true;
+            again(false);
+        }
+        break;
+    }
+    case SaveJob::HardLinked: {
+        const int answer = ask("“" + b->name() + "” has other hard links",
+            "Saving replaces this name with a new file. The other links keep the previous text.",
+            {{"_Cancel", 0}, {"Save _Anyway", 2}}, 0);
+        if (answer == 2) {
+            retried = true;
+            again(true);
+        }
+        break;
+    }
+    default:
+        message("Could not save " + b->name() + ": " + job->error);
+        ask("Could not save “" + b->name() + "”", job->error + " Your text is still open and unsaved.",
+            {{"_OK", 0}}, 0);
+        break;
+    }
+    if (retried) return;
+    if (!keep_quitting) quit_requested = b->close_when_saved = b->close_after = false;
+    if (!b->queued)  // A queued save reports instead.
+        for (auto &fn : std::exchange(b->after_save, {})) fn(job->status == SaveJob::Ok);
+    if (b->queued) save_queued(b);
+    else after_saving(b);
+}
+
+void Window::after_saving(const BufferPtr &b) {
+    if (closed || b->saving) return;
+    const bool ending = quit_requested && quit_signal;  // Nobody may be there to answer.
+    const bool open = std::find(buffers.begin(), buffers.end(), b) != buffers.end();
+    if (!ending && open && (b->queued_as || b->close_after)) {
+        if (dialog_open) {  // Not over another question.
+            if (!after_saving_timer)
+                after_saving_timer = g_timeout_add(100, [](gpointer data) -> gboolean {
+                    auto *w = static_cast<Window *>(data);
+                    if (w->dialog_open) return G_SOURCE_CONTINUE;
+                    w->after_saving_timer = 0;
+                    for (const auto &b : std::vector<BufferPtr>(w->buffers))
+                        if (b->queued_as || b->close_after) w->after_saving(b);
+                    return G_SOURCE_REMOVE;
+                }, this);
+            return;
+        }
+        if (b->queued_as) {
+            const bool quits = quit_requested;
+            save(b, true);
+            b->queued_as = false;
+            if (b->saving) return;  // Which comes back here.
+            // Without the copy nothing goes that you may still want to copy.
+            if (quits || b->close_after) message("Save As was cancelled, so " + (quits ? std::string("STC") : b->name()) + " stays open.");
+            quit_requested = b->close_after = false;
+            return;
+        }
+        b->close_after = false;
+        for (auto &g : groups)
+            for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
+                if (g->tabs[i].buf == b) {
+                    close_tab(*g, i);
+                    if (quit_requested) request_quit(quit_signal);
+                    return;
+                }
+    }
+    if (quit_requested) request_quit(quit_signal);
+}
+
+void Window::save_queued(const BufferPtr &b) {
+    auto from = std::move(*b->queued);
+    b->queued.reset();
+    if (b->revision == from.revision || b->path.empty()) return save(b);
+    if (b->path == settings_path() && !settings_accepted(b)) {
+        b->close_when_saved = b->close_after = b->queued_as = quit_requested = false;
+        for (auto &fn : std::exchange(b->after_save, {})) fn(false);
+        return;
+    }
+    if (formats_on_save(b.get(), b->path)) b->save_note = "not formatted: you typed on, and the newer text is not saved";
+    start_save(b, b->path, false, &from);
 }
 
 void Window::save_all() {
@@ -653,6 +767,7 @@ void Window::revert(const BufferPtr &b) {
         b->conflict = false;
         b->setup_done = false;
         b->measured = SIZE_MAX;
+        b->opened.reset();
         b->base_stale = true;
         b->diffed = SIZE_MAX;
         clear_words();
@@ -719,7 +834,7 @@ void Window::request_quit(bool signal) {
         return;
     }
     for (auto &b : buffers)
-        if (b->saving) {
+        if (b->saving || (b->queued_as && !quit_signal)) {
             message("Waiting for saves to finish…");
             return;
         }

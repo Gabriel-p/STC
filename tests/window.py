@@ -1006,6 +1006,50 @@ def counted(v, home):
         assert got == "abc\nX\n", got
         got = replaced("aa\naa\n", r"a\Ka", "X", one=2)
         assert got == "aX\naX\n", got
+        # One at a time comes to the same as all at once, also where a group
+        # depends on what is before the match, or where an empty one comes first.
+        for text, find, becomes, times, want in (
+            ("name=123", r"(\w+)=\K\d+|\d+", r"\1", 1, "name=name"),
+            ("name=123", r"(\w+)=\K\d+|\d+", "X", 1, "name=X"),
+            ("foobar bar", r"(foo)\Kbar|bar", r"<\1>", 2, "foo<foo> <>"),
+            ("foo\nbar\nbar", r"(foo)\n\Kbar|bar", r"<\1>", 2, "foo\n<foo>\n<>"),
+            ("foo bar\nfoo baz", "^|foo", "X", 4, "XX bar\nXX baz"),
+            ("foo bar\nfoo baz", "(?=foo)|foo", "X", 4, "XX bar\nXX baz"),
+            ("a abb c", ".*?", "-", 15, "-" * 15),
+            ("aab", "a*", "-", 3, "--b-"),
+        ):
+            for one in (0, times):
+                got = replaced(text, find, becomes, one=one)
+                assert got == want, (find, becomes, one, got, want)
+        # A match that Enter chose, that the caret came to by itself, and one found backwards.
+        for keys in ([], [(SHIFT, "Return"), ("Return",)], [("Return",)] * 2):
+            fill("name=123 x=7", r"(\w+)=\K\d+|\d+", r"\1")
+            v.key(SHIFT, "Tab")
+            for chord in keys:
+                v.key(*chord)
+            sleep(0.1)
+            v.key("Tab")
+            v.key("Return")
+            sleep(0.1)
+            v.key("Escape")
+            assert app.clipboard().decode() == "name=name x=7", keys
+        fill("name=123 x=7", r"(\w+)=\K\d+|\d+", r"\1")
+        v.key("Escape")
+        v.key(CTRL, "End")
+        v.key(SHIFT, "Left")  # Selected by hand.
+        v.key(CTRL, "h")
+        sleep(0.2)
+        # Alt+Enter says what it leaves out.
+        for text, find, says in (("foo bar\nfoo baz", "^|foo", "message 2 selections · 2 empty matches left out"),
+                                 ("foo bar", "^", "message Nothing to select: 1 empty match left out."), ("foo bar", "foo", "message 1 selection\n")):
+            fill(text, find)
+            v.key(ALT, "Return")
+            app.wait(says)
+        # A pattern that gets stuck on the way selects nothing, and not only what came before.
+        for letters, says in ((8, "message 2 selections\n"), (180000, "message Nothing was selected: the pattern is too slow in this text.")):
+            fill("123\n" + "a" * letters + "\n456", "(a|b)*[0-9]+")
+            v.key(ALT, "Return")
+            app.wait(says, 15)
         # Enter visits an empty match and the one that starts there.
         fill("foo bar\nfoo baz", "^|foo")
         app.wait("find 1 of 4 matches")
@@ -1400,7 +1444,7 @@ def marks_beside(v, lines):
 
 
 def changes(v, home):
-    """Added, modified and removed lines are marked against git's index, or the disk for a file git does not know."""
+    """Added, modified and removed lines are marked against git's index, or for a file git does not know as it was opened."""
     configure(home)
     proj = home / "proj"
     proj.mkdir()
@@ -1437,7 +1481,7 @@ def changes(v, home):
         app.save()
         app.wait("changes a.txt against=git added=0 modified=0 removed=0")
         shown("." * 12)
-        # Not in git: compared with the disk.
+        # Not in git: compared with the file as it was opened, also after saving.
         v.click(100, 41 + 22 * 2)
         display.wait_window(v, "new.txt")
         v.click(500, 300)
@@ -1446,12 +1490,20 @@ def changes(v, home):
         type_text(v, "x")
         shown("~..")
         app.save()
-        shown("...")
-        type_text(v, "y")
+        app.wait("changes new.txt against=opened added=0 modified=1 removed=0")
         shown("~..")
-        v.key(CTRL, "z")
+        v.key(CTRL, "End")
+        type_text(v, "three\n")
+        shown("~.+.")
+        app.save()
+        sleep(0.5)
+        shown("~.+.")
+        for _ in range(3):  # Back to the text as it was opened.
+            v.key(CTRL, "z")
         shown("...")
+        app.save()
         # The setting turns them off, at once.
+        v.key(CTRL, "Home")
         type_text(v, "y")
         shown("~..")
         (home / ".config/stc/settings-user.ini").write_text("[editor]\nmini_diff=false\n")

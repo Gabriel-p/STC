@@ -1548,33 +1548,51 @@ void Window::start_inverse_watch() {
             event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT)
             return;
         if (w->inverse_timer) return;
-        // A moment for the writer to finish its line.
-        w->inverse_timer = g_timeout_add(40, [](gpointer data) -> gboolean {
-            auto *win = static_cast<Window *>(data);
-            win->inverse_timer = 0;
-            win->inverse_requests();
-            return G_SOURCE_REMOVE;
-        }, w);
+        w->wait_for_inverse();
     }), this);
     if (is_file(path)) inverse_requests();
 }
 
+// A moment for the writer to finish its line.
+void Window::wait_for_inverse() {
+    inverse_timer = g_timeout_add(40, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        w->inverse_timer = 0;
+        w->inverse_requests();
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
 void Window::inverse_requests() {
     const fs::path path = inverse_file();
-    const fs::path taken = path.string() + ".reading-" + std::to_string(getpid());
+    const fs::path taken = path.string() + ".reading-" + std::to_string(getpid()) + "-" + std::to_string(inverse_count++);
     std::error_code ec;
     fs::rename(path, taken, ec);
-    if (ec) return;
-    auto text = read_disk(taken);
-    fs::remove(taken, ec);
-    if (!text) return;
+    if (!ec) inverse_reads.push_back({taken, {}, 0});
+    // The viewer may have opened the file and not written yet: its text comes
+    // into the file that was taken, so that one stays until a line is complete,
+    // or nothing more was added to it, or for two seconds.
+    std::vector<std::string> complete;
+    std::erase_if(inverse_reads, [&](InverseRead &read) {
+        auto text = read_disk(read.file);
+        const bool whole = !text || text->ends_with('\n') || (!text->empty() && *text == read.seen) || ++read.looks > 50;
+        if (whole) fs::remove(read.file, ec);
+        if (whole && text) complete.push_back(std::move(*text));
+        else if (text) read.seen = std::move(*text);
+        return whole;
+    });
+    if (!inverse_reads.empty() && !inverse_timer) wait_for_inverse();
+    for (const std::string &text : complete) inverse_request(text);
+}
+
+void Window::inverse_request(const std::string &text) {
     // The last complete request wins; earlier ones were passed by.
     std::string last;
     size_t pos = 0;
-    while (pos < text->size()) {
-        size_t end = text->find('\n', pos);
-        if (end == std::string::npos) end = text->size();
-        std::string line = text->substr(pos, end - pos);
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(pos, end - pos);
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (!line.empty()) last = line;
         pos = end + 1;

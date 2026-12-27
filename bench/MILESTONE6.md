@@ -859,3 +859,23 @@ With 20,000 matches, "Find All" took 1.3 s and the next key 4.8 s with 0.8.9. Th
 The results below are of the build `aa1897124bbb`. The 28 suites and the Wayland tests passed at the first try. Of 32 tests with AddressSanitizer, 30 passed. `many_carets` waited there for a count that the slower build does not finish, and passed three times once it no longer did. `low_replace` cannot run there, since AddressSanitizer ends a program that asks for more memory than it can have; it passes with the normal build.
 
 Speed against 0.8.9, in alternating runs: the first frame of a small file came 0.1 ms later and its first typed letter 0.9 ms later, in the median of 20 pairs. In 60 further starts of each the median was 137.8 ms against 139.1. Typing had 95th percentiles of 17.9 ms in Python for both builds, or 18.0, and of 17.8 ms in LaTeX for both, or 17.7. Switching tabs had medians of 14.8 ms twice against 14.5 and 15.2. No slowdown was found.
+
+## 0.9.1 Two more outside reviews
+
+Six findings, all reproduced on 0.9.0 `aa1897124bbb`. Two were new in that version: "Select All Matches" ended STC without memory, and a save during which something was typed blamed Ruff and left blanks at line ends. `queued_saves`, `asked_in_save` and `low_find_all` in `tests/safety.py`, `counted` in `tests/window.py`, `history_labels` in `tests/changes.py` and `format_on_save` in `tests/python.py` fail with 0.9.0 and pass now.
+
+The first finding needs no Ruff: in a plain text file of 84 to 98 MiB, a letter typed after the second Ctrl+S was saved too. The question about a file that changed on the disk had the same defect, which the review did not name.
+
+A third review examined the build that came out of this, `280956bd1ad2`. Its four findings were reproduced too: closing a tab dropped the save that waited for Ruff, "Select All Matches" stopped at a slow place without a word, Undo jumped over the queued save, and Save As was lost on Quit or opened over the question of Close. The last half of that one was new in `280956bd1ad2`, the rest is in 0.9.0. `closing_in_save` and `queued_saves` in `tests/safety.py` and `counted` in `tests/window.py` fail with that build and pass now.
+
+Two failures that the review had left open were explained. A jump from the PDF was lost when its file was opened more than 40 ms before it was written: 0 of 6 arrived at 60 and 200 ms. STC now waits for a complete line, which `tests/latex.py` covers. The screenshot test looked before the spelling marks were there; with AddressSanitizer under load it failed three of five times, and passes five of five now.
+
+A key with many carets takes 0.36 s at 5,000, 1.3 s at 10,000 and 4.8 s at 20,000, also with `STC_PLAIN=1`. This has not been changed.
+
+The build with these corrections is `0912ef2b0ccf`. All 28 suites, the Wayland tests, the unit checks and 35 tests with AddressSanitizer passed at the first try, without a report. `low_replace`, `low_find_all` and `low_memory` limit the memory and were run with the normal build only. In 100 pairs of starts against 0.9.0 the first frame came 2.6 ms later in the first 20 and 0.7 ms earlier in the other 80.
+
+After that the marks of changed lines were made to last through saves in files that git does not know. They are compared with the text as it was opened, which the worker of the first save reads before it writes. `as_opened` in `tests/changes.py` and `changes` in `tests/window.py` fail with `0912ef2b0ccf` and pass now.
+
+The final build is `9d7564cdf48f`. Of the 28 suites 27 passed at the first try. `projects` could not open its private X server, before STC was started, and passed three times afterwards. The Wayland tests, the unit checks and 39 tests with AddressSanitizer passed at the first try, without a report.
+
+Speed against 0.9.0 `aa1897124bbb`, in alternating runs. The first frame came 1.1 ms earlier in the median of 20 pairs. In 60 more starts of each the median was 137.5 ms against 138.1. Typing had 95th percentiles of 18.1 and 18.0 ms in Python against 18.0 and 18.0, and of 17.8 and 17.8 ms in LaTeX against 17.8 and 17.9. Switching tabs had medians of 15.0 and 14.4 ms against 15.2 and 14.8. No slowdown was found.

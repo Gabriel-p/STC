@@ -254,7 +254,107 @@ def history_full(v, home):
     print("history_full: a version that is not kept is said")
 
 
-TESTS = [inline, reverting, blaming, history, history_full]
+def history_labels(v, home):
+    """Which version is the one of now is told for large files and for those with a byte order mark; what cannot be read is said."""
+    configure(home)
+    row = "one two three four\n"
+    cases = (("big.txt", row.encode() * 115000, ["as it is now", "2,2 MB"]),
+             ("bom.txt", b"\xef\xbb\xbfone\ntwo\n", ["as it is now", "since then +1 −1 lines"]),
+             ("wide.txt", "\ufeffone\ntwo\n".encode("utf-16-le"), ["as it is now", "since then +1 −1 lines"]),
+             ("plain.txt", b"one\ntwo\n", ["as it is now", "since then +1 −1 lines"]))
+    for name, data, want in cases:
+        f = home / name
+        f.write_bytes(data)
+        with start(v, home, [f], name, fresh=True) as app:
+            sleep(0.3)
+            type_text(v, "x")
+            app.save()
+            app.wait(f"history kept {name}")
+            command(v, "file local history")
+            app.wait("history listed 2\n")
+            got = [line.split(" · ")[0] for line in re.findall(r"^version (.*)", app.text(), re.M)]
+            assert [g.replace("2.2", "2,2").replace("\xa0", " ") for g in got] == want, (name, got)
+    f = home / "closed.txt"
+    f.write_text("original\n")
+    with start(v, home, [f], "closed.txt", fresh=True) as app:
+        sleep(0.3)
+        f.chmod(0o200)
+        type_text(v, "x")
+        app.save()
+        app.wait("message closed.txt is saved, but the local history lacks the text from before: permission denied.")
+        app.wait("history kept closed.txt")
+        f.chmod(0o600)
+        assert f.read_text() == "xoriginal\n"
+    print("history_labels: large files, byte order marks, and an original that cannot be read")
+
+
+def as_opened(v, home):
+    """A file git does not know keeps its marks through saves, until it is opened or read again."""
+    f, new = home / "plain.txt", home / "new.txt"
+    f.write_text(OLD)
+    configure(home)
+
+    def last(app, name="plain.txt"):
+        return (re.findall(rf"^changes {name} against=(.*) us=", app.text(), re.M) or [""])[-1]
+
+    def becomes(app, want, name="plain.txt"):
+        wait_for(lambda: last(app, name) == want, lambda: f"{last(app, name)!r}, not {want!r}: {app.text()[-1500:]}")
+
+    with start(v, home, [f], "plain.txt", fresh=True) as app:
+        # Saved before the first comparison may have been made.
+        v.key("x")
+        app.wait("edit us=")
+        app.save()
+        becomes(app, "opened added=0 modified=1 removed=0")
+        goto(v, 3)
+        type_text(v, "y")
+        app.save()
+        sleep(0.8)
+        becomes(app, "opened added=0 modified=2 removed=0")
+        assert f.read_text() == "xone\ntwo\nythree\nfour\nfive\nsix\nseven\n"
+        # The old text and Revert Change are of the opened version too.
+        command(v, "changes show or hide")
+        shows(app, "3:-1+1")
+        command(v, "changes revert")
+        app.wait("message The change was undone")
+        app.save()
+        sleep(0.8)
+        assert f.read_text() == "x" + OLD
+        becomes(app, "opened added=0 modified=1 removed=0")
+        # Read again from the disk, with what another program wrote, it starts anew.
+        sleep(0.1)
+        f.write_text("zero\n" + OLD)
+        command(v, "file revert")
+        app.wait("message Reloaded plain.txt")
+        becomes(app, "disk added=0 modified=0 removed=0")
+        goto(v, 1)
+        type_text(v, "z")
+        app.save()
+        becomes(app, "opened added=0 modified=1 removed=0")
+        # Closed and opened again.
+        v.key(CTRL, "w")
+        sleep(0.3)
+        sp.run([app.process.args[0], f], env=v.env, cwd=home, timeout=10, check=True)
+        becomes(app, "disk added=0 modified=0 removed=0")
+        # A new file has nothing to compare with before its first save.
+        sp.run([app.process.args[0], new], env=v.env, cwd=home, timeout=10, check=True)
+        app.wait("message new.txt is a new file")
+        type_text(v, "a\nb\n")
+        app.save()
+        becomes(app, "disk added=0 modified=0 removed=0", "new.txt")
+        type_text(v, "c\n")
+        app.save()
+        becomes(app, "opened added=1 modified=0 removed=0", "new.txt")
+        # Once git knows it, git's version counts.
+        git(home, "init", "-q")
+        git(home, "add", "new.txt")
+        type_text(v, "d\n")
+        app.save()
+        becomes(app, "git added=1 modified=0 removed=0", "new.txt")
+    print("as_opened: marks last through saves until the file is opened again")
+
+
+TESTS = [as_opened, inline, reverting, blaming, history, history_full, history_labels]
 
 
 def run():

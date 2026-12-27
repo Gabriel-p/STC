@@ -969,6 +969,12 @@ void test_history(const fs::path &dir) {
     ::chmod(closed.c_str(), 0700);
     CHECK(history::keep_first(closed, saved) && history::keep_first(closed, saved) && history::keep_first(closed, dir / "none.txt"));
     CHECK(history::list(closed, saved).size() == 1);
+    // Nor is one that is there and cannot be read taken for a new one.
+    const fs::path unread = dir / "unread.txt";
+    std::ofstream(unread) << "text";
+    ::chmod(unread.c_str(), 0200);
+    if (::access(unread.c_str(), R_OK)) CHECK(!history::keep_first(closed, unread) && errno == EACCES);
+    ::chmod(unread.c_str(), 0600);
 }
 
 void test_ghost() {
@@ -2410,6 +2416,15 @@ void test_find_ascii() {
 }
 
 void test_encodings() {
+    auto tidied = [](std::string text, bool trim, const char *last) {
+        const std::string before = text;
+        const bool changed = tidy(text, trim, last);
+        CHECK(changed == (text != before));
+        return text;
+    };
+    CHECK(tidied("a \t\n  b\r\n \t\r\n\t\rc  ", true, "\n") == "a\n  b\r\n\r\n\rc\n");
+    CHECK(tidied("a \nb ", false, "\r\n") == "a \nb \r\n" && tidied("a \nb ", true, "") == "a\nb");
+    CHECK(tidied("", true, "\n").empty() && tidied("  ", true, "\n").empty() && tidied("a\n", true, "\n") == "a\n" && tidied("a\r", true, "\n") == "a\r");
     auto decode = [](std::string data) {
         const auto charset = to_utf8(data);
         return std::pair{charset ? *charset : "binary", data};

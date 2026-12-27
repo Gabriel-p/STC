@@ -277,6 +277,12 @@ Finder::Result Finder::last(std::string_view text, size_t to, const Limits &limi
     return Result::None;
 }
 
+bool Replacement::uses_groups() const {
+    for (const Part &part : parts)
+        if (part.group > 0) return true;
+    return false;
+}
+
 std::string Finder::expand(std::string_view text, const Replacement &replacement) const {
     using Case = Replacement::Case;
     auto change = [](std::string_view what, Case to) {

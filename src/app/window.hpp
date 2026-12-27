@@ -85,7 +85,17 @@ struct Buffer {
     Indentation indent;
     Language lang = Language::Plain;
     Stamp disk;           // Disk version the text is based on.
-    bool dirty = false, saving = false, save_again = false, conflict = false;
+    bool dirty = false, saving = false, conflict = false;
+    // Text that a save writes though it may no longer be the one in the editor.
+    struct Saved {
+        std::string text;
+        size_t revision = 0;
+        int at = -1;  // Its step of the undo history, or -1 once that is gone.
+    };
+    size_t saving_revision = 0;   // Of the text that the running save writes.
+    std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
+    bool queued_as = false;       // And Save As.
+    bool close_after = false;     // Close Tab during a save: asked again when it has ended.
     bool reloading = false;    // Its text is being read again from the disk.
     bool highlighted = false;  // The find bar has marked matches in it.
     size_t revision = 0;
@@ -95,6 +105,10 @@ struct Buffer {
     // Lines of the version its change marks compare with, or null (changes.cpp).
     std::shared_ptr<const std::vector<uint64_t>> base;
     bool base_stale = true, diff_busy = false;
+    bool base_git = false;  // They are from git's index.
+    // For a file git does not know, its text before the first save since it was
+    // opened, so that saving leaves the marks. Null while the disk has it.
+    std::shared_ptr<const std::string> opened;
     gint64 changes_after = 0;  // When a large text just shown may be compared.
     size_t diffed = SIZE_MAX;  // The revision marked.
     // Changes whose old text is shown between the lines, by their first line in
@@ -139,8 +153,9 @@ struct Buffer {
     uint64_t gen = 0;     // 0: nothing on disk.
     bool need_base = false;
     std::string unkept;   // Why the last try to keep its text failed.
-    // While a save runs Scintilla's save point is where its text was taken,
-    // and this says where it was before, or -1.
+    // The undo step whose text a running save writes, and the one that is on
+    // the disk, or -1 for none. Scintilla's save point is at the last step asked
+    // for meanwhile, so that what is typed next is a step of its own.
     struct SaveMark {
         int before = -1, at = 0;
     };
@@ -381,7 +396,7 @@ struct Window {
     void update_tab(Group &g, int index);
     void update_tabs(Buffer *b);
     void scroll_to_tab(Group &g);
-    void close_tab(Group &g, int index);
+    bool close_tab(Group &g, int index);  // False if it stays for good.
     void drop_tab(Group &g, int index);
     void move_tab(int from_group, int index, int to_group);
     // Dragging tabs between and within panes (tabdrag.cpp).
@@ -469,8 +484,10 @@ struct Window {
     void watch_themes();
     void themes_changed();
     void set_dirty(Buffer *b, bool dirty);
+    static void put_save_point(const Buffer *b, const Editor &e);
     void mark_save(Buffer *b, Editor &e);
     void end_save_mark(Buffer *b, bool saved);
+    void note_step(Buffer *b, const Editor &e, int kind);
     bool journal_works() const { return journal && journal->ok(); }
     template <typename F> void with_doc(Buffer *b, F &&f) {
         if (Group *g = group_showing(b)) {
@@ -549,9 +566,14 @@ struct Window {
     void set_language(Buffer *b, Language lang);
     void forget(Buffer *b);
     void save(const BufferPtr &b, bool as = false);
-    // text: save these bytes (a snapshot of an earlier revision) instead of the current text.
-    void start_save(const BufferPtr &b, fs::path target, bool overwrite, bool break_links,
-                    const std::string *text = nullptr);
+    // from: the text of an earlier moment, which is taken, instead of the current one.
+    void start_save(const BufferPtr &b, fs::path target, bool overwrite, Buffer::Saved *from = nullptr);
+    struct SaveRun;
+    void run_save(const std::shared_ptr<SaveRun> &run);
+    void save_finished(const std::shared_ptr<SaveRun> &run);
+    void save_queued(const BufferPtr &b);
+    void after_saving(const BufferPtr &b);  // What waited for it: Save As, Close Tab, and Quit.
+    guint after_saving_timer = 0;           // For what waits until a dialog is closed.
     void save_all();
     void revert(const BufferPtr &b);
     void compare_with_disk(const BufferPtr &b);
@@ -701,7 +723,18 @@ struct Window {
     void show_find(bool replace);
     void hide_find();
     int search_flags();
-    bool find_step(bool forward, bool from_selection_start = false);
+    enum class After { Any, Empty, Match };  // What Replace just did where the caret is.
+    bool find_step(bool forward, bool from_selection_start = false, After after = After::Any);
+    // The match that the find bar selected, and how to find it once more: from
+    // its place alone a pattern may match the same letters in another way.
+    struct FoundMatch {
+        uint64_t serial = 0;
+        size_t revision = 0;
+        std::string pattern;
+        int flags = 0;
+        sptr_t origin = 0, limit = 0, from = -1, to = -1;
+        bool after_empty = false;
+    } found_match;
     void find_incremental();
     void highlight_matches();
     void clear_highlights(Group &g);
@@ -1252,6 +1285,15 @@ struct Window {
     size_t build_cursor = 0;
     bool step_build = false;  // "Next result" steps through build problems instead of Find Results.
     GFileMonitor *inverse_monitor = nullptr;
+    struct InverseRead {
+        fs::path file;
+        std::string seen;
+        int looks = 0;
+    };
+    std::vector<InverseRead> inverse_reads;  // Taken, and perhaps not written to the end.
+    unsigned inverse_count = 0;
+    void inverse_request(const std::string &text);
+    void wait_for_inverse();
     gint64 last_typed_us = 0;
     gint64 last_key_us = 0;  // Any key press in the window.
     bool dead_key = false;   // The last one was an accent waiting for its letter.

@@ -284,8 +284,14 @@ def run():
                 v.key(CTRL, "End")
                 sleep(0.2)
                 v.key(CTRL, "Home")
-                sleep(0.3)
-                shots[cache] = v.pixels((241, 0, 559, 600))  # Not the processor and memory monitor.
+                # Spelling and the scroll bars settle later on a busy computer.
+                wait_for(lambda: "misspelled shown" in log.read_text(), "no spelling", 20)
+                same = 0
+                while same < 3:
+                    before = shots.get(cache)
+                    sleep(0.2)
+                    shots[cache] = v.pixels((241, 0, 559, 600))  # Not the processor and memory monitor.
+                    same = same + 1 if before == shots[cache] else 0
         v.env.pop("STC_NO_SHAPED_CACHE", None)
         differing = sum(a != b for a, b in zip(shots[False], shots[True]))
         assert differing == 0, f"shaped text cache changed {differing} bytes"

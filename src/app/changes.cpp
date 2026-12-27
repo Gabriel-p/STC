@@ -1,6 +1,6 @@
 // Marks beside the line numbers for lines that were added, modified or
 // removed, as Sublime's mini diff shows them: compared with the version in
-// git's index, or with the file on disk when git does not know it.
+// git's index, or with the file as it was opened when git does not know it.
 #include "app/changes.hpp"
 #include "app/window.hpp"
 #include "io/encoding.hpp"
@@ -37,7 +37,17 @@ std::vector<std::pair<sptr_t, int>> marks_for(const std::vector<Hunk> &hunks, si
 }
 }  // namespace
 
-ChangeBase read_change_base(const fs::path &path) {
+std::shared_ptr<const std::string> read_opened(const fs::path &path) {
+    std::error_code ec;
+    std::ifstream in(path, std::ios::binary);
+    if (!in || fs::file_size(path, ec) > kMostBytes || ec) return nullptr;
+    std::string text(std::istreambuf_iterator<char>(in), {});
+    if (!to_utf8(text)) return nullptr;
+    if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
+    return std::make_shared<const std::string>(std::move(text));
+}
+
+ChangeBase read_change_base(const fs::path &path, const std::shared_ptr<const std::string> &opened) {
     ChangeBase base;
     std::error_code ec;
     const fs::path file = fs::canonical(path, ec);  // git keeps a link as its target's name.
@@ -50,10 +60,13 @@ ChangeBase read_change_base(const fs::path &path) {
         base.git = base.found = error.empty() && !text.starts_with("version https://git-lfs");
     }
     if (!base.found) {
-        std::ifstream in(file, std::ios::binary);
-        if (!in || fs::file_size(file, ec) > kMostBytes) return base;
-        text.assign(std::istreambuf_iterator<char>(in), {});
+        const auto before = opened ? opened : read_opened(file);
+        if (!before) return base;
         base.found = true;
+        base.opened = opened != nullptr;
+        base.text = *before;
+        base.lines = line_hashes(base.text);
+        return base;
     }
     if (text.size() > kMostBytes) return {};
     if (!to_utf8(text)) return {};
@@ -116,8 +129,8 @@ void Window::update_changes(Buffer *b) {
         size_t added = 0, modified = 0, removed = 0;  // Lines, lines and places.
     };
     auto result = std::make_shared<Result>();
-    background([result, text, read, path = b->path, base = b->base] {
-        if (read) result->base = read_change_base(path);
+    background([result, text, read, path = b->path, base = b->base, opened = b->opened] {
+        if (read) result->base = read_change_base(path, opened);
         const std::vector<uint64_t> *before = read ? (result->base.found ? &result->base.lines : nullptr) : base.get();
         if (!before || text->size() > kMostBytes) return;
         const auto lines = line_hashes(*text);
@@ -133,6 +146,7 @@ void Window::update_changes(Buffer *b) {
         if (read) {
             if (result->base.found) b->base = std::make_shared<std::vector<uint64_t>>(std::move(result->base.lines));
             else b->base.reset();
+            b->base_git = result->base.git;
             // Shown changes are of the version before: they are looked up anew.
             if (!b->open_hunks.empty() && b->base_text && *b->base_text != result->base.text) hide_inline_diffs(b);
         }
@@ -142,7 +156,7 @@ void Window::update_changes(Buffer *b) {
         const bool drawn = settings.mini_diff && shows_changes(b) && draw_changes(b, result->marks);
         if (trace && (drawn || read))
             std::fprintf(stderr, "changes %s against=%s added=%zu modified=%zu removed=%zu us=%ld\n", b->name().c_str(),
-                         !read ? "same" : !b->base ? "none" : result->base.git ? "git" : "disk", result->added,
+                         !read ? "same" : !b->base ? "none" : result->base.git ? "git" : result->base.opened ? "opened" : "disk", result->added,
                          result->modified, result->removed, long(g_get_monotonic_time() - began));
         if (b->base_stale) schedule_changes(false);
     });

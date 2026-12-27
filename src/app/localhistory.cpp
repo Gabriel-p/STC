@@ -55,12 +55,15 @@ bool Window::keeps_history(const Buffer *b) const { return settings.local_histor
 void Window::keep_version(const fs::path &path, std::shared_ptr<const std::string> text, int trouble) {
     if (!keeper) keeper = std::make_unique<Serial>();
     const bool prune = !std::exchange(history_pruned, true);
-    auto reason = std::make_shared<int>(trouble);
+    auto reason = std::make_shared<int>(0);
     keeper->post([root = history_folder(), path, text = std::move(text), limits = limits_of(settings), prune, reason, now = g_get_real_time() / 1000] {
         if (!history::add(root, path, *text, now, limits)) *reason = errno ? errno : EIO;
         if (prune) history::prune(root, now, limits);
-    }, [this, path, reason] {
+    }, [this, path, reason, trouble] {
         if (closed) return;
+        // Only the first save of a file has that.
+        if (trouble && !*reason)
+            message(path.filename().string() + " is saved, but the local history lacks the text from before: " + describe_errno(trouble) + ".");
         if (!*reason) {
             history_fails = false;
             if (trace) std::fprintf(stderr, "history kept %s\n", path.filename().c_str());
@@ -76,6 +79,7 @@ void Window::show_local_history() {
     struct Row {
         history::Version version;
         size_t added = 0, removed = 0;
+        bool same = false, compared = false;
     };
     struct Work {
         std::string text;
@@ -85,13 +89,23 @@ void Window::show_local_history() {
     with_doc(b, [&](Editor &e) { work->text = e.text(); });
     if (keeper) keeper->drain();
     background([work, root = history_folder(), path = b->path] {
-        const auto now = line_hashes(work->text);
+        // The copies have the byte order mark, which the editor leaves out.
+        static constexpr std::string_view mark = "\xef\xbb\xbf";
+        const std::string_view text = work->text;
+        const uint64_t plain = fnv1a(text), marked = fnv1a(text, fnv1a(mark));
+        const bool small = text.size() < (2u << 20);
+        const auto now = small ? line_hashes(text) : std::vector<uint64_t>();
         std::string old;
         for (history::Version &v : history::list(root, path)) {
             Row row{std::move(v)};
             // How far it is from the text now. Enough of them for a list on a screen.
-            if (work->rows.size() < 50 && work->text.size() < (2u << 20) && history::read(row.version, old))
-                for (const Hunk &h : diff_lines(line_hashes(old), now)) row.added += h.new_count, row.removed += h.old_count;
+            const history::Version &had = row.version;
+            row.same = (had.size == text.size() && had.hash == plain) || (had.size == text.size() + mark.size() && had.hash == marked);
+            if (!row.same && small && had.size < (4u << 20) && work->rows.size() < 50 && history::read(had, old)) {
+                const std::string_view was = std::string_view(old).starts_with(mark) ? std::string_view(old).substr(mark.size()) : old;
+                for (const Hunk &h : diff_lines(line_hashes(was), now)) row.added += h.new_count, row.removed += h.old_count;
+                row.compared = true;
+            }
             work->rows.push_back(std::move(row));
         }
     }, [this, work, serial = b->serial, name = b->name()] {
@@ -103,7 +117,9 @@ void Window::show_local_history() {
             const std::string when = when_text(r.version.when_ms);
             std::string hint = size_text(r.version.size);
             if (r.added || r.removed) hint = "since then +" + std::to_string(r.added) + " −" + std::to_string(r.removed) + " lines · " + hint;
-            else if (palette_items.size() < 50) hint = "as it is now · " + hint;
+            else if (r.same) hint = "as it is now · " + hint;
+            else if (r.compared) hint = "other line ends since then · " + hint;  // They count for nothing above.
+            if (trace) std::fprintf(stderr, "version %s\n", hint.c_str());
             palette_items.push_back({when, hint, [this, serial, file = r.version.file, when] {
                 palette_items.clear();
                 palette_items.push_back({"Open Beside", "the version of " + when + ", to look at and copy from", [this, serial, file, when] { show_version(serial, file, when, false); }});

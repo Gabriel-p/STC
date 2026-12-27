@@ -64,9 +64,9 @@ void Window::with_hunks(Buffer *b, std::function<void(Editor &, const std::strin
     auto work = std::make_shared<Work>();
     with_doc(b, [&](Editor &e) { work->text = e.text(); });
     if (!b->base_stale) work->old = b->base_text;
-    background([work, path = b->path] {
+    background([work, path = b->path, opened = b->opened] {
         if (!work->old) {
-            work->base = read_change_base(path);
+            work->base = read_change_base(path, opened);
             if (!work->base.found) return;
             work->old = std::make_shared<std::string>(std::move(work->base.text));
         }

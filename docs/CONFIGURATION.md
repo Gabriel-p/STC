@@ -115,7 +115,7 @@ font_size=13
 | `fallback_encoding` | `Windows-1252` | How to read files that are neither UTF-8 nor UTF-16 with a byte order mark: any name that `iconv -l` lists, such as `ISO-8859-2` or `Windows-1251`. They are saved the same way. |
 | `hot_exit` | `true` | Keep unsaved buffers when the window closes, without asking. With `false`, closing asks what to do with unsaved buffers. |
 | `remember_session` | `true` | Reopen the previous tabs and layout at startup. [Projects](GUIDE.md#projects) always do. |
-| `mini_diff` | `true` | Mark changed lines left of the line numbers: green for added, orange for modified, a red wedge where lines were removed. In a git repository they are compared with git's index, so `git add` or a commit clears them; any other file is compared with its saved version. |
+| `mini_diff` | `true` | Mark changed lines left of the line numbers: green for added, orange for modified, a red wedge where lines were removed. In a git repository they are compared with git's index, so `git add` or a commit clears them; any other file is compared with its text as you opened it, so they stay after saving until you open it again. |
 | **[files]** | | |
 | `exclude_patterns` | empty | More paths to hide from the side bar, Go to File and Find in Files. `.gitignore` syntax, separated by semicolons. |
 | `binary_patterns` | empty | More paths to show in the side bar but skip in Go to File and Find in Files. |

@@ -282,6 +282,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         if (w->util_buffer && n->nmhdr.code == SCN_MODIFIED &&
             (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT))) {
             ++w->util_buffer->revision;
+            w->note_step(w->util_buffer, w->util, n->modificationType);
             w->schedule_spell(400);
             w->shift_places(w->util_buffer, n);
             if (w->util_buffer->workspace) w->lsp_record(w->util_buffer, w->util, n);
@@ -615,7 +616,7 @@ void Window::stop_timers() {
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
-                          &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer})
+                          &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer, &after_saving_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -627,6 +628,10 @@ Window::~Window() {
     stop_timers();
     copilot.reset();
     latex_roots.clear();  // Stops running builds.
+    for (const auto &read : inverse_reads) {
+        std::error_code ec;
+        fs::remove(read.file, ec);
+    }
     if (inverse_monitor) {
         g_file_monitor_cancel(inverse_monitor);
         g_object_unref(std::exchange(inverse_monitor, nullptr));
@@ -1394,21 +1399,31 @@ void Window::scroll_to_tab(Group &g) {
     }, groups[g.index].get(), nullptr);
 }
 
-void Window::close_tab(Group &g, int index) {
-    if (index < 0 || index >= static_cast<int>(g.tabs.size())) return;
+bool Window::close_tab(Group &g, int index) {
+    if (index < 0 || index >= static_cast<int>(g.tabs.size())) return false;
     BufferPtr b = g.tabs[index].buf;
     // The two files of the settings close with their window, which asks.
-    if (kind == WindowKind::Settings && (b->path == settings_path() || b->path == defaults_path())) return request_quit(false);
+    if (kind == WindowKind::Settings && (b->path == settings_path() || b->path == defaults_path())) {
+        request_quit(false);
+        return false;
+    }
     int views = 0;
     for (auto &other : groups)
         for (auto &t : other->tabs) views += t.buf == b;
+    // First what was asked for before: the tab would take the text with it, and
+    // whether the save works decides if there is anything to ask.
+    if (views == 1 && (b->saving || b->queued_as)) {
+        b->close_after = true;
+        message(b->name() + " closes once it is saved.");
+        return true;
+    }
     if (views == 1 && b->dirty) {
         if (!b->ready) {
             select(g, index);
             message("Review the recovered text in " + b->name() + " before closing it.");
-            return;
+            return false;
         }
-        if (!confirm_close(b)) return;
+        if (!confirm_close(b)) return false;
     }
     if (views == 1 && !b->path.empty() && b->label.empty()) {
         std::erase(closed_files, b->path);
@@ -1417,14 +1432,13 @@ void Window::close_tab(Group &g, int index) {
     }
     drop_tab(g, index);
     if (views == 1) forget(b.get());
+    return true;
 }
 
 void Window::close_tabs(Group &g, int from, const std::function<bool(const Buffer &)> &which) {
     for (int i = static_cast<int>(g.tabs.size()) - 1; i >= from; --i) {
         if (!which(*g.tabs[i].buf)) continue;
-        const size_t before = g.tabs.size();
-        close_tab(g, i);
-        if (g.tabs.size() == before) return;  // Cancelled.
+        if (!close_tab(g, i)) return;  // Cancelled.
     }
 }
 
@@ -1634,20 +1648,16 @@ void Window::set_dirty(Buffer *b, bool dirty) {
     }
 }
 
-namespace {
-// Where the save point was before the save, unless the steps up to there are
-// gone: Scintilla then moved its own save point, or the text was behind it.
-int point_before(const Buffer::SaveMark &mark, Editor &e) {
-    return mark.before <= mark.at && e.send(SCI_GETUNDOSAVEPOINT) == mark.at ? mark.before : -1;
+void Window::put_save_point(const Buffer *b, const Editor &e) {
+    e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(b->queued ? b->queued->at : b->save_mark->at));
 }
-}  // namespace
 
 // The text of this moment is what a save writes. Undo and Redo may leave it
 // and come back meanwhile, and later too, so Scintilla has to know the point.
 void Window::mark_save(Buffer *b, Editor &e) {
-    const int before = b->save_mark ? point_before(*b->save_mark, e) : static_cast<int>(e.send(SCI_GETUNDOSAVEPOINT));
+    const int before = b->save_mark ? b->save_mark->before : static_cast<int>(e.send(SCI_GETUNDOSAVEPOINT));
     b->save_mark = {before, static_cast<int>(e.send(SCI_GETUNDOCURRENT))};
-    e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(b->save_mark->at));
+    put_save_point(b, e);
 }
 
 void Window::end_save_mark(Buffer *b, bool saved) {
@@ -1655,10 +1665,18 @@ void Window::end_save_mark(Buffer *b, bool saved) {
     const auto mark = *std::exchange(b->save_mark, std::nullopt);
     bool differs = false;
     with_doc(b, [&](Editor &e) {
-        if (!saved) e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(point_before(mark, e)));
+        e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(saved ? mark.at : mark.before));
         differs = e.send(SCI_GETMODIFY);
     });
     set_dirty(b, differs);
+}
+
+// An edit after Undo takes the place of the steps from there on.
+void Window::note_step(Buffer *b, const Editor &e, int kind) {
+    if (!b->save_mark || kind & (SC_PERFORMED_UNDO | SC_PERFORMED_REDO)) return;
+    const auto now = static_cast<int>(e.send(SCI_GETUNDOCURRENT));
+    for (int *step : {&b->save_mark->before, &b->save_mark->at, b->queued ? &b->queued->at : nullptr})
+        if (step && now <= *step) *step = -1;
 }
 
 void Window::notify(Group &g, View &view, SCNotification *n) {
@@ -1703,6 +1721,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (!b || group_showing(b) != &g) break;  // Record each change once.
             ++b->revision;
             ++revision;
+            note_step(b, view.edit, n->modificationType);
             shift_places(b, n);
             if (Repl *r = b->repl.get()) {
                 if (r->writing) break;

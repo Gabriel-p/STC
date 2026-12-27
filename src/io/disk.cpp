@@ -10,6 +10,7 @@
 #include <ctime>
 #include <dirent.h>
 #include <fstream>
+#include <utility>
 #include <fcntl.h>
 #include <new>
 #include <sys/file.h>
@@ -366,7 +367,7 @@ static bool rename_new(const fs::path &from, const fs::path &to) {
 }
 
 void SaveJob::write() {
-    if (!from_utf8(bytes, charset)) charset.clear();
+    if (!std::exchange(converted, true) && !from_utf8(bytes, charset)) charset.clear();
     fs::path real = target;
     struct stat st;
     if (::lstat(target.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {

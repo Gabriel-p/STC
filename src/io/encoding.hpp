@@ -29,4 +29,9 @@ void set_fallback_charset(const std::string &name);
 
 bool is_ascii(std::string_view text);
 
+// What a save does to a text if the settings ask for it: no blanks at the ends
+// of lines, and `last` (a line end, or nothing) after the last line. True if
+// that changed anything.
+bool tidy(std::string &text, bool trim, std::string_view last);
+
 }  // namespace stc
