@@ -18,6 +18,7 @@ namespace stc {
 namespace {
 constexpr size_t kLargest = 64u << 20;  // Larger files are skipped.
 constexpr size_t kShown = 300;          // Displayed bytes of a long line.
+constexpr int64_t kLongest = 10000000;   // µs to look for one match before a file is given up.
 
 enum class Reading { Whole, Gone, NotText, Large, Failed };
 
@@ -56,39 +57,16 @@ TextSearch::TextSearch(fs::path root_dir, std::vector<Source> list, SearchOption
         return;
     }
     if (options.regex || !options.case_sensitive || options.whole_word) {
-        std::string pattern = options.pattern;
-        if (!options.regex) {
-            gchar *escaped = g_regex_escape_string(options.pattern.c_str(), -1);
-            pattern = escaped;
-            g_free(escaped);
-        }
-        if (options.whole_word) pattern = "\\b(?:" + pattern + ")\\b";
-        int flags = G_REGEX_MULTILINE | G_REGEX_OPTIMIZE;
-        if (!options.case_sensitive) flags |= G_REGEX_CASELESS;
-        GError *problem = nullptr;
-        regex = g_regex_new(pattern.c_str(), static_cast<GRegexCompileFlags>(flags), G_REGEX_MATCH_NOTEMPTY, &problem);
-        if (!regex) {
-            error_ = problem ? problem->message : "Invalid pattern.";
-            g_clear_error(&problem);
-            return;
-        }
-        if (options.regex && options.replace)
-            if (std::string wrong = check_replacement(); !wrong.empty()) {
-                if (!options.find_only) {
-                    error_ = std::move(wrong);
-                    return;
-                }
-                options.replace = false;
+        pattern = std::make_unique<Pattern>(options.pattern, options.regex, options.case_sensitive, options.whole_word);
+        error_ = pattern->error();
+        if (!error_.empty()) return;
+        if (options.regex && options.replace) {
+            replacement = std::make_unique<Replacement>(options.replacement, *pattern);
+            if (!replacement->error().empty() && !options.find_only) {
+                error_ = replacement->error();
+                return;
             }
-        raw = g_regex_new(pattern.c_str(), static_cast<GRegexCompileFlags>(flags | G_REGEX_RAW),
-                          G_REGEX_MATCH_NOTEMPTY, nullptr);
-        // GLib compiles the JIT code at a regex's first match, without a lock.
-        // Match once here, before the workers share it, so they only read it.
-        for (GRegex *re : {regex, raw}) {
-            if (!re) continue;
-            GMatchInfo *info = nullptr;
-            g_regex_match_full(re, "", 0, 0, static_cast<GRegexMatchFlags>(0), &info, nullptr);
-            g_match_info_free(info);
+            options.replace = replacement->error().empty();
         }
     }
     results.resize(sources.size());
@@ -108,8 +86,6 @@ TextSearch::~TextSearch() {
     stop = true;
     for (auto &t : threads)
         if (t.joinable()) t.join();
-    if (regex) g_regex_unref(regex);
-    if (raw) g_regex_unref(raw);
 }
 
 void TextSearch::cancel() {
@@ -118,12 +94,14 @@ void TextSearch::cancel() {
 
 void TextSearch::worker() {
     lower_thread_priority();
+    std::unique_ptr<Finder> matcher;
     for (;;) {
         if (stop) return;
         const size_t i = cursor.fetch_add(1);
         if (i >= sources.size()) return;
         try {
-            search_one(i);
+            if (pattern && !matcher) matcher = std::make_unique<Finder>(*pattern);
+            search_one(i, matcher.get());
         } catch (const std::bad_alloc &) {
             results[i].reset();
             note_trouble(sources[i].path, "there is not enough memory", false);
@@ -134,14 +112,14 @@ void TextSearch::worker() {
     }
 }
 
-void TextSearch::search_one(size_t index) {
+void TextSearch::search_one(size_t index, Finder *matcher) {
     const Source &src = sources[index];
     auto file = std::make_unique<SearchFile>();
     file->path = src.path;
     bool ok;
     if (src.text) {
         file->buffer = true;
-        ok = match_text(*src.text, *file);
+        ok = match_text(*src.text, *file, matcher);
     } else {
         std::string data;
         const fs::path where = src.path.starts_with("/") ? fs::path(src.path) : root / src.path;
@@ -160,22 +138,24 @@ void TextSearch::search_one(size_t index) {
             return;
         }
         // Most files do not hold the text at all, which their bytes show soonest.
-        if (!wide && !regex && is_ascii(options.pattern) &&
+        if (!wide && !pattern && is_ascii(options.pattern) &&
             !memmem(data.data(), data.size(), options.pattern.data(), options.pattern.size()))
             return;
         if (!wide) to_utf8(data);
-        ok = match_text(data, *file);
+        ok = match_text(data, *file, matcher);
         if (ok && file->matches && options.context) add_context(strip_bom(data), *file);
     }
     if (ok && file->matches && options.context && src.text) add_context(strip_bom(*src.text), *file);
     if (ok && file->matches) results[index] = std::move(file);
 }
 
-bool TextSearch::match_text(const std::string &data, SearchFile &file) {
+bool TextSearch::match_text(const std::string &data, SearchFile &file, Finder *matcher) {
     const std::string_view text = strip_bom(data);
     const char *base = text.data();
     size_t line_no = 0, counted = 0;  // Lines before position `counted`.
-    auto add = [&](size_t start, size_t length, std::string replacement) {
+    // The line of the last match. The next one is often in it, and a line may be the whole file.
+    const char *line_start = nullptr, *line_stop = nullptr;
+    auto add = [&](size_t start, size_t length, std::string becomes) {
         if (found.fetch_add(1) >= options.max_matches) {
             limit_hit = true;
             stop = true;
@@ -186,10 +166,13 @@ bool TextSearch::match_text(const std::string &data, SearchFile &file) {
              (p = static_cast<const char *>(std::memchr(p, '\n', end - p))); ++p)
             ++line_no;
         counted = start;
-        const char *line_start = base + start;
-        while (line_start > base && line_start[-1] != '\n') --line_start;
-        const char *line_end = static_cast<const char *>(std::memchr(base + start, '\n', text.size() - start));
-        if (!line_end) line_end = base + text.size();
+        if (!line_start || base + start > line_stop) {
+            line_start = base + start;
+            while (line_start > base && line_start[-1] != '\n') --line_start;
+            line_stop = static_cast<const char *>(std::memchr(base + start, '\n', text.size() - start));
+            if (!line_stop) line_stop = base + text.size();
+        }
+        const char *line_end = line_stop;
         if (line_end > line_start && line_end[-1] == '\r') --line_end;
         const uint32_t column = static_cast<uint32_t>(base + start - line_start);
         if (file.lines.empty() || file.lines.back().line != line_no) {
@@ -211,12 +194,12 @@ bool TextSearch::match_text(const std::string &data, SearchFile &file) {
         m.column = column;
         m.length = static_cast<uint32_t>(length);
         m.text.assign(base + start, length);
-        m.replacement = std::move(replacement);
+        m.replacement = std::move(becomes);
         file.lines.back().matches.push_back(std::move(m));
         ++file.matches;
         return true;
     };
-    if (!regex) {
+    if (!matcher) {
         const std::string &needle = options.pattern;
         size_t pos = 0;
         while (pos + needle.size() <= text.size()) {
@@ -229,61 +212,20 @@ bool TextSearch::match_text(const std::string &data, SearchFile &file) {
         }
         return true;
     }
-    GRegex *re = g_utf8_validate(base, text.size(), nullptr) ? regex : raw;
-    if (!re) {
-        note_trouble(file.path, "it is not UTF-8, which the pattern needs", false);
-        return true;
-    }
-    GMatchInfo *info = nullptr;
-    GError *problem = nullptr;
-    g_regex_match_full(re, base, text.size(), 0, static_cast<GRegexMatchFlags>(0), &info, &problem);
-    while (g_match_info_matches(info)) {
-        int s = 0, e = 0;
-        g_match_info_fetch_pos(info, 0, &s, &e);
-        std::string replacement;
-        if (options.replace && !options.regex) {
-            replacement = options.replacement;  // Only the search is a regex here, not what was typed.
-        } else if (options.replace) {
-            char *expanded = g_match_info_expand_references(info, options.replacement.c_str(), &problem);
-            if (!expanded) break;
-            replacement = expanded;
-            g_free(expanded);
-        }
-        if (e > s && !add(s, e - s, std::move(replacement))) break;
-        if (stop) break;
-        g_match_info_next(info, &problem);
-    }
-    g_match_info_free(info);
-    if (problem) {
-        note_trouble(file.path, problem->code == G_REGEX_ERROR_MATCH ? "the pattern takes too many steps there" : problem->message, true);
-        g_error_free(problem);
+    matcher->rest();
+    const Finder::Limits limits{kLongest, &stop};
+    for (size_t pos = 0; !stop;) {
+        const auto result = matcher->first(text, pos, limits, Finder::Empty::Never);
+        if (result == Finder::Result::TooHard && !stop) note_trouble(file.path, "the pattern takes too many steps there", true);
+        if (result != Finder::Result::Found) break;
+        const size_t from = matcher->from(), to = matcher->to();
+        // Only the search is a pattern without regular expressions, not what was typed to replace it.
+        std::string becomes = !options.replace ? std::string() : options.regex ? matcher->expand(text, *replacement) : options.replacement;
+        if (to <= pos) break;
+        if (to > from && !add(from, to - from, std::move(becomes))) break;
+        pos = to;
     }
     return !stop || limit_hit;
-}
-
-// GLib writes nothing for a group that the pattern does not have.
-std::string TextSearch::check_replacement() const {
-    const std::string &text = options.replacement;
-    if (!g_regex_check_replacement(text.c_str(), nullptr, nullptr))
-        return "Replacement: unknown backslash sequence. For a backslash type \\\\.";
-    const int groups = g_regex_get_capture_count(regex);
-    for (size_t i = 0; i + 1 < text.size(); ++i) {
-        if (text[i] != '\\') continue;
-        std::string name;
-        size_t at = ++i;
-        if (text[at] == 'g' && at + 1 < text.size() && text[at + 1] == '<') {
-            const size_t end = text.find('>', at);
-            name = text.substr(at + 2, end - at - 2);
-        } else {
-            while (at < text.size() && g_ascii_isdigit(text[at])) name += text[at++];
-            if (name.starts_with("0")) continue;  // The whole match, or a character by its number.
-        }
-        if (name.empty()) continue;
-        const bool number = name.find_first_not_of("0123456789") == name.npos;
-        if (number ? name.size() > 4 || std::stoi(name) > groups : g_regex_get_string_number(regex, name.c_str()) < 0)
-            return "Replacement: the pattern has no group " + name + ".";
-    }
-    return {};
 }
 
 void TextSearch::note_trouble(const std::string &path, const std::string &reason, bool partial) {

@@ -7,6 +7,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <condition_variable>
 #include <cstring>
@@ -19,6 +21,9 @@ namespace stc {
 constexpr size_t kTail = 64 * 1024;
 constexpr size_t kMaxMessage = 256u << 20;
 constexpr gint64 kBudgetUs = 2000;  // Main-loop time per delivery callback.
+constexpr size_t kPiece = 64 * 1024;  // Written at once, so that a slow child is seen to read.
+
+JsonPipe::Limits JsonPipe::limits;
 
 struct JsonPipe::State {
     JsonPipe *owner = nullptr;  // Main thread only. Null once the pipe is destroyed.
@@ -27,8 +32,10 @@ struct JsonPipe::State {
 
     std::mutex lock;
     std::condition_variable wake;
-    std::deque<json::Value> outbox;
-    bool stop = false;
+    std::deque<std::pair<json::Value, size_t>> outbox;  // With about how many bytes they hold.
+    size_t waiting = 0;  // The sum of those.
+    bool stop = false, stalled = false;
+    std::atomic<gint64> moved{0};  // When the child last read something, or had nothing to read.
     std::deque<json::Value> inbox;
     bool scheduled = false, reader_done = false;
     std::string tail;  // Last kTail bytes of stderr.
@@ -42,25 +49,29 @@ namespace {
 
 using StatePtr = std::shared_ptr<JsonPipe::State>;
 
-bool write_all(int fd, const std::string &header, const std::string &body) {
-    iovec parts[2] = {{const_cast<char *>(header.data()), header.size()},
-                      {const_cast<char *>(body.data()), body.size()}};
-    int first = 0;
-    while (first < 2) {
-        const ssize_t n = ::writev(fd, parts + first, 2 - first);
+// About how much memory a message takes.
+size_t cost(const json::Value &v) {
+    size_t sum = sizeof v + v.s.size();
+    for (const auto &item : v.a) sum += cost(item);
+    for (const auto &[key, item] : v.o) sum += sizeof key + key.size() + cost(item);
+    return sum;
+}
+
+bool write_all(int fd, const std::string &header, const std::string &body, std::atomic<gint64> &moved) {
+    // The header goes with the start of the body, in one write.
+    size_t head = 0, at = 0;
+    while (head < header.size() || at < body.size()) {
+        const iovec parts[2] = {{const_cast<char *>(header.data()) + head, header.size() - head},
+                                {const_cast<char *>(body.data()) + at, std::min(body.size() - at, kPiece)}};
+        const ssize_t n = ::writev(fd, parts, 2);
         if (n < 0) {
             if (errno == EINTR) continue;
             return false;
         }
-        size_t left = static_cast<size_t>(n);
-        while (first < 2 && left >= parts[first].iov_len) {
-            left -= parts[first].iov_len;
-            ++first;
-        }
-        if (first < 2) {
-            parts[first].iov_base = static_cast<char *>(parts[first].iov_base) + left;
-            parts[first].iov_len -= left;
-        }
+        moved = g_get_monotonic_time();
+        const size_t taken = std::min(static_cast<size_t>(n), header.size() - head);
+        head += taken;
+        at += static_cast<size_t>(n) - taken;
     }
     return true;
 }
@@ -111,24 +122,35 @@ void schedule(const StatePtr &st) {
                     [](gpointer data) { delete static_cast<StatePtr *>(data); });
 }
 
-void writer(StatePtr st) {
+void write_messages(const StatePtr &st) {
     for (;;) {
         json::Value message;
         {
             std::unique_lock guard(st->lock);
             st->wake.wait(guard, [&] { return st->stop || !st->outbox.empty(); });
             if (st->stop) break;
-            message = std::move(st->outbox.front());
+            message = std::move(st->outbox.front().first);
+            st->waiting -= st->outbox.front().second;
             st->outbox.pop_front();
+            st->moved = g_get_monotonic_time();
         }
-        const std::string body = json::write(message);
+        std::string body = json::write(message);
+        message = {};
         const std::string header = "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
-        if (!write_all(st->in, header, body)) break;
+        if (!write_all(st->in, header, body, st->moved)) break;
+    }
+}
+
+void writer(StatePtr st) {
+    try {
+        write_messages(st);
+    } catch (const std::bad_alloc &) {
+        // The child sees the end of its input, and leaves.
     }
     ::close(st->in);
 }
 
-void reader(StatePtr st) {
+void read_messages(const StatePtr &st) {
     std::string buffer;
     size_t used = 0;  // Bytes of buffer already consumed.
     char chunk[65536];
@@ -177,6 +199,14 @@ void reader(StatePtr st) {
         if (parsed.empty()) continue;
         for (auto &m : parsed) st->inbox.push_back(std::move(m));
         schedule(st);
+    }
+}
+
+void reader(StatePtr st) {
+    try {
+        read_messages(st);
+    } catch (const std::bad_alloc &) {
+        // The child cannot write any more, and leaves.
     }
     ::close(st->out);
     std::lock_guard guard(st->lock);
@@ -247,6 +277,7 @@ bool JsonPipe::start(const Options &options, std::string &error) {
         return false;
     }
     state->pid = pid;
+    state->moved = g_get_monotonic_time();
     state->in = in[1];
     state->out = out[0];
     state->err = err[0];
@@ -265,12 +296,29 @@ bool JsonPipe::start(const Options &options, std::string &error) {
 }
 
 void JsonPipe::send(json::Value message) {
+    const size_t size = cost(message);
+    decltype(state->outbox) dropped;
     {
         std::lock_guard guard(state->lock);
-        if (state->stop) return;
-        state->outbox.push_back(std::move(message));
+        if (state->stop || state->stalled) return;
+        // One message of any size gets through: only what waits already counts.
+        const bool still = g_get_monotonic_time() - state->moved > limits.still_us;
+        if ((state->waiting > limits.waiting && still) || (state->waiting > limits.most && state->outbox.size() > 1)) {
+            state->stalled = true;
+            state->waiting = 0;
+            dropped.swap(state->outbox);
+        } else {
+            state->waiting += size;
+            state->outbox.emplace_back(std::move(message), size);
+        }
     }
+    if (stalled()) return kill(SIGKILL);
     state->wake.notify_one();
+}
+
+bool JsonPipe::stalled() const {
+    std::lock_guard guard(state->lock);
+    return state->stalled;
 }
 
 void JsonPipe::kill(int signal) {

@@ -28,7 +28,15 @@ public:
 
     bool start(const Options &options, std::string &error);
     // Queues a message. Serialization and writing happen on the writer thread.
+    // A child that lets too much wait, and reads none of it, is killed.
     void send(json::Value message);
+    bool stalled() const;  // It was, for that.
+    struct Limits {
+        size_t waiting = 64u << 20;       // Bytes, not counting what is being written.
+        int64_t still_us = 10'000'000;    // Without reading anything.
+        size_t most = size_t(1) << 30;    // Also of a child that reads, only too slowly.
+    };
+    static Limits limits;  // Main thread.
     // Signals the child's process group.
     void kill(int signal);
     pid_t pid() const;

@@ -2,6 +2,22 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.8.9-alpha · 27 December 2026
+
+- Fixed: a regular expression in the find bar could end STC in a line of some 10,000 letters or more. The find bar now has the engine of Find in Files (PCRE2), with a limit of time and memory. "Pattern too slow" says when one was given up.
+- Both searches read an expression in the same way. In the find bar this is new: a match may cross lines (`\n` finds the end of one, and `\s` and `[^x]` go over it), "Whole words" counts, and `(?<=…)` looks behind.
+- Replace with regular expressions takes the matches of the text as it was. `^ ` replaced by nothing removes one space from each line; it removed all of them. Replacing one match at a time works when the pattern looks at what follows it, as `foo(?=bar)` does.
+- In the replacement, `\g<name>`, groups over 9 and changes of case (`\U`, `\u`) work in the find bar too. A backslash that means nothing, as in `\section`, is refused and nothing changes; type `\\section`.
+- Enter and Shift+Enter go on from an empty match, such as `^$`, where they stayed.
+- Find in Files stops in the middle of a slow file, and says what is wrong with a pattern and where, always in English.
+- Replacing 50,000 matches of an expression takes less than half the time.
+- Find in Files is no longer slow when a file has a very long line with many matches, as in a compact JSON file: 80,000 matches in one line take 50 ms, not minutes.
+- "Unsaved text not kept" stays in the bottom bar while STC cannot keep a copy of unsaved text, as with a full disk. It tells why, and STC tries again every 15 seconds.
+- When there is no memory for a save or for that copy, STC says so and the text stays open and unsaved. It used to close. The same goes for listing a project.
+- The first save of a new file no longer replaces one that another program made at that moment. STC asks.
+- A language server that stops reading, or Copilot's, is started again once 64 MiB wait for it. What waited grew without a limit.
+- Fixed: the list of names could log a GTK warning about its scroll bar when it opened.
+
 ## 0.8.8-alpha · 27 December 2026
 
 - GitHub Copilot suggests how to go on, in grey at the caret, when typing pauses, in every kind of file. Tab takes the suggestion, Ctrl+Right its next word, and Escape hides it. Typing what it says goes on with it. Alt+Enter asks at any moment, and again for the next suggestion if there are several.

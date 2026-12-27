@@ -82,6 +82,7 @@ const char *css = R"(
   #sidebar scrollbar, #sidebar trough {background:@sidebar; border:none;}
   #sidebar slider {background:@strip; border:2px solid @sidebar; border-radius:5px;}
   label.transient {font-style:italic;}
+  #unkept label {color:@orange;}
   #pylabel label {color:@grey;}
   #pylabel:hover label {color:@white;}
   #panel-bar {background:@chrome; color:@soft; padding:3px 12px; border-top:1px solid @line;}
@@ -396,6 +397,20 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     }), nullptr);
     gtk_box_pack_start(GTK_BOX(buttons), terminal_button, false, false, 0);
     gtk_box_pack_start(GTK_BOX(bottom), buttons, false, false, 0);
+    // Stays while unsaved text cannot be kept, unlike the message about it.
+    unkept_label = gtk_event_box_new();
+    gtk_widget_set_name(unkept_label, "unkept");
+    auto *unkept_text = gtk_label_new("");
+    gtk_widget_show(unkept_text);
+    gtk_label_set_ellipsize(GTK_LABEL(unkept_text), PANGO_ELLIPSIZE_END);
+    set_shrinking(unkept_text, "Unsaved text not kept", 12);
+    gtk_container_add(GTK_CONTAINER(unkept_label), unkept_text);
+    gtk_widget_set_no_show_all(unkept_label, true);
+    gtk_box_pack_start(GTK_BOX(bottom), unkept_label, false, false, 0);
+    g_signal_connect(unkept_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
+        if (ev->type == GDK_BUTTON_PRESS) w->message(w->unkept_said);
+        return true;
+    }), this);
     // A click on the name of the syntax lists the others.
     mode_button = gtk_event_box_new();
     gtk_event_box_set_visible_window(GTK_EVENT_BOX(mode_button), false);  // Else GTK misplaces its menu.
@@ -534,6 +549,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     if (!journal->ok() && kind != WindowKind::Settings)
         startup_notes.push_back("Unsaved text is not protected, so save often: the folder " + display_path(own_state / "recovery") +
                                 " cannot be used (" + journal->problem() + ").");
+    show_unkept();
     crash_reports(startup_notes);
     restore_session(std::move(orphans), with_files);
     bring_terminals_soon();

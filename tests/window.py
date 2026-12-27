@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess as sp
 import sys
+import time
 from pathlib import Path
 
 from editor import APP, CTRL, desktop, selected, sleep, wait_for
@@ -866,11 +867,116 @@ def find_leftovers(v, home):
         for _ in range(2):
             v.key("Tab")
         v.key(CTRL, ALT, "Return")
-        app.wait("message The pattern to find is not valid.")
+        app.wait("message The pattern to find is not valid: missing closing parenthesis, after character 8.")
         v.key("Escape")
         sleep(0.2)
         assert app.clipboard().decode() == (home / "b.py").read_text()
     print("find_leftovers: no highlights stay behind, and a wrong pattern changes nothing")
+
+
+def expressions(v, home):
+    """Regular expressions in the find bar: long lines, what is replaced, steps, and patterns without an end."""
+    file = home / "a.txt"
+    file.write_text("start\n")
+
+    def paste(text):
+        sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+        wait_for(lambda: selected(v, "clipboard").decode() == text, "nothing on the clipboard")
+        v.key(CTRL, "a")
+        v.key(CTRL, "v")
+        sleep(0.1)
+
+    def fill(text, find, becomes=None):
+        v.key("Escape")
+        paste("")  # So that the caret's place tells when the text has come.
+        app.wait_new(r"^bottom .* 0 Chars \| Ln 1, Col 1$")
+        paste(text)
+        app.wait_new(rf"^bottom .* {len(text)} Chars ")
+        v.key(CTRL, "Home")
+        v.key(CTRL, "h" if becomes is not None else "f")
+        sleep(0.2)
+        app.seen = len(app.text())
+        paste(find)
+        app.wait_new(r"^find ")
+        if becomes is not None:
+            v.key("Tab")
+            paste(becomes)
+
+    def replaced(text, find, becomes, one=0):
+        fill(text, find, becomes)
+        count = app.text().count("\nmessage ")
+        for _ in range(one):
+            v.key("Return")
+        if not one:
+            v.key(CTRL, ALT, "Return")
+            app.wait("\nmessage ", count=count + 1)
+        sleep(0.1)
+        v.key("Escape")
+        return app.clipboard().decode()
+
+    with start(v, home, [file], "a.txt", fresh=True) as app:
+        app.seen = 0
+
+        def wait_new(line):
+            """A line that the last wait_new has not seen."""
+            wait_for(lambda: re.search(line, app.text()[app.seen:], re.M), lambda: f"no {line}: {app.text()[-1500:]}", 15)
+            app.seen = len(app.text())
+
+        app.wait_new = wait_new
+        v.key(CTRL, "f")
+        sleep(0.3)
+        for _ in range(2):  # To the button for regular expressions.
+            v.key(SHIFT, "Tab")
+        v.key("space")
+        sleep(0.1)
+        for text, find, becomes, want in (
+            ("    a\n  b\n", "^  ", "", "  a\nb\n"),  # One time in each line.
+            ("foobar foo\n", "foo(?=bar)", "X", "Xbar foo\n"),
+            ("a=b\nc=d\n", r"(\w+)=(\w+)", r"\2=\1", "b=a\nd=c\n"),
+            ("a\nb\nc\n", r"a\nb", "Z", "Z\nc\n"),
+            ("a\n\nb", "^", "> ", "> a\n> \n> b"),
+            ("a\nb", "$", ";", "a;\nb;"),
+            ("one ñu\n", r"\b(\w)", r"\U\1", "One Ñu\n"),
+            ("foo\n", "foo", r"\\section{\0}", "\\section{foo}\n"),
+        ):
+            got = replaced(text, find, becomes)
+            assert got == want, (find, becomes, got, want)
+        # One undo takes all of it back.
+        v.key(CTRL, "z")
+        assert app.clipboard().decode() == "foo\n"
+        # What is not valid changes nothing.
+        assert replaced("foo\n", "foo", r"\section") == "foo\n"
+        app.wait("message Replacement: unknown backslash sequence.")
+        assert replaced("foo\n", "foo", r"\1") == "foo\n"
+        app.wait("message Replacement: the pattern has no group 1.")
+        # One at a time: the first Enter finds, and what follows a match still counts.
+        got = replaced("x foobar foobar foo\n", "foo(?=bar)", "Y", one=2)
+        assert got == "x Ybar Ybar foo\n", got
+        # Enter goes on from an empty match, and back.
+        fill("a\n\nb\n\nc", "^$")
+        app.wait("find 1 of 2 matches")
+        v.key("Return")
+        app.wait("find 2 of 2 matches")
+        v.key("Return")
+        app.wait("find 1 of 2 matches", count=2)
+        v.key(SHIFT, "Return")
+        app.wait("find 2 of 2 matches", count=2)
+        # Lines that ended the program.
+        long = "a" * 1000000
+        for find, says in ((".+", "find 1 of 1 match"), (r"(?:\w|b)+c", "find none: "), (r"(a|b)*[0-9]", "find none: Pattern too slow"),
+                           (r".+a++[0-9]", "find none: Pattern too slow")):
+            count = app.text().count(says)
+            began = time.monotonic()
+            fill(long, find)
+            app.wait(says, 15, count=count + 1)
+            assert time.monotonic() - began < 8, find
+        fill(long, r"(a|b)*[0-9]", "x")
+        v.key(CTRL, ALT, "Return")
+        app.wait("message Nothing was replaced: the pattern is too slow in this text.", 15)
+        v.key("Escape")
+        assert app.clipboard().decode() == long
+        assert app.process.poll() is None
+    print("expressions: long lines, replacements, empty matches, and slow patterns are given up")
 
 
 def carry(v, points, start):
@@ -2137,7 +2243,7 @@ def lost_selection(v, home):
     print("lost_selection: the colour of the selection stays dark behind the text")
 
 
-TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

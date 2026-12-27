@@ -1,10 +1,12 @@
 #include "app/window.hpp"
 #include "editor/highlight.hpp"
 #include "io/encoding.hpp"
+#include "project/pattern.hpp"
 #include "project/scan.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <utility>
 
 namespace stc {
@@ -43,7 +45,7 @@ void Window::build_find_bar() {
     auto *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
     gtk_box_pack_start(GTK_BOX(find_bar), row, false, false, 0);
     case_toggle = toggle(row, "Aa", "Match case");
-    regex_toggle = toggle(row, ".*", "Regular expression (ECMAScript)");
+    regex_toggle = toggle(row, ".*", "Regular expression (PCRE)");
     word_toggle = toggle(row, "\\b", "Whole words");
     find_entry = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(find_entry), "Find");
@@ -166,7 +168,7 @@ int Window::search_flags() {
     int flags = 0;
     if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(case_toggle))) flags |= SCFIND_MATCHCASE;
     if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(word_toggle))) flags |= SCFIND_WHOLEWORD;
-    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(regex_toggle))) flags |= SCFIND_REGEXP | SCFIND_CXX11REGEX;
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(regex_toggle))) flags |= SCFIND_REGEXP;
     return flags;
 }
 
@@ -216,17 +218,61 @@ sptr_t fast_search(Editor &e, const std::string &pattern, int flags, sptr_t from
     }
 }
 
-// Searches [from, to) forward or [to, from) backward. Returns -1 on no match,
-// -2 for an invalid pattern.
-sptr_t search(Editor &e, const std::string &pattern, int flags, sptr_t from, sptr_t to) {
+// How long to look, in µs. While something is typed a slow pattern is left
+// sooner, as it may only be half of one.
+constexpr int64_t kTyping = 250000, kAsked = 2000000;
+
+enum : sptr_t { kNone = -1, kInvalid = -2, kTooHard = -3 };
+
+const char *why_not(sptr_t found) {
+    return found == kInvalid ? "Invalid pattern" : found == kTooHard ? "Pattern too slow" : "No matches";
+}
+
+// The last regular expression used, ready to search. Only for the UI thread.
+struct Compiled {
+    std::string text;
+    int flags;
+    Pattern pattern;
+    Finder matcher;
+    Compiled(const std::string &t, int f)
+        : text(t), flags(f), pattern(t, true, f & SCFIND_MATCHCASE, f & SCFIND_WHOLEWORD), matcher(pattern, true) {}
+};
+
+Compiled &compiled(const std::string &text, int flags) {
+    static std::unique_ptr<Compiled> last;
+    if (!last || last->text != text || last->flags != flags) last = std::make_unique<Compiled>(text, flags);
+    return *last;
+}
+
+// The text in one piece, until it changes. The gap in it moves to its start.
+std::string_view whole_text(const Editor &e) {
+    const sptr_t length = e.send(SCI_GETLENGTH);
+    return length ? std::string_view(reinterpret_cast<const char *>(e.send(SCI_GETRANGEPOINTER, 0, length)), static_cast<size_t>(length))
+                  : std::string_view();
+}
+
+// A match may go on after `to`: only what is there for good is one, and a
+// part of it that would fit in the range is not.
+sptr_t regex_search(Editor &e, const std::string &pattern, int flags, sptr_t from, sptr_t to, int64_t us) {
+    Compiled &c = compiled(pattern, flags);
+    if (!c.pattern.error().empty()) return kInvalid;
+    const std::string_view text = whole_text(e);
+    const auto result = from <= to ? c.matcher.first(text, static_cast<size_t>(from), {us}, Finder::Empty::Allowed, static_cast<size_t>(to))
+                                   : c.matcher.last(text, static_cast<size_t>(from), {us});
+    if (result == Finder::Result::TooHard) return kTooHard;
+    const auto a = static_cast<sptr_t>(c.matcher.from()), z = static_cast<sptr_t>(c.matcher.to());
+    if (result == Finder::Result::None || (from > to && a < to)) return kNone;
+    e.send(SCI_SETTARGETRANGE, a, z);
+    return a;
+}
+
+// Searches [from, to) forward or [to, from) backward. The match is the target.
+sptr_t search(Editor &e, const std::string &pattern, int flags, sptr_t from, sptr_t to, int64_t us = kAsked) {
+    if (flags & SCFIND_REGEXP) return regex_search(e, pattern, flags, from, to, us);
+    if (std::abs(to - from) > kFastFrom && is_ascii(pattern)) return fast_search(e, pattern, flags, from, to);
     e.send(SCI_SETSEARCHFLAGS, flags);
     e.send(SCI_SETTARGETRANGE, from, to);
-    if (std::abs(to - from) > kFastFrom && !(flags & SCFIND_REGEXP) && is_ascii(pattern))
-        return fast_search(e, pattern, flags, from, to);
-    const sptr_t found = e.send(SCI_SEARCHINTARGET, pattern.size(), pattern.c_str());
-    if (e.send(SCI_GETSTATUS) != SC_STATUS_WARN_REGEX) return found;
-    e.send(SCI_SETSTATUS, SC_STATUS_OK);
-    return -2;
+    return e.send(SCI_SEARCHINTARGET, pattern.size(), pattern.c_str());
 }
 }  // namespace
 
@@ -242,23 +288,28 @@ bool Window::find_step(bool forward, bool from_selection_start) {
     const int flags = search_flags();
     const sptr_t length = e.send(SCI_GETLENGTH);
     const sptr_t start = e.send(SCI_GETSELECTIONSTART), end = e.send(SCI_GETSELECTIONEND);
+    const bool regex = flags & SCFIND_REGEXP;
+    const int64_t us = from_selection_start ? kTyping : kAsked;
     sptr_t found;
     if (forward) {
         const sptr_t from = from_selection_start ? start : end;
-        found = search(e, pattern, flags, from, length);
-        if (found == -1) found = search(e, pattern, flags, 0, from);
+        found = search(e, pattern, flags, from, length, us);
+        // An empty match where the caret is, such as the end of its line, was the last one.
+        if (regex && !from_selection_start && found == from && start == end && e.send(SCI_GETTARGETEND) == found)
+            found = found < length ? search(e, pattern, flags, e.send(SCI_POSITIONAFTER, found), length, us) : kNone;
+        if (found == kNone) found = search(e, pattern, flags, 0, regex ? length : from, us);
     } else {
-        found = search(e, pattern, flags, start, 0);
-        if (found == -1) found = search(e, pattern, flags, length, start);
-    }
-    if (found == -2) {
-        if (highlight_timer) g_source_remove(std::exchange(highlight_timer, 0));  // It would say "No matches".
-        clear_highlights(g);
-        gtk_label_set_text(GTK_LABEL(find_count), "Invalid pattern");
-        return false;
+        found = search(e, pattern, flags, start, 0, us);
+        if (regex && found == start && start == end && e.send(SCI_GETTARGETEND) == found)
+            found = found > 0 ? search(e, pattern, flags, e.send(SCI_POSITIONBEFORE, found), 0, us) : kNone;
+        if (found == kNone) found = search(e, pattern, flags, length, regex ? 0 : start, us);
     }
     if (found < 0) {
-        gtk_label_set_text(GTK_LABEL(find_count), "No matches");
+        // Counting would say "No matches", which nobody knows.
+        if (found != kNone && highlight_timer) g_source_remove(std::exchange(highlight_timer, 0));
+        if (found != kNone) clear_highlights(g);
+        gtk_label_set_text(GTK_LABEL(find_count), why_not(found));
+        if (trace) std::fprintf(stderr, "find none: %s\n", why_not(found));
         return false;
     }
     const sptr_t match_end = e.send(SCI_GETTARGETEND);
@@ -306,7 +357,7 @@ void Window::highlight_matches() {
         sptr_t pos = 0, count = 0, current = 0, found = 0;
         bool partial = false;
         while (pos <= length) {
-            found = search(e, pattern, flags, pos, length);
+            found = search(e, pattern, flags, pos, length, std::max<int64_t>(5000, deadline - g_get_monotonic_time()));
             if (found < 0) break;
             if (!count) g.shown->highlighted = true;
             const sptr_t end = e.send(SCI_GETTARGETEND);
@@ -322,10 +373,12 @@ void Window::highlight_matches() {
             }
         }
         w->mark_match(g, at, at_end);
-        std::string text = found == -2 ? "Invalid pattern" : !count ? "No matches"
+        if (found == kTooHard) partial = true;
+        std::string text = found == kTooHard && !count ? "Not counted" : !count ? why_not(found)
             : (current ? std::to_string(current) + " of " : std::string()) + std::to_string(count)
                 + (partial ? "+" : "") + (count == 1 ? " match" : " matches");
         gtk_label_set_text(GTK_LABEL(w->find_count), text.c_str());
+        if (w->trace) std::fprintf(stderr, "find %s at=%td-%td\n", text.c_str(), at, at_end);
         return G_SOURCE_REMOVE;
     }, this);
 }
@@ -338,14 +391,72 @@ void Window::replace_one() {
     Editor &e = g.view->edit;
     const sptr_t start = e.send(SCI_GETSELECTIONSTART), end = e.send(SCI_GETSELECTIONEND);
     const int flags = search_flags();
-    if (search(e, pattern, flags, start, end) == start && e.send(SCI_GETTARGETEND) == end) {
-        const std::string replacement = entry_text(replace_entry);
-        const bool regex = flags & SCFIND_REGEXP;
-        const sptr_t length = e.send(regex ? SCI_REPLACETARGETRE : SCI_REPLACETARGET, replacement.size(),
-                                     replacement.c_str());
+    std::string replacement = entry_text(replace_entry);
+    bool here = false;
+    if (flags & SCFIND_REGEXP) {
+        Compiled &c = compiled(pattern, flags);
+        const Replacement with(replacement, c.pattern);
+        if (c.pattern.error().empty() && !with.error().empty()) return message(with.error());
+        const std::string_view text = whole_text(e);
+        auto is_match = [&](sptr_t from) {
+            return c.matcher.first(text, static_cast<size_t>(from), {kAsked}, Finder::Empty::Allowed, static_cast<size_t>(start)) == Finder::Result::Found
+                && static_cast<sptr_t>(c.matcher.from()) == start && static_cast<sptr_t>(c.matcher.to()) == end;
+        };
+        // With \K a match is found from before its start.
+        here = is_match(start) || (pattern.find("\\K") != pattern.npos && is_match(e.send(SCI_POSITIONFROMLINE, e.send(SCI_LINEFROMPOSITION, start))));
+        if (here) replacement = c.matcher.expand(text, with);
+        e.send(SCI_SETTARGETRANGE, start, end);
+    } else {
+        here = search(e, pattern, flags, start, end) == start && e.send(SCI_GETTARGETEND) == end;
+    }
+    if (here) {
+        const sptr_t length = e.send(SCI_REPLACETARGET, replacement.size(), replacement.c_str());
         e.send(SCI_SETEMPTYSELECTION, start + length);
     }
     find_step(true);
+}
+
+// Every match in the text as it is, and what each becomes: looking again after
+// each change would find `^ ` once for every space that a line starts with.
+int Window::replace_expressions(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem) {
+    Compiled &c = compiled(pattern, flags);
+    if (!c.pattern.error().empty()) {
+        problem = "The pattern to find is not valid: " + c.pattern.error() + ".";
+        return 0;
+    }
+    const Replacement with(replacement, c.pattern);
+    if (!with.error().empty()) {
+        problem = with.error();
+        return 0;
+    }
+    struct Change {
+        size_t from, to;
+        std::string text;
+    };
+    std::vector<Change> changes;
+    const std::string_view text = whole_text(e);
+    const gint64 deadline = g_get_monotonic_time() + 5 * kAsked;
+    auto empty = Finder::Empty::Allowed;
+    for (size_t pos = 0;;) {
+        const auto result = c.matcher.first(text, pos, {kAsked}, empty);
+        if (result == Finder::Result::None) break;
+        if (result == Finder::Result::TooHard || g_get_monotonic_time() > deadline) {
+            problem = "Nothing was replaced: the pattern is too slow in this text.";
+            return 0;
+        }
+        const size_t from = c.matcher.from(), to = c.matcher.to();
+        changes.push_back({from, to, c.matcher.expand(text, with)});
+        pos = std::max(pos, to);
+        empty = from == to ? Finder::Empty::NotAtStart : Finder::Empty::Allowed;
+    }
+    // From the last one, so the places of the others stay as they were.
+    e.send(SCI_BEGINUNDOACTION);
+    for (auto change = changes.rbegin(); change != changes.rend(); ++change) {
+        e.send(SCI_SETTARGETRANGE, change->from, static_cast<sptr_t>(change->to));
+        e.send(SCI_REPLACETARGET, change->text.size(), change->text.c_str());
+    }
+    e.send(SCI_ENDUNDOACTION);
+    return static_cast<int>(changes.size());
 }
 
 void Window::replace_all() {
@@ -357,27 +468,20 @@ void Window::replace_all() {
     Editor &e = g.view->edit;
     const std::string replacement = entry_text(replace_entry);
     const int flags = search_flags();
-    const bool regex = flags & SCFIND_REGEXP;
     size_t count = 0;
-    sptr_t pos = 0, found = 0;
-    e.send(SCI_BEGINUNDOACTION);
-    for (;;) {
-        const sptr_t length = e.send(SCI_GETLENGTH);
-        if (pos > length) break;
-        found = search(e, pattern, flags, pos, length);
-        if (found < 0) break;
-        const bool empty = e.send(SCI_GETTARGETEND) == found;
-        e.send(regex ? SCI_REPLACETARGETRE : SCI_REPLACETARGET, replacement.size(), replacement.c_str());
-        pos = e.send(SCI_GETTARGETEND);
-        ++count;
-        if (empty) {
-            if (pos >= e.send(SCI_GETLENGTH)) break;
-            pos = e.send(SCI_POSITIONAFTER, pos);
+    std::string problem;
+    if (flags & SCFIND_REGEXP) {
+        count = static_cast<size_t>(replace_expressions(e, pattern, flags, replacement, problem));
+    } else {
+        e.send(SCI_BEGINUNDOACTION);
+        for (sptr_t pos = 0;; ++count) {
+            if (search(e, pattern, flags, pos, e.send(SCI_GETLENGTH)) < 0) break;
+            e.send(SCI_REPLACETARGET, replacement.size(), replacement.c_str());
+            pos = e.send(SCI_GETTARGETEND);
         }
+        e.send(SCI_ENDUNDOACTION);
     }
-    e.send(SCI_ENDUNDOACTION);
-    if (found == -2) message("The pattern to find is not valid.");
-    else message("Replaced " + std::to_string(count) + (count == 1 ? " match." : " matches."));
+    message(!problem.empty() ? problem : "Replaced " + std::to_string(count) + (count == 1 ? " match." : " matches."));
     highlight_matches();
 }
 

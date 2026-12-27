@@ -827,3 +827,23 @@ Two audits found ways to lose unsaved text and to write a wrong replacement, whi
 The binary is `6c44bfcdf2ae`. 26 of the 28 suites and the Wayland tests passed on it at the first try, on a machine in use. In `servers`, one test stops at a GTK warning about the scroll bar of the list of names, logged now and then as the list opens during fast typing. It came in 3 of 12 repeated runs of that test, and in 1 of 12 with 0.8.7-alpha, so it is not new; nothing visible goes wrong. In `python`, the test with a slow server was over a limit of time beside three other suites, and passed three times out of three alone. An AddressSanitizer build ran the unit checks and 22 tests of unsaved text, sessions, searches, Python, LaTeX, servers, Copilot, the terminal and projects without memory errors. One of them, `replace_as_typed`, searched once before its text was pasted, and then passed 8 times out of 8.
 
 Speed against the 0.8.7-alpha release `223384b814bf`, in alternating runs with Copilot off and other programs open: the first frame of a small file came 0.5 ms earlier and its first typed letter 1.9 ms earlier, in the median of 20 pairs. Typing had 95th percentiles of 18.3 ms in Python against 18.3 and 18.4, and of 18.2 and 18.3 ms in LaTeX against 18.3. Switching tabs had medians of 13.8 and 8.7 ms against 14.0 and 13.1. Opening 10 MiB files varied too much with the load for long runs; in short runs taken in turns, 60 of each, the median was 203 ms against 238. No slowdown was found.
+
+## 0.8.9 One engine for regular expressions, and what fails quietly
+
+Up to 0.8.8, `.+` in the find bar ended STC in a line of 100,000 letters, and `^ ` replaced by nothing removed all the indentation. `expressions` in `tests/window.py` fails with 0.8.8 and passes now. The unit checks find the same matches as GLib's engine for more than 3,000 random patterns in random texts, except where Windows line ends meet `^`, which have checks of their own.
+
+Twelve patterns that would take from seconds to days were tried in texts of 100,000 to 16 million letters with a limit of 250 ms. The find bar gave up after 352 ms at most, and Find in Files after some 400. A first version looked at the clock only between two places to start from. STC stopped answering once with it, in a full run of the tests, and `.+a+[0-9]` was then found to go on without end from one place.
+
+Replacing 50,000 matches took 658 and 752 ms against 1,798 and 1,825 with 0.8.8. Five searches in 8,014 files of Python found the same matches, in medians of 62, 80, 108, 679 and 58 ms against 111, 104, 186, 738 and 67.
+
+The numbers above are of a first build, `b459d5344306`. The rest is of the final one, `fa08b4304f72`.
+
+Find in Files looked for the start and the end of the line at each match. With 80,000 matches in one line of a JSON file it took 49 ms; 0.8.8 had not finished after 50 s.
+
+The GTK warning of the list of names had come in some runs only. It comes whenever the list's window is lower than the least height of its scroll bar, 46 pixels here. `short_list` in `tests/servers.py` makes the window that small: 0.8.8 logs the warning each time, and 0.8.9 does not.
+
+`low_memory` in `tests/safety.py` opens a file of 96 MiB and leaves STC 32 MiB more. The copy, the save and quitting each say so, and once there is memory again the text is kept without a key and saved. `marked` does the same with a recovery folder that takes no files. A unit check makes each allocation of a project scan fail in turn. Another has a second program create a file while its first save runs, and that file is never replaced. The limit for servers was checked with a program that reads nothing and with one that reads late, not with a real server.
+
+The 28 suites, the Wayland tests and 26 tests with AddressSanitizer passed at the first try. The unit checks stopped there at the new allocation hook of the checks themselves, and passed once that was corrected.
+
+Speed against 0.8.8-alpha `6c44bfcdf2ae`, in alternating runs: opening a small file took 138.5 ms against 137.9, in the median of 60 starts each. Typing had 95th percentiles of 18.0 ms in Python for both, and 17.8 and 17.9 ms in LaTeX against 17.8 and 17.7. Switching tabs had medians of 14.8 to 15.1 ms in four runs against 14.2 to 15.5, and 95th percentiles of 16.9 to 18.9 against 16.2 to 17.9.

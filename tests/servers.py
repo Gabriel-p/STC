@@ -3,7 +3,8 @@
 other_files drives everything a server offers in a kind of file STC knows
 nothing about. two_servers has one that completes and one that only checks at a
 save, and one that is not there. beside_latex checks that STC's own lists,
-definitions and build problems keep their place next to a server's. set_up
+definitions and build problems keep their place next to a server's. short_list
+makes the window of a list too small for its scroll bar. set_up
 goes through "Set Up Language Servers", and changed_settings through edits of
 the sections while files are open.
 """
@@ -12,6 +13,7 @@ import json
 import os
 import re
 import signal
+import subprocess as sp
 import sys
 from pathlib import Path
 
@@ -223,6 +225,40 @@ def beside_latex(v, home):
     print("beside_latex: its lists and definitions stay, and the server has the rest")
 
 
+def short_list(v, home):
+    """The window of a list may, for a moment, be much shorter than the list."""
+    configure(home, section("tex", ".tex;.bib"))
+    path = home / "paper.tex"
+    path.write_text("\\documentclass{article}\n\\begin{document}\n" + "".join(f"\\label{{sec:n{i}}}\n" for i in range(30)) + "\n\\end{document}\n")
+    with start(v, home, [path], "paper.tex", fresh=True) as app:
+        app.wait("menus filled", 10)
+        sleep(0.3)
+        go(v, 33)
+        before = set(windows(v))
+        typed(v, "\\ref{sec")
+        app.wait("completion items=30")
+        sleep(0.2)
+        new = [w for w in windows(v) if w not in before]
+        assert new, "no list"
+        for height in (40, 20, 5, 1, 150):
+            for w in new:
+                display.resize(v.d, w, 200, height)
+            display.sync(v.d, 0)
+            sleep(0.1)
+        v.key("Return")
+        sleep(0.2)
+        app.save()
+        assert "\\ref{sec:n" in path.read_text(), path.read_text()[-200:]
+    print("short_list: a list shorter than its scroll bar is fine for GTK")
+
+
+def windows(v):
+    """The windows on the screen."""
+    text = sp.check_output(["xwininfo", "-root", "-children"], env=v.env, text=True)
+    found = [int(x, 16) for x in re.findall(r"^\s+(0x[0-9a-f]+) ", text, re.M)]
+    return [w for w in found if "IsViewable" in sp.run(["xwininfo", "-id", str(w)], env=v.env, text=True, capture_output=True).stdout]
+
+
 def set_up(v, home):
     """A known server is added to the settings from the list, or said how to install."""
     bin_ = home / ".local/bin"
@@ -291,7 +327,7 @@ def changed_settings(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = [other_files, two_servers, beside_latex, set_up, changed_settings]
+        tests = [other_files, two_servers, beside_latex, short_list, set_up, changed_settings]
         only = sys.argv[1:]
         for test in tests:
             if not only or test.__name__ in only:

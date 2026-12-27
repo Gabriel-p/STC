@@ -48,6 +48,7 @@ struct Snapshot {
     size_t files = 0;
     bool complete = false;   // The scan finished; chunks hold one sorted chunk.
     bool truncated = false;  // The file limit was reached.
+    bool starved = false;    // There was no memory for all of it.
     uint64_t version = 0;
     double seconds = 0;      // Scan duration, once complete.
 };

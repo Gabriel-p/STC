@@ -112,6 +112,7 @@ void scan(const SharedPtr &s, bool progressive) {
     std::set<std::pair<dev_t, ino_t>> visited;
     std::atomic<size_t> total{0};
     std::atomic<bool> truncated{false};
+    std::atomic<bool> starved{false};  // Of memory: what was found so far has to do.
     std::mutex cm;
     std::vector<std::shared_ptr<const FileChunk>> chunks;
     auto last_publish = std::chrono::steady_clock::now();
@@ -149,22 +150,17 @@ void scan(const SharedPtr &s, bool progressive) {
     auto read_dir = [&](const Dir &d, FileChunk &chunk, std::vector<Dir> &subdirs) {
         const int fd = openat(root, d.rel.empty() ? "." : d.rel.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (fd < 0) return;
-        struct stat st;
-        if (fstat(fd, &st) != 0) {
-            close(fd);
-            return;
-        }
-        {
-            std::lock_guard lock(qm);
-            if (!visited.insert({st.st_dev, st.st_ino}).second) {
-                close(fd);
-                return;
-            }
-        }
         DIR *dp = fdopendir(fd);
         if (!dp) {
             close(fd);
             return;
+        }
+        const std::unique_ptr<DIR, void (*)(DIR *)> held(dp, [](DIR *p) { closedir(p); });
+        struct stat st;
+        if (fstat(fd, &st) != 0) return;
+        {
+            std::lock_guard lock(qm);
+            if (!visited.insert({st.st_dev, st.st_ino}).second) return;
         }
         struct Entry {
             std::string name;
@@ -197,7 +193,6 @@ void scan(const SharedPtr &s, bool progressive) {
                 chain = level;
             }
         }
-        closedir(dp);
         std::string rel;
         for (auto &[name, is_dir, link] : entries) {
             rel.assign(d.rel).append(name);
@@ -215,14 +210,14 @@ void scan(const SharedPtr &s, bool progressive) {
         }
     };
 
-    auto worker = [&] {
+    auto work = [&] {
         auto chunk = std::make_shared<FileChunk>();
         for (;;) {
             Dir d;
             {
                 std::unique_lock lock(qm);
-                cv.wait(lock, [&] { return !queue.empty() || active == 0 || s->stop || truncated; });
-                if (s->stop || truncated) break;
+                cv.wait(lock, [&] { return !queue.empty() || active == 0 || s->stop || truncated || starved; });
+                if (s->stop || truncated || starved) break;
                 if (queue.empty() && active == 0) {
                     if (links.empty()) break;
                     queue.push_back(std::move(links.front()));
@@ -246,30 +241,59 @@ void scan(const SharedPtr &s, bool progressive) {
         cv.notify_all();
         flush(chunk);
     };
+    auto worker = [&] {
+        try {
+            work();
+        } catch (const std::bad_alloc &) {
+            {
+                std::lock_guard lock(qm);
+                starved = true;
+            }
+            cv.notify_all();
+        }
+    };
     const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
     std::vector<std::thread> threads;
-    for (unsigned i = 1; i < count; ++i) threads.emplace_back(worker);
+    try {
+        threads.reserve(count);
+        for (unsigned i = 1; i < count; ++i) threads.emplace_back(worker);
+    } catch (const std::exception &) {
+        // Fewer do it too.
+    }
     worker();
     for (auto &t : threads) t.join();
     close(root);
     if (s->stop) return;
 
     // One sorted chunk: stable order for ties, search output and the tree.
-    std::vector<std::string_view> all;
-    size_t bytes = 0;
-    for (auto &c : chunks) {
-        for (size_t i = 0; i < c->size(); ++i) all.push_back(c->path(i));
-        bytes += c->text.size();
+    try {
+        std::vector<std::string_view> all;
+        size_t bytes = 0;
+        for (auto &c : chunks) {
+            for (size_t i = 0; i < c->size(); ++i) all.push_back(c->path(i));
+            bytes += c->text.size();
+        }
+        std::sort(all.begin(), all.end());
+        auto merged = std::make_shared<FileChunk>();
+        merged->text.reserve(bytes);
+        merged->start.reserve(all.size());
+        merged->name.reserve(all.size());
+        merged->mask.reserve(all.size());
+        for (auto p : all) merged->add(p);
+        snap->chunks = {merged};
+        snap->files = all.size();
+    } catch (const std::bad_alloc &) {
+        starved = true;
     }
-    std::sort(all.begin(), all.end());
-    auto merged = std::make_shared<FileChunk>();
-    merged->text.reserve(bytes);
-    merged->start.reserve(all.size());
-    merged->name.reserve(all.size());
-    merged->mask.reserve(all.size());
-    for (auto p : all) merged->add(p);
-    snap->chunks = {merged};
-    snap->files = all.size();
+    snap->starved = starved;
+    if (starved) {
+        // A whole list from before is better than a part of this one.
+        std::lock_guard lock(s->mutex);
+        if (s->current && s->current->complete && !s->current->starved) {
+            snap->chunks = s->current->chunks;
+            snap->files = s->current->files;
+        }
+    }
     snap->complete = true;
     snap->truncated = truncated;
     snap->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
@@ -284,7 +308,11 @@ void run(SharedPtr s) {
         progressive = !s->current || !s->current->complete;
     }
     for (;;) {
-        scan(s, progressive);
+        try {
+            scan(s, progressive);
+        } catch (const std::bad_alloc &) {
+            // Not even for the news of it. What was listed before stays.
+        }
         s->finished = g_get_monotonic_time();
         std::lock_guard lock(s->mutex);
         if (!s->again || s->stop) {
@@ -327,7 +355,12 @@ void ProjectIndex::rescan() {
     shared->running = true;
     lock.unlock();
     if (shared->thread.joinable()) shared->thread.join();
-    shared->thread = std::thread(run, shared);
+    try {
+        shared->thread = std::thread(run, shared);
+    } catch (const std::exception &) {  // The next change in the folder tries again.
+        lock.lock();
+        shared->running = shared->again = false;
+    }
 }
 
 bool ProjectIndex::scanning() const {

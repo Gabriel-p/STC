@@ -138,6 +138,7 @@ struct Buffer {
     JournalMeta meta;     // For buffers restored from a journal.
     uint64_t gen = 0;     // 0: nothing on disk.
     bool need_base = false;
+    std::string unkept;   // Why the last try to keep its text failed.
     // While a save runs Scintilla's save point is where its text was taken,
     // and this says where it was before, or -1.
     struct SaveMark {
@@ -323,7 +324,7 @@ struct Window {
     int zoom = 0;             // Shared by every view.
     uint64_t view_clock = 0;  // Orders views by last use.
     std::deque<fs::path> recent_files, closed_files;
-    guint journal_timer = 0, session_timer = 0;
+    guint journal_timer = 0, retry_timer = 0, session_timer = 0;
     bool quitting = false, quit_requested = false, quit_signal = false, closed = false;
     bool session_enabled = true, dialog_open = false;
     bool force_plain = false, force_wrap = false;  // STC_PLAIN / STC_WRAP benchmark modes.
@@ -477,11 +478,17 @@ struct Window {
             return;
         }
         Buffer *outer = util_buffer;
+        struct Back {  // Also when there is no memory for what f does.
+            Window *w;
+            Buffer *outer;
+            ~Back() {
+                w->util.send(SCI_SETDOCPOINTER, 0, outer ? outer->doc : w->blank);
+                w->util_buffer = outer;
+            }
+        } back{this, outer};
         util_buffer = b;  // Changes made through util reach the language servers.
         util.send(SCI_SETDOCPOINTER, 0, b->doc);
         f(util);
-        util.send(SCI_SETDOCPOINTER, 0, outer ? outer->doc : blank);
-        util_buffer = outer;
     }
     Buffer *util_buffer = nullptr;
 
@@ -562,7 +569,7 @@ struct Window {
     void journal_record(Buffer *b, const SCNotification *n);
     void schedule_flush();
     void flush_journal();
-    void checkpoint(Buffer *b);
+    bool checkpoint(Buffer *b);
     void journal_clean(Buffer *b);
     JournalMeta meta_for(Buffer *b);
 
@@ -575,6 +582,11 @@ struct Window {
     std::vector<std::string> startup_notes;  // Shown together once the window opens,
     std::string startup_text;                // and not replaced by the first file.
     void journal_failures();  // Reports failed journal writes and retries them.
+    void not_kept(const std::vector<std::pair<Buffer *, std::string>> &failed);
+    // The mark in the bottom bar while unsaved text cannot be kept.
+    void show_unkept();
+    GtkWidget *unkept_label = nullptr;
+    std::string unkept_said;
 
     // Project files (projects.cpp). A window either shows the plain session or
     // one project file, which it keeps up to date. Each has a process of its own.
@@ -698,6 +710,7 @@ struct Window {
     uint64_t match_serial = 0;  // The buffer that has the match filled.
     void replace_one();
     void replace_all();
+    int replace_expressions(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem);
     void find_all();
     void find_under();
     // Where the selected word appears.

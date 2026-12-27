@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.8.8-alpha](https://img.shields.io/badge/version-0.8.8--alpha-3f9c8f)
+![Version 0.8.9-alpha](https://img.shields.io/badge/version-0.8.9--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -183,7 +183,7 @@ Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but n
 
 ## Credits
 
-**Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, shows terminals with [VTE](https://gitlab.gnome.org/GNOME/vte), likewise, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
+**Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/), and searches with [PCRE2](https://github.com/PCRE2Project/pcre2). It checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, shows terminals with [VTE](https://gitlab.gnome.org/GNOME/vte), likewise, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
 
 **Modelled on.** Much of STC does what these projects do, written anew:
 

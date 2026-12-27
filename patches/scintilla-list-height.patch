@@ -1,0 +1,27 @@
+--- a/gtk/PlatGTK.cxx
++++ b/gtk/PlatGTK.cxx
+@@ -1680,9 +1680,24 @@
+ }
+ #endif
+ 
++#if GTK_CHECK_VERSION(3,0,0)
++// STC patch: a list that is, for a moment, shorter than its scroll bar can be
++// made GTK compute a negative size for the bar and log a critical warning. The
++// list's window is made as small as possible when it closes, and the size
++// may only arrive once it is open again. What does not fit is cut off instead.
++static void small_scroller_size_allocate(GtkWidget *widget, GtkAllocation *allocation) {
++	GtkAllocation room = *allocation;
++	gint least = 0;
++	gtk_widget_get_preferred_height(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(widget)), &least, nullptr);
++	room.height = MAX(room.height, least);
++	GTK_WIDGET_CLASS(small_scroller_parent_class)->size_allocate(widget, &room);
++}
++#endif
++
+ static void small_scroller_class_init(SmallScrollerClass *klass) {
+ #if GTK_CHECK_VERSION(3,0,0)
+ 	GTK_WIDGET_CLASS(klass)->get_preferred_height = small_scroller_get_preferred_height;
++	GTK_WIDGET_CLASS(klass)->size_allocate = small_scroller_size_allocate;
+ #else
+ 	GTK_WIDGET_CLASS(klass)->size_request = small_scroller_size_request;
+ #endif

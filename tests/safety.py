@@ -4,7 +4,8 @@ undo_in_save: what is on the disk and on the screen differ, so the tab must not
 be clean, whether Undo comes during the save or long after it. no_folder: STC
 cannot keep unsaved text, says so, and asks before quitting. The others: text
 left by an earlier STC whose log cannot be written, a file there is no memory
-for, and files that only look like STC's temporary ones.
+for, a save and a copy there is none for, the mark in the bottom bar, and files
+that only look like STC's temporary ones.
 """
 
 import os
@@ -139,6 +140,7 @@ def no_folder(v, home):
     try:
         with start(v, home, [path], "notes.txt") as app:
             app.wait("Unsaved text is not protected, so save often")
+            app.wait("unkept Unsaved text is not protected")
             v.key("x")
             app.wait("edit us=")
             v.key(CTRL, "q")
@@ -274,6 +276,84 @@ def no_memory(v, home):
     print("no_memory: a file that does not fit is refused, and the text that was open stays")
 
 
+def held(app, room):
+    """Lets STC take that many bytes more than it has, or any."""
+    limit = resource.RLIM_INFINITY
+    if room is not None:
+        limit = int(Path(f"/proc/{app.process.pid}/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE") + room
+    resource.prlimit(app.process.pid, resource.RLIMIT_AS, (limit, resource.RLIM_INFINITY))
+
+
+def low_memory(v, home):
+    configure(home)
+    big = home / "big.txt"
+    line = b"0123456789abcde\n"
+    big.write_bytes(line * 65536 * 96)
+    size = big.stat().st_size
+    with start(v, home, [big], "big.txt", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.8)
+        held(app, 32 << 20)
+        v.key("x")
+        app.wait("message Unsaved changes to big.txt are not protected against a crash: there is not enough memory", 15)
+        app.wait("unkept Unsaved changes to big.txt")
+        v.key("y")
+        v.key(CTRL, "s")
+        app.wait("dialog Could not save")
+        sleep(0.2)
+        v.key("Return")
+        sleep(0.2)
+        assert "There is not enough memory to save it." in app.text(), app.text()[-600:]
+        assert app.process.poll() is None and big.stat().st_size == size
+        assert dirty(v, "big.txt")
+        v.key(CTRL, "q")  # It cannot be kept for the next start either.
+        app.wait("dialog Unsaved changes cannot be kept")
+        sleep(0.2)
+        v.key("Escape")
+        sleep(0.2)
+        assert app.process.poll() is None
+        assert app.text().count("message Unsaved changes to big.txt are not protected") == 1, "said more than once"
+        held(app, None)
+        app.wait("unkept none", 25)  # Without a key.
+        v.key(CTRL, "s")
+        app.wait("saved bytes=", 15)
+        sleep(0.2)
+        assert not dirty(v, "big.txt")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=15) == 0
+    with big.open("rb") as f:
+        assert f.read(6) == b"xy0123" and big.stat().st_size == size + 2
+    print("low_memory: what cannot be copied stays open, marked and unsaved until there is room")
+
+
+def marked(v, home):
+    """The mark in the bottom bar stays while the recovery folder takes nothing."""
+    configure(home)
+    path = home / "notes.txt"
+    path.write_text("one\n")
+    with start(v, home, [path], "notes.txt", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.3)
+        own = next(p.parent for p in (home / ".local/state/stc/recovery").rglob("lock"))
+        own.chmod(0o500)
+        try:
+            v.key("x")
+            app.wait("unkept Unsaved changes to notes.txt", 5)
+            v.key("y")
+            sleep(2.5)
+            assert app.text().count("message Unsaved changes to notes.txt") == 1, app.text()[-600:]
+            assert "unkept none" not in app.text()
+        finally:
+            own.chmod(0o700)
+        app.wait("unkept none", 20)
+        app.process.kill()
+        app.process.wait()
+    with start(v, home, [path], "notes.txt") as app:
+        sleep(0.4)
+        assert app.clipboard() == b"xyone\n", app.clipboard()
+    print("marked: text that cannot be kept is marked until it is")
+
+
 def lookalikes(v, home):
     configure(home)
     path = home / "draft.txt"
@@ -292,7 +372,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, marked, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

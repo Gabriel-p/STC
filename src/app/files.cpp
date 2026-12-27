@@ -423,7 +423,9 @@ void Window::save(const BufferPtr &b, bool as) {
             return abandon();
         }
         target = normalize(*chosen);
-        overwrite = true;
+        // The dialog asked about a file that was there, not about one that appears from now on.
+        std::error_code ec;
+        overwrite = fs::exists(target, ec);
     }
     if (target == settings_path() && !settings_accepted(b)) {
         b->close_when_saved = quit_requested = false;
@@ -445,22 +447,27 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
                         const std::string *text) {
     auto job = std::make_shared<SaveJob>();
     const Values &v = settings.get(b->lang);
-    if (text) {
-        if (b->bom) job->bytes = "\xef\xbb\xbf";
-        job->bytes += *text;
-    } else {
-        with_doc(b.get(), [&](Editor &e) {
-            if (v.trim) e.trim_trailing_whitespace();
-            if (v.final_newline) e.ensure_newline(b->eol);
-            mark_save(b.get(), e);
-            if (b->bom) job->bytes = "\xef\xbb\xbf";
-            job->bytes += e.text();
-        });
+    std::shared_ptr<const std::string> kept;
+    try {
+        if (text) {
+            job->bytes = *text;
+        } else {
+            with_doc(b.get(), [&](Editor &e) {
+                if (v.trim) e.trim_trailing_whitespace();
+                if (v.final_newline) e.ensure_newline(b->eol);
+                mark_save(b.get(), e);
+                job->bytes = e.text();
+            });
+        }
+        if (b->bom) job->bytes.insert(0, "\xef\xbb\xbf");
+        // A copy for the local history, before the text takes the file's encoding.
+        // The settings are not kept: they may hold a token.
+        if (keeps_history(b.get()) && target != settings_path() && job->bytes.size() <= history::Limits{}.file_bytes)
+            kept = std::make_shared<const std::string>(job->bytes);
+    } catch (const std::bad_alloc &) {
+        job->bytes = {};
+        job->error = "There is not enough memory to save it.";  // Told below, like any failure.
     }
-    // A copy for the local history, before the text takes the file's encoding.
-    // The settings are not kept: they may hold a token.
-    const bool keeps = keeps_history(b.get()) && target != settings_path() && job->bytes.size() <= history::Limits{}.file_bytes;
-    const auto kept = keeps ? std::make_shared<const std::string>(job->bytes) : nullptr;
     job->target = target;
     job->charset = b->charset;
     job->expected = target == b->path ? b->disk : Stamp{};
@@ -586,6 +593,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, boo
     };
     auto begin = [job, finished, kept, root = history_folder()] {
         background([job, kept, root] {
+            if (!job->error.empty()) return;
             if (kept) history::keep_first(root, job->target);
             job->run();
         }, finished);
@@ -754,10 +762,11 @@ void Window::request_quit(bool signal) {
         flush_journal();
         journal->drain();
         std::string lost;
-        for (const auto &f : journal->take_failures())
-            for (auto &b : buffers)
-                if (b->id == f.id && b->dirty && lost.find(b->name()) == std::string::npos)
-                    lost += (lost.empty() ? "" : ", ") + b->name();
+        const auto failed = journal->take_failures();
+        for (auto &b : buffers) {
+            const bool here = b->need_base || std::any_of(failed.begin(), failed.end(), [&](const auto &f) { return f.id == b->id; });
+            if (here && b->ready && b->dirty && !b->preview && b->setup_done) lost += (lost.empty() ? "" : ", ") + b->name();
+        }
         if (!lost.empty()) {
             const int answer = ask("Unsaved changes cannot be kept",
                                    "The recovery journal could not be written for " + lost +
@@ -767,6 +776,7 @@ void Window::request_quit(bool signal) {
                 quit_requested = false;
                 for (auto &b : buffers)
                     if (b->dirty) b->need_base = true;
+                schedule_flush();  // Tries again, and marks what it cannot keep.
                 return;
             }
         }
@@ -777,10 +787,8 @@ void Window::request_quit(bool signal) {
 void Window::finish_quit() {
     if (project_closing) launch({"--no-project"});
     quitting = true;
-    if (journal_timer) {
-        g_source_remove(journal_timer);
-        journal_timer = 0;
-    }
+    if (journal_timer) g_source_remove(std::exchange(journal_timer, 0));
+    if (retry_timer) g_source_remove(std::exchange(retry_timer, 0));
     flush_journal();
     if (start_guard_timer) start_guard_done();  // Quitting early is not a failed start.
     write_session();
@@ -831,7 +839,12 @@ void Window::journal_record(Buffer *b, const SCNotification *n) {
     if (!b->gen || b->need_base) {
         b->need_base = true;
     } else if ((n->modificationType & SC_MOD_INSERTTEXT) && n->text) {
-        record_insert(b->pending, n->position, n->text, n->length);
+        try {
+            record_insert(b->pending, n->position, n->text, n->length);
+        } catch (const std::bad_alloc &) {  // The whole text is tried instead, and says so if it fails.
+            b->pending = {};
+            b->need_base = true;
+        }
     } else if (n->modificationType & SC_MOD_DELETETEXT) {
         record_delete(b->pending, n->position, n->length);
     } else {
@@ -853,45 +866,99 @@ void Window::schedule_flush() {
 void Window::flush_journal() {
     if (!journal || !journal->ok()) return;
     journal_failures();
+    std::vector<std::pair<std::string, uint64_t>> again;  // The texts that could not be kept before.
     for (auto &b : buffers) {
         if (!b->ready || !b->dirty || b->preview || !b->setup_done) {
             b->pending.clear();
             continue;
         }
         if (b->need_base || !b->gen || b->logged > checkpoint_bytes) {
-            checkpoint(b.get());
+            if (checkpoint(b.get()) && !b->unkept.empty()) again.emplace_back(b->id, b->gen);
         } else if (!b->pending.empty()) {
             b->logged += b->pending.size();
             journal->append(b->id, b->gen, std::move(b->pending));
             b->pending.clear();
         }
     }
-    journal->then([this] { if (!closed && !quitting) journal_failures(); });
+    journal->then([this, again = std::move(again)] {
+        if (closed || quitting) return;
+        journal_failures();
+        for (const auto &[id, gen] : again)
+            for (auto &b : buffers)
+                if (b->id == id && b->gen == gen && !b->need_base) b->unkept.clear();
+        show_unkept();
+    });
 }
 
 void Window::journal_failures() {
-    const auto failed = journal->take_failures();
-    if (failed.empty()) return;
-    std::string names;
-    for (const auto &f : failed)
+    std::vector<std::pair<Buffer *, std::string>> failed;
+    for (const auto &f : journal->take_failures())
         for (auto &b : buffers)
             if (b->id == f.id && !b->need_base) {
                 b->need_base = true;  // The next flush writes the whole text again.
-                names += (names.empty() ? "" : ", ") + b->name();
+                failed.emplace_back(b.get(), "the recovery journal in " + display_path(journal->dir()) + " could not be written (" + f.error + ")");
             }
-    if (names.empty()) return;
-    message("Unsaved changes to " + names + " are not protected against a crash: the recovery journal in " +
-            display_path(journal->dir()) + " could not be written (" + failed.back().error + ").");
+    not_kept(failed);
 }
 
-void Window::checkpoint(Buffer *b) {
-    std::string text;
-    with_doc(b, [&](Editor &e) { text = e.text(); });
-    ++b->gen;
-    journal->checkpoint(meta_for(b), std::move(text));
+// Says it once for each text, and the mark in the bottom bar stays until it is kept.
+void Window::not_kept(const std::vector<std::pair<Buffer *, std::string>> &failed) {
+    std::string names;
+    for (const auto &[b, why] : failed)
+        if (std::exchange(b->unkept, why).empty()) names += (names.empty() ? "" : ", ") + b->name();
+    if (!names.empty())
+        message("Unsaved changes to " + names + " are not protected against a crash: " + failed.back().second + ".");
+    if (!failed.empty()) show_unkept();
+}
+
+void Window::show_unkept() {
+    if (!unkept_label || closed) return;
+    std::string tip;
+    if (!journal_works()) {
+        if (journal && kind != WindowKind::Settings)
+            tip = "Unsaved text is not protected, so save often: the folder " + display_path(own_state / "recovery") +
+                  " cannot be used (" + journal->problem() + ").";
+    } else {
+        std::string names, why;
+        for (auto &b : buffers)
+            if (!b->unkept.empty()) {
+                names += (names.empty() ? "" : ", ") + b->name();
+                why = b->unkept;
+            }
+        if (!names.empty()) tip = "Unsaved changes to " + names + " are not protected against a crash: " + why + ". STC keeps trying.";
+        // What was in the way may be gone, also when nobody types.
+        if (!names.empty() && !retry_timer && !quitting)
+            retry_timer = g_timeout_add_seconds(15, [](gpointer data) -> gboolean {
+                auto *w = static_cast<Window *>(data);
+                w->retry_timer = 0;
+                w->flush_journal();
+                return G_SOURCE_REMOVE;
+            }, this);
+    }
+    if (tip == unkept_said) return;
+    unkept_said = tip;
+    gtk_widget_set_tooltip_text(unkept_label, tip.empty() ? nullptr : tip.c_str());
+    gtk_widget_set_visible(unkept_label, !tip.empty());
+    if (trace) std::fprintf(stderr, "unkept %s\n", tip.empty() ? "none" : tip.c_str());
+}
+
+// False when there is no memory for a copy of the text.
+bool Window::checkpoint(Buffer *b) {
+    try {
+        std::string text;
+        with_doc(b, [&](Editor &e) { text = e.text(); });
+        ++b->gen;
+        journal->checkpoint(meta_for(b), std::move(text));
+    } catch (const std::bad_alloc &) {
+        b->need_base = true;
+        b->pending = {};
+        not_kept({{b, "there is not enough memory for a copy of it"}});
+        return false;
+    }
     b->need_base = false;
     b->pending.clear();
     b->logged = 0;
+    return true;
 }
 
 void Window::journal_clean(Buffer *b) {
@@ -900,6 +967,7 @@ void Window::journal_clean(Buffer *b) {
     b->need_base = false;
     b->pending.clear();
     b->logged = 0;
+    if (!std::exchange(b->unkept, {}).empty()) show_unkept();
 }
 
 }  // namespace stc

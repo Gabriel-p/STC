@@ -322,6 +322,24 @@ void SaveJob::run() {
     }
 }
 
+// Gives the file a name that nothing has yet. False with errno, EEXIST when something has it.
+static bool rename_new(const fs::path &from, const fs::path &to) {
+    if (!::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE)) return true;
+    if (errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP) return false;
+    // Not every file system can. A second name does the same, where there are any.
+    if (!::link(from.c_str(), to.c_str())) {
+        ::unlink(from.c_str());
+        return true;
+    }
+    if (errno == EEXIST) return false;
+    struct stat st;
+    if (!::lstat(to.c_str(), &st)) {
+        errno = EEXIST;
+        return false;
+    }
+    return !::rename(from.c_str(), to.c_str());
+}
+
 void SaveJob::write() {
     if (!from_utf8(bytes, charset)) charset.clear();
     fs::path real = target;
@@ -400,9 +418,14 @@ void SaveJob::write() {
         status = Conflict;
         return;
     }
-    if (::rename(temp.c_str(), real.c_str())) {
+    if (exists || overwrite ? ::rename(temp.c_str(), real.c_str()) != 0 : !rename_new(temp, real)) {
         const int saved = errno;
         ::unlink(temp.c_str());
+        if (saved == EEXIST && !exists && !overwrite) {  // Made by another program meanwhile.
+            result = Stamp::of(real);
+            status = expected.exists ? Conflict : Exists;
+            return;
+        }
         error = "Could not replace the file: " + describe_errno(saved) + ". The original is unchanged.";
         return;
     }

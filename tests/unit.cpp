@@ -18,6 +18,7 @@
 #include "project/linediff.hpp"
 #include "project/projectfile.hpp"
 #include "project/scan.hpp"
+#include "project/pattern.hpp"
 #include "project/search.hpp"
 #include "io/history.hpp"
 #include "project/hunks.hpp"
@@ -45,6 +46,7 @@
 #include <Scintilla.h>
 #include <SciLexer.h>
 #include <glib.h>
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
@@ -52,14 +54,36 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <map>
+#include <new>
+#include <random>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 extern const Lexilla::LexerModule lmPython, lmLatex, lmProps;
+
+// For the tests without memory: how many more allocations succeed, or -1 for all.
+static std::atomic<long> allocations_left{-1};
+static thread_local bool may_fail = true;  // In this thread.
+
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
+void *operator new(size_t size) {
+    if (may_fail && allocations_left >= 0 && allocations_left.fetch_sub(1) <= 0) {
+        allocations_left = 0;
+        throw std::bad_alloc();
+    }
+    if (void *p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void *operator new(size_t size, const std::nothrow_t &) noexcept { return std::malloc(size ? size : 1); }
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, size_t) noexcept { std::free(p); }
 
 using namespace stc;
 
@@ -202,6 +226,36 @@ void test_save(const fs::path &dir) {
     CHECK(read(file) == "elsewhere\n");
     CHECK(save(file, "three\n", ok.result, true).status == SaveJob::Ok);
     CHECK(read(file) == "three\n");
+
+    // A file that another program makes while a new one is saved stays.
+    int first = 0;
+    for (int round = 0; round < 40 && first < 3; ++round) {
+        const fs::path place = dir / ("race" + std::to_string(round) + ".py");
+        bool theirs = false;
+        std::atomic<bool> done{false};
+        std::thread other([&] {
+            const std::string prefix = "." + place.filename().string() + ".stc-";
+            auto seen = [&] {
+                std::error_code ec;
+                for (const auto &e : fs::directory_iterator(dir, ec))
+                    if (e.path().filename().string().starts_with(prefix)) return true;
+                return false;
+            };
+            while (!done && !seen()) g_usleep(100);
+            const int fd = ::open(place.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+            theirs = fd >= 0 && ::write(fd, "theirs", 6) == 6;
+            if (fd >= 0) ::close(fd);
+        });
+        const auto job = save(place, std::string(8 << 20, 'x'), {});
+        done = true;
+        other.join();
+        CHECK(job.status == (theirs ? SaveJob::Exists : SaveJob::Ok));
+        CHECK(read(place).size() == (theirs ? 6u : 8u << 20));
+        first += theirs;
+        fs::remove(place);
+    }
+    CHECK(first > 0);
+    for (const auto &e : fs::directory_iterator(dir)) CHECK(e.path().filename().string().find(".stc-") == std::string::npos);
 
     // Save As over an existing name asks first.
     const fs::path other = dir / "b.py";
@@ -1190,6 +1244,154 @@ std::vector<SearchFile> run_search(const fs::path &root, std::vector<TextSearch:
     return out;
 }
 
+// Every match and what it becomes, as "from-to:text" joined by blanks.
+std::string all_matches(const std::string &pattern, const std::string &text, const std::string &with = "\\0", bool case_sensitive = true, bool word = false) {
+    const Pattern p(pattern, true, case_sensitive, word);
+    if (!p.error().empty()) return "pattern";
+    const Replacement r(with, p);
+    if (!r.error().empty()) return "replacement";
+    Finder f(p);
+    std::string out;
+    auto empty = Finder::Empty::Allowed;
+    for (size_t pos = 0;;) {
+        const auto result = f.first(text, pos, {}, empty);
+        if (result == Finder::Result::TooHard) return out + "hard";
+        if (result == Finder::Result::None) return out;
+        out += std::to_string(f.from()) + "-" + std::to_string(f.to()) + ":" + f.expand(text, r) + " ";
+        empty = f.from() == f.to() ? Finder::Empty::NotAtStart : Finder::Empty::Allowed;
+        pos = f.to();
+    }
+}
+
+void test_pattern() {
+    CHECK(all_matches("^  ", "    a\n  b\n", "") == "0-2: 6-8: ");
+    CHECK(all_matches("foo(?=bar)", "foobar foo", "X") == "0-3:X ");
+    CHECK(all_matches("a\\nb", "a\nb a\r\nb") == "0-3:a\nb ");
+    CHECK(all_matches("$", "a\r\nb\n", ";") == "1-1:; 4-4:; 5-5:; ");  // Before the \r of Windows.
+    // A line does not start between the two, or removing empty lines would take half of an end.
+    CHECK(all_matches("^\\n", "a\r\nb\r\n\n") == "6-7:\n " && all_matches("^\\r?\\n", "a\r\n\r\nb", "") == "3-5: ");
+    CHECK(all_matches("\\n", "a\r\n", "") == "2-3: " && all_matches("\\n|^b", "a\r\nb", "") == "2-3: 3-4: ");
+    CHECK(all_matches(".+", "a\r\nb") == "0-1:a 3-4:b ");
+    CHECK(all_matches("x*", "axb", "-") == "0-0:- 1-2:- 2-2:- 3-3:- ");
+    CHECK(all_matches("\\w+", "\xc3\xb1" "and\xc3\xba \xff\xc3\xa9") == "0-7:\xc3\xb1" "and\xc3\xba 9-11:\xc3\xa9 ");
+    CHECK(all_matches("\xc3\x89", "\xc3\xa9", "e", false) == "0-2:e " && all_matches("\xc3\x89", "\xc3\xa9").empty());
+    CHECK(all_matches("a|\xc3\xb1", "la a \xc3\xb1" "a \xc3\xb1", "\\0", true, true) == "3-4:a 9-11:\xc3\xb1 ");
+    // Replacements.
+    CHECK(all_matches("(\\w+)=(?<right>\\w+)", "ab=cd", "\\g<right>=\\1\\\\x\\t\\x41\\x{e9}\\0") == "0-5:cd=ab\\x\tA\xc3\xa9" "ab=cd ");
+    CHECK(all_matches("(\\w+) (\\w+)", "one \xc3\xb1two", "\\u\\1 \\U\\2\\E \\u\\L\\1x\\E") == "0-9:One \xc3\x91TWO Onex ");
+    CHECK(all_matches("(a)|(b)", "ab", "<\\2>") == "0-1:<> 1-2:<b> ");
+    for (const char *wrong : {"\\section", "tail\\", "\\2", "\\12", "\\g<none>", "\\g<1", "\\x", "\\x{zz}", "\\x{110000}"})
+        CHECK(all_matches("(a)", "a", wrong) == "replacement");
+    CHECK(Pattern("ab(c", true, true, false).error() == "missing closing parenthesis, after character 4");
+    CHECK(Pattern("a(b", false, true, true).error().empty());
+    // Long lines ended the program with std::regex, from some 10,000 letters.
+    const std::string line(1000000, 'a');
+    CHECK(all_matches(".+", line, "") == "0-1000000: ");
+    CHECK(all_matches("(?:a|b)+", line.substr(0, 100000), "") == "0-100000: ");
+    // And others would take hours.
+    std::string code;
+    while (code.size() < 1000000) code += "for (int i = 0; i < n; ++i) call(x);\n";
+    // The last two are slow in one place, and only in the second half of the text.
+    for (const char *slow : {"(a|b)*[0-9#]", "(\\w)\\1*[0-9#]", "(\\w*)*[0-9#]", "a+a++[#~]", "(?<=a)a+[#~]"})
+        for (const bool watched : {true, false}) {
+            const Pattern p(slow, true, true, false);
+            Finder f(p, watched);
+            for (const std::string &text : {line, code + line}) {
+                f.rest();
+                const gint64 began = g_get_monotonic_time();
+                Finder::Result result = Finder::Result::Found;
+                for (size_t pos = 0; result == Finder::Result::Found; pos = f.to()) result = f.first(text, pos, {200000}, Finder::Empty::Never);
+                CHECK(result == Finder::Result::TooHard);
+                CHECK(g_get_monotonic_time() - began < 6000000);
+            }
+            const std::atomic<bool> stop{true};
+            CHECK(f.first(line, 0, {1000000000, &stop}) == Finder::Result::TooHard);
+        }
+    // The last match before a place is the last of those from a line's start.
+    auto last = [](const char *pattern, std::string text, size_t to) {
+        const Pattern p(pattern, true, true, false);
+        Finder f(p);
+        return f.last(text, to, {}) == Finder::Result::Found ? std::to_string(f.from()) + "-" + std::to_string(f.to()) : "none";
+    };
+    CHECK(last("\\w+", "one two\nthree\n\n\n", 17) == "8-13" && last("\\w+", "one two\nthree", 8) == "4-7");
+    CHECK(last("\\w+", "one two", 6) == "0-3" && last("\\w+", "one two", 2) == "none" && last("^", "a\nb", 2) == "2-2");
+    CHECK(last("a\\nb", "a\nb\na\nb\nc", 8) == "4-7" && last("a\\nb", "a\nb\na\nb\nc", 6) == "0-3" && last("x", "", 0) == "none");
+    CHECK(last("foo\\Kbar", "foobar bar", 10) == "3-6");
+    // GLib's expressions, which are of the same family, find the same.
+    std::mt19937 random(7);
+    const std::vector<std::string> pieces{"a", "b", "\xc3\xb1", ".", "\\w", "\\s", "\\n", "[ab]", "[^a]", "^", "$", "\\b", "(a|b)", "(b\\n?)", "(?:ab)", "(?=a)", "(?<=b)", "|"};
+    const std::vector<std::string> times{"", "", "", "*", "+", "?", "{2}", "*?"};
+    const std::vector<std::string> letters{"a", "a", "b", "b", "\xc3\xb1", " ", "\n", "\r\n", "1"};
+    int compared = 0;
+    for (int round = 0; round < 6000; ++round) {
+        std::string pattern, text;
+        for (int i = 1 + random() % 4; i > 0; --i) {
+            const auto &piece = pieces[random() % pieces.size()];
+            pattern += piece + (piece == "|" || piece == "^" || piece == "$" || piece == "\\b" || piece.starts_with("(?=") || piece.starts_with("(?<") ? "" : times[random() % times.size()]);
+        }
+        for (int i = random() % 30; i > 0; --i) text += letters[random() % letters.size()];
+        if (pattern.find('^') != pattern.npos && text.find('\r') != text.npos) continue;  // Checked above.
+        GRegex *re = g_regex_new(pattern.c_str(), GRegexCompileFlags(G_REGEX_MULTILINE | G_REGEX_NEWLINE_ANYCRLF), G_REGEX_MATCH_NOTEMPTY, nullptr);
+        if (!re) continue;
+        std::string theirs, ours;
+        GMatchInfo *info = nullptr;
+        for (g_regex_match(re, text.c_str(), GRegexMatchFlags(0), &info); g_match_info_matches(info); g_match_info_next(info, nullptr)) {
+            int a = 0, z = 0;
+            g_match_info_fetch_pos(info, 0, &a, &z);
+            theirs += std::to_string(a) + "-" + std::to_string(z) + " ";
+        }
+        g_match_info_free(info);
+        g_regex_unref(re);
+        const Pattern p(pattern, true, true, false);
+        Finder f(p, round % 2);
+        for (size_t pos = 0; f.first(text, pos, {}, Finder::Empty::Never) == Finder::Result::Found; pos = f.to())
+            ours += std::to_string(f.from()) + "-" + std::to_string(f.to()) + " ";
+        if (ours != theirs) std::fprintf(stderr, "pattern %s in %s: %s, not %s\n", pattern.c_str(), text.c_str(), ours.c_str(), theirs.c_str());
+        CHECK(ours == theirs);
+        ++compared;
+    }
+    CHECK(compared > 3000);
+}
+
+// Whatever allocation fails, the scan ends, says so and can go on later.
+void test_index_memory(const fs::path &dir) {
+    const fs::path proj = dir / "starved";
+    for (int d = 0; d < 6; ++d) {
+        for (int f = 0; f < 20; ++f) touch(proj / ("folder with a long name " + std::to_string(d)) / ("file with a long name " + std::to_string(f) + ".py"));
+        touch(proj / ("folder with a long name " + std::to_string(d)) / ".gitignore", "*.tmp\n");
+    }
+    may_fail = false;
+    int part = 0, whole = 0;
+    for (long left = 0; left < 20000 && whole < 3; left += left < 300 ? 1 : left / 20) {
+        ProjectIndex index(proj, ProjectFilter::defaults(), [](const SnapshotPtr &) {});
+        while (index.scanning()) g_usleep(20);
+        const auto before = index.snapshot();
+        CHECK(before && before->complete && before->files == 126);
+        allocations_left = left;
+        index.rescan();
+        const gint64 until = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+        while (index.scanning() && g_get_monotonic_time() < until) g_usleep(20);
+        const bool failed = allocations_left <= 0;
+        allocations_left = -1;
+        CHECK(!index.scanning());
+        const auto after = index.snapshot();
+        // What was listed before stays whole.
+        CHECK(after && after->complete && after->files == 126 && (failed || !after->starved));
+        failed ? ++part : ++whole;
+        index.rescan();
+        while (index.scanning()) g_usleep(20);
+        CHECK(index.snapshot()->files == 126 && !index.snapshot()->starved);
+    }
+    CHECK(part > 100 && whole == 3);
+    // The first list of a folder may be a part of it.
+    allocations_left = 200;
+    ProjectIndex index(proj, ProjectFilter::defaults(), [](const SnapshotPtr &) {});
+    while (index.scanning()) g_usleep(20);
+    allocations_left = -1;
+    CHECK(!index.snapshot() || !index.snapshot()->complete || index.snapshot()->starved || index.snapshot()->files == 126);
+    may_fail = true;
+}
+
 void test_search(const fs::path &dir) {
     const fs::path root = dir / "search";
     touch(root / "a.py", "def foo():\n    return foo_bar\n");
@@ -1216,6 +1418,27 @@ void test_search(const fs::path &dir) {
     o.whole_word = true;
     found = run_search(root, sources, o);
     CHECK(found.size() == 3 && found[0].matches == 1 && found[1].matches == 1);
+    // Many matches in one line, which may be the whole file.
+    {
+        std::string line = "\n\xc3\xa9";
+        for (int i = 0; i < 400000; ++i) line += "foo, ";
+        touch(root / "long.txt", line + "end\r\nfoo\n");
+        SearchOptions many;
+        many.pattern = "foo";
+        many.max_matches = 1000000;
+        for (const bool regex : {false, true}) {
+            many.regex = regex;
+            const gint64 began = g_get_monotonic_time();
+            const auto all = run_search(root, {{"long.txt", nullptr}}, many);
+            const gint64 took = g_get_monotonic_time() - began;
+            CHECK(all.size() == 1 && all[0].matches == 400001 && all[0].lines.size() == 2);
+            if (all.size() == 1 && all[0].lines.size() == 2) {
+                CHECK(all[0].lines[0].line == 1 && all[0].lines[0].start == 1 && all[0].lines[0].matches[399999].column == 2 + 399999 * 5);
+                CHECK(all[0].lines[1].line == 2 && all[0].lines[1].text == "foo" && all[0].lines[1].matches[0].column == 0);
+            }
+            CHECK(took < 3 * G_USEC_PER_SEC);
+        }
+    }
     // Regex replacements are expanded per match.
     SearchOptions r;
     r.pattern = "f(o+)_?(\\w*)";
@@ -1686,6 +1909,71 @@ void test_process() {
     CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
     Process missing;
     CHECK(!missing.start({{"/nonexistent/tool"}, {}, {}, ""}, error) && !error.empty());
+}
+
+// A child that reads nothing is ended before what waits for it takes the memory.
+void test_stalled_pipe() {
+    const auto usual = JsonPipe::limits;
+    JsonPipe::limits = {1 << 20, 200000, 64 << 20};
+    auto text = [](size_t size) { return json::Value::object({{"text", std::string(size, 'x')}}); };
+    auto until = [](auto done) {
+        const gint64 end = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
+        while (!done() && g_get_monotonic_time() < end) {
+            g_main_context_iteration(nullptr, FALSE);
+            g_usleep(500);
+        }
+    };
+    std::string error;
+    {
+        JsonPipe pipe;
+        int status = -1;
+        pipe.on_exit = [&](int s) { status = s; };
+        CHECK(pipe.start({{"/bin/sh", "-c", "sleep 60"}, {}, {}, "/"}, error));
+        for (int i = 0; i < 3; ++i) pipe.send(text(3 << 20));  // Many times the limit, but just now.
+        CHECK(!pipe.stalled());
+        g_usleep(300000);
+        CHECK(!pipe.stalled() && pipe.running());
+        pipe.send(text(1));
+        CHECK(pipe.stalled());
+        pipe.send(text(1));
+        until([&] { return status != -1; });
+        CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    }
+    {
+        // One that is slow to begin and then reads all is left alone.
+        JsonPipe pipe;
+        int status = -1;
+        pipe.on_exit = [&](int s) { status = s; };
+        CHECK(pipe.start({{"/bin/sh", "-c", "sleep 0.1; test $(head -c 37748736 | wc -c) = 37748736"}, {}, {}, "/"}, error));
+        for (int i = 0; i < 12; ++i) {
+            pipe.send(text(3 << 20));
+            g_usleep(20000);
+        }
+        pipe.send(text(100));
+        CHECK(!pipe.stalled());
+        until([&] { return status != -1; });
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    {
+        // And a server starts again, with its reason in the log.
+        const char *hello = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}";
+        LspClient::Spec spec;
+        spec.name = "deaf";
+        spec.process = {{"/bin/sh", "-c", "printf 'Content-Length: %d\\r\\n\\r\\n%s' " + std::to_string(std::strlen(hello)) + " '" + hello + "'; sleep 60"}, {}, {}, "/"};
+        LspClient client(std::move(spec));
+        int ready = 0;
+        client.on_ready = [&] { ++ready; };
+        client.start();
+        until([&] { return ready == 1; });
+        CHECK(ready == 1);
+        for (int i = 0; i < 3; ++i) client.notify("text", text(3 << 20));
+        g_usleep(300000);
+        client.notify("text", text(1));
+        until([&] { return client.state() != LspClient::State::Ready; });
+        CHECK(client.log().find("deaf read nothing of what STC sent and was ended.") != std::string::npos);
+        client.stop();
+    }
+    JsonPipe::limits = usual;
 }
 
 void test_interactive_process() {
@@ -2185,7 +2473,7 @@ void test_csv() {
 
     // Any text: lining up changes only spaces, twice is the same as once, and no field is lost.
     unsigned seed = 7;
-    for (int round = 0; round < 4000; ++round) {
+    for (int round = 0; round < 6000; ++round) {
         std::string text;
         for (int n = 0; n < 40; ++n) text += "ab,\t\" \n\r;#"[((seed = seed * 1103515245 + 12345) >> 16 & 0x7fff) % 10];
         for (Dialect d : {comma, noted, lines, tab, spaces}) {
@@ -2799,6 +3087,8 @@ int main() {
     test_ghost();
     test_texpreview();
     test_index(dir);
+    test_index_memory(dir);
+    test_pattern();
     test_search(dir);
     test_json();
     test_utf16();
@@ -2810,6 +3100,7 @@ int main() {
     test_spelling(dir);
     test_git(dir);
     test_process();
+    test_stalled_pipe();
     test_interactive_process();
     test_repl_text();
     test_highlight();

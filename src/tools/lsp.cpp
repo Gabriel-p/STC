@@ -417,6 +417,7 @@ void LspClient::exited(int status) {
     if (WIFEXITED(status)) how = "exited with status " + std::to_string(WEXITSTATUS(status));
     else if (WIFSIGNALED(status)) how = std::string("was killed by signal ") + std::to_string(WTERMSIG(status));
     else how = "stopped";
+    if (pipe && pipe->stalled()) how = "read nothing of what STC sent and was ended";
     std::string tail = pipe ? pipe->stderr_tail() : "";
     note(spec.name + " " + how + ".");
     if (tracing) std::fprintf(stderr, "lsp %s exited %s\n", spec.name.c_str(), how.c_str());

@@ -201,6 +201,7 @@ void Window::add_folder_row(const fs::path &dir) {
 // Names an added folder's files from the folder's own name on, off the main
 // thread, and leaves out what the project's other folders already list.
 void Window::more_files(MoreFolder &folder, const SnapshotPtr &snap) {
+    if (snap->starved) message("There is not enough memory to list all of " + display_path(folder.path) + ".");
     std::vector<std::string> others;
     const std::string mine = folder.path.string() + "/";
     auto other = [&](const fs::path &p) {
@@ -1134,6 +1135,8 @@ void Window::files_changed() {
         filter_goto();
     if (files->complete && files->truncated)
         message("The project has more files than the index limit; Go to File and Find in Files see part of it.");
+    if (files->complete && files->starved)
+        message("There is not enough memory to list the whole project; Go to File and Find in Files may miss files.");
     if (files->complete && search_waiting) {
         search_waiting = false;
         start_search(search_replace_after);

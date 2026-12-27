@@ -1,6 +1,7 @@
 #pragma once
 
 #include "io/disk.hpp"
+#include "project/pattern.hpp"
 
 #include <atomic>
 #include <memory>
@@ -8,8 +9,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-typedef struct _GRegex GRegex;
 
 namespace stc {
 
@@ -81,9 +80,8 @@ public:
 
 private:
     void worker();
-    void search_one(size_t index);
-    bool match_text(const std::string &data, SearchFile &file);
-    std::string check_replacement() const;  // What is wrong with it for a regular expression.
+    void search_one(size_t index, Finder *matcher);
+    bool match_text(const std::string &data, SearchFile &file, Finder *matcher);
     void note_trouble(const std::string &path, const std::string &reason, bool partial);
     void add_context(std::string_view text, SearchFile &file) const;
 
@@ -91,7 +89,8 @@ private:
     std::vector<Source> sources;
     SearchOptions options;
     std::string error_;
-    GRegex *regex = nullptr, *raw = nullptr;
+    std::unique_ptr<Pattern> pattern;  // None for plain text.
+    std::unique_ptr<Replacement> replacement;  // For a regular expression.
     std::vector<std::unique_ptr<SearchFile>> results;
     std::unique_ptr<std::atomic<uint8_t>[]> done;
     std::atomic<size_t> cursor{0};

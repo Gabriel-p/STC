@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(stc VERSION 0.8.8 LANGUAGES C CXX)
+project(stc VERSION 0.8.9 LANGUAGES C CXX)
 set(STC_STAGE "-alpha")  # Follows the number in --version; empty for a stable release.
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,10 +17,10 @@ if(STC_HEADERS)
     -l:libgtk-3.so.0 -l:libgdk-3.so.0 -l:libpangocairo-1.0.so.0
     -l:libpango-1.0.so.0 -l:libcairo.so.2 -l:libcairo-gobject.so.2 -l:libatk-1.0.so.0
     -l:libgdk_pixbuf-2.0.so.0 -l:libgio-2.0.so.0 -l:libgobject-2.0.so.0
-    -l:libglib-2.0.so.0 -l:libgmodule-2.0.so.0 -l:libfontconfig.so.1)
+    -l:libglib-2.0.so.0 -l:libgmodule-2.0.so.0 -l:libfontconfig.so.1 -l:libpcre2-8.so.0)
 else()
   find_package(PkgConfig REQUIRED)
-  pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0 gmodule-no-export-2.0 fontconfig)
+  pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0 gmodule-no-export-2.0 fontconfig libpcre2-8)
   target_link_libraries(desktop INTERFACE PkgConfig::GTK3)
 endif()
 
@@ -37,7 +37,8 @@ add_library(engine STATIC ${editor_sources} ${sci}/gtk/scintilla-marshal.c
   ${lexer_sources} ${lex}/lexers/LexPython.cxx ${lex}/lexers/LexLaTeX.cxx ${lex}/lexers/LexProps.cxx
   ${CMAKE_CURRENT_BINARY_DIR}/LexBibTeX.cxx)
 target_include_directories(engine PUBLIC ${sci}/include ${lex}/include ${lex}/lexlib PRIVATE ${sci}/src)
-target_compile_definitions(engine PUBLIC GTK)
+# STC has its own regular expressions, in src/project/pattern.cpp. std::regex can end the program in a long line.
+target_compile_definitions(engine PUBLIC GTK PRIVATE NO_CXX11_REGEX)
 target_link_libraries(engine PUBLIC desktop)
 # The themes are part of the program, which writes them to the settings folder.
 # The first two complete the files that leave colours out.
@@ -59,7 +60,7 @@ add_executable(stc src/main.cpp src/theme.cpp ${CMAKE_CURRENT_BINARY_DIR}/themes
   src/app/folding.cpp src/app/selecting.cpp src/app/symbols.cpp src/app/cells.cpp src/app/hunks.cpp src/app/localhistory.cpp
   src/app/citation.cpp src/app/preview.cpp src/app/blame.cpp
   src/editor/editor.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/editor/markup.cpp src/editor/rst.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
-  src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp
+  src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp src/project/pattern.cpp
   src/project/projectfile.cpp src/project/icons.cpp src/project/linediff.cpp src/project/hunks.cpp src/project/scan.cpp src/project/git.cpp
   src/tools/json.cpp src/tools/csv.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/prose.cpp src/tools/hardwrap.cpp src/tools/spell.cpp src/tools/remember.cpp
   src/tools/blocks.cpp src/tools/symbols.cpp src/tools/pycell.cpp src/tools/cite.cpp src/tools/ghost.cpp src/tools/texpreview.cpp src/io/history.cpp)
@@ -72,7 +73,7 @@ set_source_files_properties(src/app/count.cpp PROPERTIES COMPILE_OPTIONS -O3)
 
 # Unit checks for the journal, saves, ignore rules, ranking, index and search.
 add_executable(stc-unit tests/unit.cpp src/theme.cpp ${CMAKE_CURRENT_BINARY_DIR}/themes.cpp src/app/settings.cpp src/app/keymap.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/editor/markup.cpp src/editor/rst.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
-  src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp
+  src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp src/project/pattern.cpp
   src/project/projectfile.cpp src/project/icons.cpp src/project/linediff.cpp src/project/hunks.cpp src/project/scan.cpp src/project/git.cpp
   src/tools/json.cpp src/tools/csv.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/prose.cpp src/tools/hardwrap.cpp src/tools/spell.cpp src/tools/remember.cpp
   src/tools/blocks.cpp src/tools/symbols.cpp src/tools/pycell.cpp src/tools/cite.cpp src/tools/ghost.cpp src/tools/texpreview.cpp src/io/history.cpp)
