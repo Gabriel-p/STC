@@ -611,6 +611,48 @@ def restarted_while_formatting(v, home):
         del v.env["FAKE_LSP_DELAY_MS"]
 
 
+def encoded_while_formatting(v, home):
+    """Save with Encoding while a save waits for Ruff: the file has the encoding and what Ruff made of the text."""
+    print("encoded while formatting", flush=True)
+    path = home / "enc.py"
+    bom, wide = b"\xef\xbb\xbf", b"\xff\xfe" + "xv=1\n".encode("utf-16-le")
+    not_all = "the newer text is not saved"
+    # Keys after Ctrl+S, what is in the file then, whether something is unsaved, and the editor's text.
+    ways = ((["b"], bom + b"xv=1\n", False, b"xv=1\n"),
+            (["b", "l"], wide, False, b"xv=1\n"),
+            (["b", "s"], bom + b"xv=1\n", False, b"xv=1\n"),
+            # What is typed after the request stays out, and so does the format.
+            (["b", "y"], bom + b"xv=1  \n", True, b"xyv=1  \n"),
+            # Before it: a save of its own, with both.
+            (["y", "b"], bom + b"xyv=1\n", False, b"xyv=1\n"))
+    v.env["FAKE_LSP_DELAY_MS"] = "900"
+    try:
+        for keys, saved, unsaved, text in ways:
+            python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", format_timeout_ms="8000")
+            with (home / ".config/stc/settings-user.ini").open("a") as f:
+                f.write("\n[keys]\nencoding_utf_8_bom=ctrl+alt+b\nencoding_utf_16_le=ctrl+alt+l\n")
+            path.write_bytes(b"v=1  \n")
+            with start(v, home, [path], "enc.py", fresh=True) as app:
+                app.wait("lsp Ruff ready", timeout=15)
+                v.key("x")
+                app.wait("edit us=")
+                v.key(CTRL, "s")
+                app.wait("message Formatting enc.py")
+                for key in keys:
+                    v.key("y") if key == "y" else v.key(CTRL, "s") if key == "s" else v.key(CTRL, ALT, key)
+                wait_for(lambda: path.read_bytes() == saved, lambda: f"{keys}: {path.read_bytes()}\n{app.text()[-1500:]}", 15)
+                sleep(1.5)  # Nothing is written over it.
+                assert path.read_bytes() == saved, (keys, path.read_bytes())
+                assert dirty(v, "enc.py") == unsaved, (keys, titles(v))
+                assert (not_all in app.text()) == ("y" in keys), (keys, app.text()[-1500:])
+                v.key(CTRL, "a")
+                assert app.clipboard() == text, (keys, app.clipboard())
+                assert path.read_bytes() == saved, (keys, path.read_bytes())
+    finally:
+        del v.env["FAKE_LSP_DELAY_MS"]
+    print("encoded_while_formatting: formatted, in the new encoding, and saved")
+
+
 def config_pickup(v, home):
     """The servers hear of settings files that change, appear or go, in the folders above the open files."""
     print("config pickup", flush=True)
@@ -917,7 +959,7 @@ def hover_fixes(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = [sync_and_offsets, slow_server, restarted_while_formatting, config_pickup, server_crash, tools_absent, format_on_save, project_trust, hover_paint, hover_card, hover_fixes, python_scenario]
+        tests = [sync_and_offsets, slow_server, restarted_while_formatting, encoded_while_formatting, config_pickup, server_crash, tools_absent, format_on_save, project_trust, hover_paint, hover_card, hover_fixes, python_scenario]
         only = sys.argv[1:]
         for test in tests:
             if not only or test.__name__ in only:

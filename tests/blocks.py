@@ -195,6 +195,7 @@ def at_many_places(v, home):
 
         def copies(want):
             put_clipboard(v, "nothing")
+            wait_for(lambda: selected(v, "clipboard") == b"nothing", "the clipboard was not set")  # xclip ends before that.
             v.key(CTRL, "c")
             whole = "\n".join([want] * 8000)
             wait_for(lambda: selected(v, "clipboard").decode() == whole, lambda: f"not {want}: {selected(v, 'clipboard')[:80]}", 20)
@@ -218,8 +219,10 @@ def at_many_places(v, home):
         v.key(ALT, SHIFT, "Down")
         for _ in range(4):
             v.key(CTRL, SHIFT, "a")
-        got = copied(v)
-        assert got.count("Xyz") in (2, 8000), got[:200]
+        put_clipboard(v, "nothing")
+        wait_for(lambda: selected(v, "clipboard") == b"nothing", "the clipboard was not set")
+        v.key(CTRL, "c")
+        wait_for(lambda: selected(v, "clipboard").count(b"Xyz") in (2, 8000), lambda: str(selected(v, "clipboard")[:200]), 20)
     print("at_many_places: from a letter to the line, and back")
 
 
@@ -272,6 +275,110 @@ def pasting(v, home):
         assert f.read_text().endswith("def f():def f():"), f.read_text()
 
 
+def copied_parts(v, home):
+    """From the history each selection gets its part of a copy, as right after the copy."""
+    configure(home)
+    source, target = home / "a.txt", home / "b.txt"
+    lines = [(CTRL, "a"), (CTRL, SHIFT, "l")]
+    # Two rows each: from "aa" to "bb", and the same two rows further down.
+    pairs = [(CTRL, "Home"), (SHIFT, "Down"), (SHIFT, "End"), (CTRL, "d")]
+    ways = (("one\ntwo\n\n", lines, ["one", "two", ""]), ("\none\ntwo", lines, ["", "one", "two"]),
+            ("one\n\nthree", lines, ["one", "", "three"]), ("aa\nbb\n-\naa\nbb\n", pairs, ["aa\nbb", "aa\nbb"]))
+    for text, keys, parts in ways:
+        source.write_text(text)
+        rows = [f"{i} X\n" for i in range(len(parts))]
+        target.write_text("".join(rows))
+        want = "".join(row.replace("X", part) for row, part in zip(rows, parts))
+        with start(v, home, [target, source], "a.txt", fresh=True) as app:
+            app.wait("menus filled")
+            for k in keys:
+                v.key(*k)
+                sleep(0.05)
+            app.wait(f"| {len(parts)} selections")
+            v.key(CTRL, "c")
+            sleep(0.2)
+            v.key("Escape")
+            v.key(CTRL, "End")
+            v.key(SHIFT, "Up")
+            v.key(SHIFT, "Up")
+            v.key(CTRL, "c")  # Another copy, of one selection.
+            sleep(0.2)
+            v.key(CTRL, "Page_Up")
+            sleep(0.4)
+
+            def select_all_x():
+                v.key(CTRL, "Home")
+                for k in (("End",), (SHIFT, "Left"), (ALT, "F3")):
+                    v.key(*k)
+                sleep(0.3)
+
+            select_all_x()
+            v.key(CTRL, "k")
+            v.key(CTRL, "v")
+            sleep(0.4)
+            v.key("Down")
+            v.key("Return")
+            sleep(0.4)
+            app.save()
+            assert target.read_text() == want, (text, target.read_text())
+            v.key(CTRL, "z")  # One step, and it is on the clipboard now.
+            sleep(0.2)
+            app.save()
+            assert target.read_text() == "".join(rows), target.read_text()
+            select_all_x()
+            v.key(CTRL, "v")
+            sleep(0.4)
+            app.save()
+            assert target.read_text() == want, (text, target.read_text())
+    print("copied_parts: empty ones, and of several lines")
+
+
+def indented_at_many_places(v, home):
+    """Paste and Indent at 20,000 places, with a caret after each of them."""
+    configure(home)
+    f = home / "many.txt"
+    count = 20000
+    # In a line with more, on a blank line, and in the indentation of code.
+    f.write_text("a X b\n    X\n" * (count // 2))
+    with start(v, home, [f], "many.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, "f")
+        sleep(0.2)
+        type_text(v, "X")
+        app.wait("find 1 of ")
+        v.key(ALT, "Return")
+        app.wait(f"| {count} selections", 20)
+        sleep(0.5)
+        put_clipboard(v, "abc")
+        sleep(0.2)
+        begin = clock()
+        v.key(CTRL, SHIFT, "v")
+        app.wait("pasted indented", 60)
+        taken = clock() - begin
+        app.wait(f"| {count} selections", 20)
+        edits = app.text().count("edit us=")
+        v.key("y")
+        wait_for(lambda: app.text().count("edit us=") > edits, "no edit", 40)
+        app.save()
+        assert f.read_text() == "a abcy b\n    abcy\n" * (count // 2), f.read_text()[:200]
+        assert taken < (15 if "asan" in str(APP) else 1.5), taken  # It took 2.7 s.
+    # The main caret is still the main one: after Escape only that is left.
+    f.write_text("X X X\nend\n")
+    with start(v, home, [f], "many.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(SHIFT, "Right")
+        v.key(ALT, "F3")
+        sleep(0.2)
+        put_clipboard(v, "abc")
+        v.key(CTRL, SHIFT, "v")
+        app.wait("pasted indented")
+        v.key("Escape")
+        v.key("y")
+        app.save()
+        assert f.read_text() == "abcy abc abc\nend\n", f.read_text()
+    print("indented_at_many_places: %.2f s, and each caret is after its text" % taken)
+
+
 def symbols(v, home):
     """Names of every Python, LaTeX and BibTeX file of the project, also unsaved ones."""
     configure(home)
@@ -302,7 +409,7 @@ def symbols(v, home):
         app.wait("paper.tex:2")
 
 
-TESTS = [folding, fold_kinds, selections, at_many_places, pasting, symbols]
+TESTS = [folding, fold_kinds, selections, at_many_places, pasting, copied_parts, indented_at_many_places, symbols]
 
 
 def run():

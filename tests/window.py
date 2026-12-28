@@ -2518,6 +2518,20 @@ def whole_words(v, home):
             app.save()
             assert path.read_text() == "x\nx\ncatalog bobcat x dog dogma\n", (before, path.read_text())
             v.key("Escape")
+        # Nor when the text has changed since, and they are at the same places.
+        for before in ([], [(SHIFT, "Right")] * 3 + [(CTRL, "d"), ("Escape",)]):
+            v.key(CTRL, "a")
+            put(v, "cat_cat\ncatalog bobcat cat\n")
+            v.key(CTRL, "v")
+            sleep(0.2)
+            v.key(CTRL, "Home")
+            for keys in before + [(CTRL, "Home")] + [("Right",)] * 3 + [("Delete",), ("Return",), (CTRL, "Home"), (SHIFT, "Down"), (SHIFT, "Down"), (CTRL, SHIFT, "l"), (ALT, "F3")]:
+                v.key(*keys)
+                sleep(0.05)
+            v.key("x")
+            app.save()
+            assert path.read_text() == "x\nx\ncatalog bobcat x\n", (before, path.read_text())
+            v.key("Escape")
         v.key(CTRL, "a")
         put(v, text)
         v.key(CTRL, "v")

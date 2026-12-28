@@ -102,6 +102,7 @@ struct Buffer {
         std::optional<Format> format;  // From Save with Encoding.
     };
     size_t saving_revision = 0;   // Of the text that the running save writes.
+    bool formatting = false;      // That save waits for Ruff, and has written nothing yet.
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
     std::optional<Saved> agreed;  // For Quit, while it waits for its turn: the text that the answer was about.
     bool reloading = false;    // Its text is being read again from the disk.
@@ -516,6 +517,7 @@ struct Window {
     void watch_themes();
     void themes_changed();
     void set_dirty(Buffer *b, bool dirty);
+    void set_line_ends(Buffer *b, const Editor &e, int eol);  // For what is typed from now on.
     static void put_save_point(const Buffer *b, const Editor &e);
     void mark_save(Buffer *b, Editor &e);
     void end_save_mark(Buffer *b, bool saved);
@@ -574,8 +576,12 @@ struct Window {
     // Selections and what was copied (selecting.cpp).
     void expand_selection();
     void shrink_selection();
-    std::deque<std::string> copies;  // The last one first.
-    void note_copy(std::string text);
+    struct Copy {
+        std::string text;
+        std::vector<std::string> parts;  // Of each selection, if there were several.
+    };
+    std::deque<Copy> copies;  // The last one first.
+    void note_copy(Copy copy);
     void paste_and_indent();
     void paste_from_history();
 

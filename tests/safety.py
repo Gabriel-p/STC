@@ -15,7 +15,7 @@ import signal
 import sys
 from pathlib import Path
 
-from editor import CTRL, desktop, sleep, wait_for
+from editor import APP, CTRL, desktop, sleep, wait_for
 from project import command
 from python import FAKE, dirty, python_settings, titles
 from workflow import ALT, SHIFT, configure, journals, start, type_text
@@ -361,6 +361,7 @@ def queued_saves(v, home):
     large = home / "large.txt"
     line = "one two three\n"
     count = 6 << 20
+    limit = 90 if "asan" in str(APP) else 20
     large.write_text(line * count)
     with start(v, home, [large], "large.txt", fresh=True) as app:
         app.wait("menus filled")
@@ -372,19 +373,19 @@ def queued_saves(v, home):
         v.key("y")
         v.key(CTRL, "s")
         v.key("z")
-        app.wait("saved bytes=", 20, count=2)
+        app.wait("saved bytes=", limit, count=2)
         sleep(0.5)
         with large.open() as f:
             assert f.readline() == "xyone two three\n"
         assert large.stat().st_size == len(line) * count + 2
         assert dirty(v, "large.txt")
         # Without typing on, the second is for the text that is being written.
-        app.save()
+        app.save(timeout=limit)
         saves = app.saves()
         v.key("w")
         v.key(CTRL, "s")
         v.key(CTRL, "s")
-        app.wait("saved bytes=", 20, count=saves + 1)
+        app.wait("saved bytes=", limit, count=saves + 1)
         sleep(1)
         assert app.saves() == saves + 1 and not dirty(v, "large.txt")
 
@@ -1089,6 +1090,18 @@ def low_find_all(v, home):
             sleep(0.3)
         held(app, None)
         v.key("Escape")
+        sleep(0.2)
+        # Nor does Alt+F3 make a list of them.
+        v.key(CTRL, "Home")
+        v.key(SHIFT, "Right")
+        sleep(0.5)
+        held(app, 32 << 20)
+        v.key(ALT, "F3")
+        app.wait("dialog 2,400,000 places are too many to edit at once", 30, count=3)
+        sleep(0.3)
+        v.key("Return")
+        app.wait("answer 0", count=3)
+        held(app, None)
         sleep(0.2)
         assert not dirty(v, "big.txt") and "selections\n" not in app.text()
         v.key(ALT, "1")

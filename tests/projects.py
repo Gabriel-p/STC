@@ -725,7 +725,28 @@ def new_project(v, home):
         focus(v, "a.py (work) - STC")
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
-    print("new_project: an empty window of its own, saved as a project and opened again")
+    # The side bar of the plain window lists the projects, and a click there opens
+    # one. In a new project, and in a project without folders, there is no list.
+    state = home / ".local/state/stc"
+    for args, title, listed in (([], "untitled - STC", True), (["--new-project"], "untitled - STC", False), ([file], "(fresh) - STC", False)):
+        (state / "session.ini").unlink(missing_ok=True)
+        (state / "last-project").unlink(missing_ok=True)
+        with start(v, home, args, title) as app:
+            app.wait("menus filled")
+            v.click(60, 206)
+            if listed:
+                app.wait("project launch " + str(file))
+                focus(v, "(fresh) - STC")
+                pid = pid_of(v, file)
+                v.key(CTRL, "q")
+                wait_for(lambda: gone(pid), "the project stayed", 10)
+                focus(v, title)
+            else:
+                sleep(0.8)
+                assert "project launch" not in app.text(), app.text()[-1500:]
+            v.key(CTRL, "q")
+            assert app.process.wait(timeout=10) == 0
+    print("new_project: an empty window of its own, saved as a project and opened again, without a list of other projects")
 
 
 def not_found(v, home):

@@ -1,8 +1,21 @@
 Tells the container what Copy and Cut put on the clipboard, with a notification of
-STC's own, for Paste from History.
+STC's own, for Paste from History. The parts it came from go with it, and message
+2901 hands them back for a text that is about to be pasted.
 --- a/gtk/ScintillaGTK.cxx
 +++ b/gtk/ScintillaGTK.cxx
-@@ -1364,6 +1364,11 @@
+@@ -898,6 +898,11 @@
+ 
+ sptr_t ScintillaGTK::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
+ 	try {
++		if (iMessage == static_cast<Message>(2901)) {	// STC: SCI_SETCOPIEDPARTS.
++			copiedText = *reinterpret_cast<const std::string *>(wParam);
++			copiedParts = *reinterpret_cast<const std::vector<std::string> *>(lParam);
++			return 0;
++		}
+ 		switch (iMessage) {
+ 
+ 		case Message::GrabFocus:
+@@ -1364,6 +1369,12 @@
  		SelectionText *clipText = new SelectionText();
  		CopySelectionRange(clipText);
  		RememberCopy(*clipText);
@@ -10,6 +23,7 @@ STC's own, for Paste from History.
 +		scn.nmhdr.code = static_cast<Notification>(2900);	// STC: SCN_COPIED.
 +		scn.text = clipText->Data();
 +		scn.length = clipText->Length();
++		scn.lParam = reinterpret_cast<sptr_t>(&copiedParts);
 +		NotifyParent(scn);
  		StoreOnClipboard(clipText);
  #if PLAT_GTK_WIN32

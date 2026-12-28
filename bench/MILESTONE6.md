@@ -966,3 +966,21 @@ The panel with the terminals is in the first frame with the height it keeps. Wit
 The build is `3d9661835065`. Of the 28 suites 27 passed at the first try. `at_many_places` wanted the number of all matches, which STC does not count to the end on a busy computer; the test is corrected, and the suite passed since. The Wayland tests and the unit checks passed. Of 58 tests with AddressSanitizer 56 passed at the first try. One of the others is that test, and the other was held to the time limit of the ordinary build and passed three times since. There was no report from AddressSanitizer.
 
 Speed against 0.9.4, in alternating runs. The first frame came 0.8 ms earlier in the median of 20 pairs, and in 60 more starts of each the median was 134.2 ms against 134.5. Typing had 95th percentiles of 18.2 and 18.0 ms in Python against 18.1 and 18.2, and of 17.9 and 17.9 ms in LaTeX against 18.0 and 17.8. Switching tabs took 14.8 ms on average against 14.5 in 400 switches of each, which is within the spread of the runs.
+
+## 0.9.6 An eighth outside review
+
+The review found six faults, all reproduced on 0.9.5 `3d9661835065`. "Save with Encoding" during a save that waits for Ruff wrote the unformatted text over the formatted one. Undo of a change of the line endings left Enter with the other kind. "Paste from History" lost the parts of a copy. Alt+F3 could follow the word rule of selections whose text had changed since. It also listed millions of places only to refuse them, and Paste and Indent was slow at thousands of places. The first and the fifth came with 0.9.5.
+
+| | 0.9.5 | 0.9.6 |
+| --- | ---: | ---: |
+| Alt+F3 refuses 2,400,000 places: more memory | 88 MiB | none |
+| The same: time, median of three runs in turn | 1.21 s | 0.77 s |
+| Paste and Indent at 20,000 places | 2.7 s | 0.3 to 0.6 s |
+
+The memory after 40 saves of an 8 MiB file levels off at about 100 MiB.
+
+`encoded_while_formatting` in `tests/python.py`, `line_ends` in `tests/encodings.py`, `copied_parts` and `indented_at_many_places` in `tests/blocks.py`, `whole_words` in `tests/window.py`, `low_find_all` in `tests/safety.py` and `new_project` in `tests/projects.py` fail with 0.9.5 and pass now.
+
+The build is `64c4269b0a13`. All 28 suites, the Wayland tests and the unit checks passed at the first try. In a second run, after changes to some tests, `python`, `latex` and `stress` missed limits of time while other programs were busy. Alone and in turn, 0.9.5 missed one in 3 of 9 runs and 0.9.6 in 1 of 9. Of 65 tests with AddressSanitizer 59 passed at the first try. Three of the others read the clipboard too early and are corrected, two missed limits of time, and `low_find_all` cannot be relied on there, as Find All gives up after 5 s. The first five passed three times since. There was no report from AddressSanitizer, and about 4,400 frames of the minimap were right.
+
+Speed against 0.9.5, in alternating runs. The median difference of the first frame was 0 and 2.5 ms in two times 30 pairs, the second time in favour of 0.9.6, and in 60 more starts of each the median was 145.8 ms against 145.7. Typing had 95th percentiles of 19.1 and 18.7 ms in Python against 18.6 and 18.3, and of 18.7 and 18.3 ms in LaTeX against 18.4 and 18.3. Switching tabs had medians of 9.7 and 9.9 ms against 13.2 and 13.9.

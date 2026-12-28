@@ -90,6 +90,11 @@ class App:
         self.v.key(CTRL, "c")
         sleep(0.15)
         self.v.key(CTRL, "End")
+        for _ in range(20):  # On a busy computer the first copy can take longer to be there.
+            try:
+                return selected(self.v, "clipboard")
+            except sp.CalledProcessError:
+                sleep(0.2)
         return selected(self.v, "clipboard")
 
 

@@ -9,6 +9,7 @@ import subprocess as sp
 import sys
 
 from latex import command
+from python import dirty
 from workflow import ALT, CTRL, SHIFT, configure, desktop, journals, sleep, start, type_text, wait_for
 
 LATIN = "caf\xe9 \x93quoted\x94 \x81\n".encode("latin-1") * 3
@@ -150,6 +151,68 @@ def asked_meanwhile(v, home):
     print("asked_meanwhile: during a save, after Cancel, and when the file cannot be written")
 
 
+def line_ends(v, home):
+    """Undo and Redo of a conversion also take the line ends of what is typed next with them, and so does a recovered text."""
+    configure(home, keymap="line_endings_crlf=ctrl+alt+w\nline_endings_lf=ctrl+alt+u\n")
+    f = home / "e.txt"
+    lf, crlf = b"one\ntwo\nthree\n", b"one\r\ntwo\r\nthree\r\n"
+
+    def typed(app, want, what):
+        """Enter in the first line."""
+        v.key(CTRL, "Home")
+        v.key("End")
+        v.key("Return")
+        v.key("x")
+        app.save()
+        assert f.read_bytes() == want, (what, f.read_bytes())
+
+    for before, after, key in ((lf, crlf, "w"), (crlf, lf, "u"), (b"one\r\ntwo\nthree\r\n", lf, "u")):
+        with_x = [text.replace(b"one", b"one" + end + b"x", 1) for text, end in ((before, before[3:-1].split(b"t")[0]), (after, after[3:-1].split(b"t")[0]))]
+        for steps, want in (([], with_x[1]), ([(CTRL, "z")], with_x[0]), ([(CTRL, "z"), (CTRL, "y")], with_x[1]),
+                            ([(CTRL, "z"), (CTRL, "y"), (CTRL, "z")], with_x[0])):
+            f.write_bytes(before)
+            with start(v, home, [f], "e.txt", fresh=True) as app:
+                app.wait("menus filled")
+                v.key(CTRL, ALT, key)
+                for keys in steps:
+                    sleep(0.1)
+                    v.key(*keys)
+                sleep(0.2)
+                typed(app, want, (before, steps))
+    # A text without line ends has nothing to convert, and is not unsaved by it.
+    f.write_bytes(b"one")
+    with start(v, home, [f], "e.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, ALT, "w")
+        sleep(0.3)
+        assert not dirty(v, "e.txt")
+        typed(app, b"one\r\nx", "one line")
+    # The journal has the kind as well, also when it was begun before the conversion.
+    for undo, want in ((False, b"one\r\nx\r\n"), (True, b"one\nx\n")):
+        f.write_bytes(lf)
+        with start(v, home, [f], "e.txt", fresh=True) as app:
+            app.wait("menus filled")
+            v.key(CTRL, "End")
+            v.key("a")
+            wait_for(lambda: journals(home), "no journal")
+            v.key(CTRL, ALT, "w")
+            if undo:
+                sleep(1.5)
+                v.key(CTRL, "z")
+            sleep(1.8)
+            app.process.send_signal(signal.SIGKILL)
+            app.process.wait()
+        with start(v, home, [], "e.txt") as app:
+            app.wait("recovered e.txt")
+            v.key(CTRL, "Home")
+            v.key("End")
+            v.key("Return")
+            v.key("x")
+            app.save()
+            assert f.read_bytes().startswith(want), (undo, f.read_bytes())
+    print("line_ends: with Undo and Redo, in both directions, and after a crash")
+
+
 def recovery(v, home):
     """Unsaved text comes back after a crash and is still saved in its encoding."""
     configure(home)
@@ -251,7 +314,7 @@ def large(v, home):
     print("large: 165 MiB opened, edited, searched and saved")
 
 
-TESTS = [round_trip, convert, asked_meanwhile, recovery, project, large]
+TESTS = [round_trip, convert, asked_meanwhile, line_ends, recovery, project, large]
 
 
 def run():

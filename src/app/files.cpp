@@ -429,6 +429,9 @@ void Window::save(const BufferPtr &b, bool as, std::optional<Buffer::Format> for
         // The text of this moment, and not what is typed before its turn comes.
         // An encoding that was asked for meanwhile stays.
         if (!format && b->queued) format = b->queued->format;
+        // While Ruff works nothing is written, so that save takes the encoding. A
+        // second one would put this text over what Ruff makes of it.
+        if (format && b->formatting && b->revision == b->saving_revision) b->saving_format = *format;
         // Without a change since then the running save writes it already.
         if (b->revision == b->saving_revision && (!format || *format == b->saving_format)) {
             b->queued.reset();

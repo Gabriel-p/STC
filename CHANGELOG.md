@@ -2,6 +2,16 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.6-alpha · 28 December 2026
+
+- "Project: New Project" opens a window with nothing in it. Its side bar listed your recent projects, which looked like a part of the new one. Only the plain window lists them now. "Project: Open Recent Project…" has them everywhere.
+- Fixed: "Save with Encoding" while a save waited for Ruff wrote the unformatted text over the formatted one. That save takes the new encoding now. This came with 0.9.5.
+- Fixed: after Undo of a change of the line endings, Enter and pasting still added the other kind, which gave a file with both. Undo, Redo and the text that comes back after a crash have the right one now.
+- Fixed: "Paste from History" pasted the whole text at every place if the copy had an empty last part, or parts of several lines. Each place gets its part, as right after the copy.
+- Fixed: Alt+F3 could change parts of other words because of a Ctrl+D made before the text was edited.
+- Alt+F3 needs no more memory to say that there are too many places. In 0.9.5 it took about 90 MB for 2.4 million.
+- Paste and Indent at thousands of places is much faster. 20,000 took 2.7 s and take about half a second.
+
 ## 0.9.5-alpha · 28 December 2026
 
 - Fixed: pasting over selections that touch each other lost their places. As many parts as selections are pasted one to each, and not the whole clipboard to all of them. This could fill a file with copies.

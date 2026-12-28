@@ -496,6 +496,10 @@ bool Editor::words_only() const {
     return from == to || whole_word(from, to);
 }
 
+void Editor::check_words() {
+    if (!word_spans.empty() && (send(SCI_GETSELECTIONS) != static_cast<sptr_t>(word_spans.size()) || spans() != word_spans)) word_spans.clear();
+}
+
 Editor::Spans Editor::spans() const {
     Spans all;
     for (sptr_t i = 0, n = send(SCI_GETSELECTIONS); i < n; ++i) all.emplace_back(send(SCI_GETSELECTIONNSTART, i), send(SCI_GETSELECTIONNEND, i));
@@ -521,36 +525,43 @@ void Editor::select_next(bool skip) {
 // What Select All Occurrences selects, in order: the matches of the main
 // selection, and the other selections that share no text with one. Those that
 // only touch one stay, but a caret there goes.
-Editor::Spans Editor::places_of_matches() const {
+void Editor::each_place(const std::function<void(sptr_t, sptr_t)> &found) const {
     const sptr_t main = send(SCI_GETMAINSELECTION), from = send(SCI_GETSELECTIONNSTART, main), to = send(SCI_GETSELECTIONNEND, main);
     const std::string text = range(from, to);
     const bool backwards = send(SCI_GETSELECTIONNCARET, main) == from;
-    Spans found, all;  // Caret and anchor.
+    struct Other {
+        sptr_t start, end;
+        bool backwards;
+        auto operator<=>(const Other &) const = default;
+    };
+    std::vector<Other> others;
+    for (sptr_t i = 0, n = send(SCI_GETSELECTIONS); i < n; ++i)
+        if (i != main) others.push_back({send(SCI_GETSELECTIONNSTART, i), send(SCI_GETSELECTIONNEND, i), send(SCI_GETSELECTIONNCARET, i) < send(SCI_GETSELECTIONNANCHOR, i)});
+    std::sort(others.begin(), others.end());
+    const auto give = [&](sptr_t start, sptr_t end, bool back) { found(back ? start : end, back ? end : start); };
+    size_t next = 0;
+    const auto match = [&](sptr_t start, sptr_t end) {
+        for (; next < others.size(); ++next) {
+            const Other &o = others[next];
+            const bool caret = o.start == o.end;
+            if (caret ? o.start > end : o.start >= end) break;
+            if (caret ? o.end < start : o.end <= start) give(o.start, o.end, o.backwards);
+        }
+        give(start, end, backwards);
+    };
     send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (words_only() ? SCFIND_WHOLEWORD : 0));
-    const auto add = [&](sptr_t a, sptr_t z) { found.emplace_back(backwards ? a : z, backwards ? z : a); };
     const auto look = [&](sptr_t pos, sptr_t end) {
         while (pos < end) {
-            send(SCI_SETTARGETRANGE, pos, end);
+            send(SCI_SETTARGETRANGE, static_cast<uptr_t>(pos), end);
             if (send(SCI_SEARCHINTARGET, text.size(), text.c_str()) < 0) return;
             pos = send(SCI_GETTARGETEND);
-            add(send(SCI_GETTARGETSTART), pos);
+            match(send(SCI_GETTARGETSTART), pos);
         }
     };
     look(0, from);
-    add(from, to);
+    match(from, to);
     look(to, send(SCI_GETLENGTH));
-    const auto start = [](const auto &s) { return std::min(s.first, s.second); };
-    const auto end = [](const auto &s) { return std::max(s.first, s.second); };
-    for (sptr_t i = 0, n = send(SCI_GETSELECTIONS); i < n; ++i) {
-        const std::pair<sptr_t, sptr_t> other(send(SCI_GETSELECTIONNCARET, i), send(SCI_GETSELECTIONNANCHOR, i));
-        const bool caret = other.first == other.second;
-        const auto next = std::partition_point(found.begin(), found.end(),
-                                               [&](const auto &f) { return caret ? end(f) < start(other) : end(f) <= start(other); });
-        if (next == found.end() || (caret ? start(*next) > end(other) : start(*next) >= end(other))) all.push_back(other);
-    }
-    all.insert(all.end(), found.begin(), found.end());
-    std::sort(all.begin(), all.end(), [&](const auto &a, const auto &b) { return std::pair(start(a), end(a)) < std::pair(start(b), end(b)); });
-    return all;
+    for (; next < others.size(); ++next) give(others[next].start, others[next].end, others[next].backwards);
 }
 
 void Editor::select_all_matches() {
@@ -561,13 +572,12 @@ void Editor::select_all_matches() {
     } else {
         // Scintilla scrolls to each and looks through all others for it. Here they
         // are added in order, and the text stays where it is.
-        const Spans all = places_of_matches();
-        sptr_t chosen = 0;
-        for (size_t i = 0; i < all.size(); ++i) {
-            send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(all[i].first), all[i].second);
-            if (std::min(all[i].first, all[i].second) == from && std::max(all[i].first, all[i].second) == to) chosen = static_cast<sptr_t>(i);
-        }
-        send(SCI_SETMAINSELECTION, chosen);
+        sptr_t count = 0, chosen = 0;
+        each_place([&](sptr_t caret, sptr_t anchor) {
+            if (std::min(caret, anchor) == from && std::max(caret, anchor) == to) chosen = count;
+            send(count++ ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(caret), anchor);
+        });
+        send(SCI_SETMAINSELECTION, static_cast<uptr_t>(chosen));
     }
     word_mode = words;
     word_spans = spans();
@@ -576,7 +586,9 @@ void Editor::select_all_matches() {
 size_t Editor::matches_of_selection() const {
     const sptr_t main = send(SCI_GETMAINSELECTION);
     if (send(SCI_GETSELECTIONNSTART, main) == send(SCI_GETSELECTIONNEND, main)) return 1;  // Its word is selected first.
-    return places_of_matches().size();
+    size_t count = 0;
+    each_place([&](sptr_t, sptr_t) { ++count; });
+    return count;
 }
 
 size_t Editor::lines_selected() {

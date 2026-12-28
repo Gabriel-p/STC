@@ -1146,6 +1146,7 @@ bool Window::attach(Group &g, Buffer *b) {
     const bool fresh = chosen->buf != target || chosen->doc != doc;
     if (fresh) {
         chosen->edit.send(SCI_SETDOCPOINTER, 0, target ? doc : blank);
+        chosen->edit.word_spans.clear();
         // As last measured, or from its first lines on.
         chosen->edit.send(SCI_SETSCROLLWIDTH, static_cast<uptr_t>(target ? std::max(1, target->widest_px) : 1));
         chosen->content = -1;
@@ -1652,6 +1653,13 @@ void Window::set_dirty(Buffer *b, bool dirty) {
     }
 }
 
+void Window::set_line_ends(Buffer *b, const Editor &e, int eol) {
+    e.send(SCI_SETEOLMODE, static_cast<uptr_t>(eol));
+    if (b->eol == eol) return;
+    b->eol = eol;
+    b->need_base = true;  // The journal names it beside the text.
+}
+
 void Window::put_save_point(const Buffer *b, const Editor &e) {
     e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(b->queued ? b->queued->at : b->save_mark->at));
 }
@@ -1688,6 +1696,8 @@ void Window::note_step(Buffer *b, const Editor &e, int kind) {
 void Window::notify(Group &g, View &view, SCNotification *n) {
     // Hidden views share documents with visible ones; only the visible view
     // of each group reports changes.
+    constexpr int text = SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT;
+    if (n->nmhdr.code == SCN_MODIFIED && (n->modificationType & text)) view.edit.word_spans.clear();  // They held another text.
     if (&view != g.view) return;
     switch (n->nmhdr.code) {
     case SCN_SAVEPOINTLEFT:
@@ -1706,6 +1716,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             sync_vbar(g);
         }
         if (n->updated & SC_UPDATE_SELECTION) {
+            view.edit.check_words();
             show_folded_caret(g);
             minimap_selection(g);
             if (g.index == focus) mark_words(g);
@@ -1721,6 +1732,10 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         break;
     case SCN_MODIFIED:
         minimap_changed(g, *n);
+        if ((n->modificationType & SC_MOD_CONTAINER) && g.shown) {
+            const auto step = LineEndStep::of(n->token);
+            set_line_ends(g.shown, view.edit, n->modificationType & SC_PERFORMED_UNDO ? step.from : step.to);
+        }
         if (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT)) {
             if (hover_card) hide_hover();
             Buffer *b = g.shown;
@@ -1774,7 +1789,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         break;
     }
     case kCopied:
-        note_copy(std::string(n->text, static_cast<size_t>(n->length)));
+        note_copy({std::string(n->text, static_cast<size_t>(n->length)), *reinterpret_cast<const std::vector<std::string> *>(n->lParam)});
         break;
     case SCN_CHARADDED:
         if (copilot && g.index == focus) copilot_sync();  // Before the text is drawn.

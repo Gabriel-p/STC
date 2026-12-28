@@ -3,6 +3,7 @@
 #include <concepts>
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 #include <gtk/gtk.h>
@@ -33,7 +34,16 @@ constexpr int inline_marker = 15;  // Lines whose change is shown in the text (h
 constexpr int change_margin = 0, number_margin = 1, symbol_margin = 2, fold_margin = 3;
 constexpr int old_style = 200, old_part_style = 201;  // What such a line was before.
 constexpr int ghost_style = 202;  // Suggested lines that are not in the file (copilot.cpp).
-constexpr unsigned kCopied = 2900;  // Scintilla tells what was copied (patches/scintilla-tell-copies.patch).
+// Of patches/scintilla-tell-copies.patch.
+constexpr unsigned kCopied = 2900;    // Scintilla tells what was copied, and in lParam the parts it came from.
+constexpr unsigned kSetParts = 2901;  // The parts, in lParam, of the text in wParam, for when that is pasted.
+
+// A change of the line ends in the undo history.
+struct LineEndStep {
+    int from, to;
+    uptr_t token() const { return static_cast<uptr_t>(from | to << 4); }
+    static LineEndStep of(sptr_t token) { return {static_cast<int>(token & 15), static_cast<int>(token >> 4 & 15)}; }
+};
 constexpr int info_marker = 20, warning_marker = 21, error_marker = 22;
 const char *language_name(Language language);
 namespace theme { struct Page; }
@@ -95,10 +105,13 @@ struct Editor {
     void select_next(bool skip);
     void select_all_matches();
     size_t matches_of_selection() const;  // How many selections there are after that.
-    Spans places_of_matches() const;
+    // Calls found with the caret and the anchor of each, in order. They are not
+    // listed, as there can be millions.
+    void each_place(const std::function<void(sptr_t, sptr_t)> &found) const;
     Spans spans() const;  // Start and end of each selection.
     bool whole_word(sptr_t from, sptr_t to) const;  // As the marks of a selected word have it.
     bool words_only() const;  // Whether the commands above look for whole words.
+    void check_words();       // Forgets it once the selections are others.
     size_t lines_selected();
     bool single_selection();
     void toggle_comment(Language language);

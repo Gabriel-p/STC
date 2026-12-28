@@ -83,10 +83,11 @@ void Window::shrink_selection() {
 
 // Only in memory, and only what was copied in STC: other programs put
 // passwords on the clipboard.
-void Window::note_copy(std::string text) {
+void Window::note_copy(Copy copy) {
+    const std::string &text = copy.text;
     if (text.empty() || text.size() > kLargestCopy || text.find_first_not_of(" \t\r\n") == std::string::npos) return;
-    std::erase(copies, text);
-    copies.push_front(std::move(text));
+    std::erase_if(copies, [&](const Copy &c) { return c.text == text; });
+    copies.push_front(std::move(copy));
     if (copies.size() > kCopies) copies.pop_back();
 }
 
@@ -113,8 +114,9 @@ void Window::paste_and_indent() {
         e.send(SCI_BEGINUNDOACTION);
         // From the last selection to the first, so their places stay right.
         Editor::Spans order = e.spans();
+        const auto main = order[static_cast<size_t>(e.send(SCI_GETMAINSELECTION))];
         std::sort(order.rbegin(), order.rend());
-        std::vector<sptr_t> carets;
+        std::vector<sptr_t> carets, grew;
         for (size_t i = 0; i < order.size(); ++i) {
             const auto [start, end] = order[i];
             const sptr_t line = e.line_of(start), first = e.send(SCI_POSITIONFROMLINE, line);
@@ -153,11 +155,20 @@ void Window::paste_and_indent() {
             const sptr_t to = above_code ? from : end;
             e.send(SCI_SETTARGETRANGE, static_cast<uptr_t>(from), to);
             e.send(SCI_REPLACETARGET, static_cast<uptr_t>(ends.size()), ends);
-            for (sptr_t &c : carets) c += static_cast<sptr_t>(ends.size()) - (to - from);
             carets.push_back(from + static_cast<sptr_t>(ends.size()));
+            grew.push_back(static_cast<sptr_t>(ends.size()) - (to - from));
         }
         e.send(SCI_ENDUNDOACTION);
-        for (size_t i = 0; i < carets.size(); ++i) e.send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(carets[i]), carets[i]);
+        // In the order of the text, each moved by what the ones before it added.
+        // Scintilla compares any other new one with all that there are.
+        sptr_t moved = 0;
+        for (size_t i = carets.size(); i-- > 0;) {
+            const sptr_t at = carets[i] + moved;
+            e.send(i + 1 < carets.size() ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(at), at);
+            moved += grew[i];
+        }
+        if (const auto at = std::find(order.rbegin(), order.rend(), main) - order.rbegin(); at < e.send(SCI_GETSELECTIONS))
+            e.send(SCI_SETMAINSELECTION, static_cast<uptr_t>(at));
         e.send(SCI_SCROLLCARET);
         if (w->trace) std::fprintf(stderr, "pasted indented\n");
     }, new Asked{this, b->serial, b->revision});
@@ -166,17 +177,19 @@ void Window::paste_and_indent() {
 void Window::paste_from_history() {
     if (copies.empty()) return message("Nothing was copied in STC yet.");
     palette_items.clear();
-    for (const std::string &text : copies) {
+    for (const Copy &copy : copies) {
+        const std::string &text = copy.text;
         const auto rows = 1 + std::count(text.begin(), text.end(), '\n') - (text.ends_with('\n') ? 1 : 0);
         std::string title;  // Its first line that says something.
         for (size_t from = std::min(text.find_first_not_of(" \t\r\n"), text.size()); from < text.size() && text[from] != '\n' && text[from] != '\r'; ++from)
             title += text[from] == '\t' ? ' ' : text[from];
         if (g_utf8_strlen(title.c_str(), -1) > 90) title = title.substr(0, static_cast<size_t>(g_utf8_offset_to_pointer(title.c_str(), 90) - title.c_str())) + "…";
-        palette_items.push_back({title, rows > 1 ? std::to_string(rows) + " lines" : "", [this, text] {
+        palette_items.push_back({title, rows > 1 ? std::to_string(rows) + " lines" : "", [this, copy] {
             if (current().tabs.empty()) new_file();
             const Editor &e = current().view->edit;
-            note_copy(text);  // It is the last one now.
-            e.send(SCI_COPYTEXT, static_cast<uptr_t>(text.size()), text);
+            note_copy(copy);  // It is the last one now.
+            e.send(SCI_COPYTEXT, static_cast<uptr_t>(copy.text.size()), copy.text);
+            e.send(kSetParts, reinterpret_cast<uptr_t>(&copy.text), reinterpret_cast<sptr_t>(&copy.parts));
             e.send(SCI_PASTE);
         }});
     }

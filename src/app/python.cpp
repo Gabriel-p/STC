@@ -1682,14 +1682,14 @@ void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrit
     } catch (const std::bad_alloc &) {
         return start_save(b, target, overwrite);  // Which tells of it.
     }
-    b->saving = true;  // Further saves queue behind this one.
+    b->saving = b->formatting = true;  // Further saves queue behind this one.
     message("Formatting " + b->name() + "…");
     std::weak_ptr<Buffer> weak = b;
     auto expected = std::make_shared<size_t>(revision);  // Sorting imports moves it on.
     auto finish = [this, weak, target, overwrite, snapshot, expected](bool formatted, bool late) {
         auto b = weak.lock();
         if (!b || closed) return;
-        b->saving = false;
+        b->saving = b->formatting = false;
         if (formatted || b->revision == *expected) {
             if (late) b->save_note = "not formatted: Ruff did not answer in time";
             start_save(b, target, overwrite);

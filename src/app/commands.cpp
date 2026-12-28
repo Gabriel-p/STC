@@ -495,9 +495,14 @@ void Window::register_commands() {
     auto set_eol = [this, editor, editable](int eol) {
         Buffer *b = current().shown;
         if (!b || !editable()) return;
-        editor().send(SCI_CONVERTEOLS, eol);
-        editor().send(SCI_SETEOLMODE, eol);
-        b->eol = eol;
+        Editor &e = editor();
+        const size_t before = b->revision;
+        e.send(SCI_BEGINUNDOACTION);
+        e.send(SCI_CONVERTEOLS, eol);
+        // Undo tells of this step too. A text without line ends has none, and stays as it was saved.
+        if (b->revision != before && b->eol != eol) e.send(SCI_ADDUNDOACTION, LineEndStep{b->eol, eol}.token());
+        e.send(SCI_ENDUNDOACTION);
+        set_line_ends(b, e, eol);
         refresh();
     };
     // Like Sublime's Save with Encoding: writes the file at once.
