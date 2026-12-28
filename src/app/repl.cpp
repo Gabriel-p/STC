@@ -44,6 +44,10 @@ void Window::python_run(bool interactive) {
     const fs::path file = b ? b->path : fs::path();
     if (!interactive && !file.empty() && b->lang != Language::Python)
         return message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
+    when_read([this, interactive, file, from = focus] { run_saved(interactive, file, from); });
+}
+
+void Window::run_saved(bool interactive, const fs::path &file, int from) {
     std::vector<BufferPtr> changed;
     for (auto &other : buffers)
         if (other->dirty && other->ready && !other->path.empty() && !other->preview) changed.push_back(other);
@@ -52,7 +56,7 @@ void Window::python_run(bool interactive) {
         std::string failed;
     };
     auto wait = std::make_shared<Wait>(Wait{changed.size(), {}});
-    auto go = [this, interactive, file, group = focus] { open_repl(interactive, file, group); };
+    auto go = [this, interactive, file, from] { open_repl(interactive, file, from); };
     if (changed.empty()) return go();
     for (auto &other : changed) {
         other->after_save.push_back([this, wait, go, name = other->name()](bool ok) {

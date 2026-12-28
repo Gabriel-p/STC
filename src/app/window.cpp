@@ -517,6 +517,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
         w->watch_settings(0);
         w->check_disk();
         w->maybe_rescan();
+        w->recents_soon();
         w->schedule_changes(true);  // Another program may have committed.
         return false;
     }), this);
@@ -619,7 +620,7 @@ void Window::stop_timers() {
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
-                          &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer, &wish_timer})
+                          &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer, &wish_timer, &recents_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)

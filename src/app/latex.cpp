@@ -517,11 +517,13 @@ std::vector<fs::path> Window::latex_participants(const LatexRoot &r, tex::FileFa
 // ── Builds ──────────────────────────────────────────────────────────────
 
 void Window::latex_build() {
-    Buffer *b = current().shown;
-    const uint64_t from = b ? b->serial : 0;
-    latex_with_root(b, true, [this, from](LatexRoot &r) {
-        r.view_from = from;
-        latex_request_build(r);
+    when_read([this] {
+        Buffer *b = current().shown;
+        const uint64_t from = b ? b->serial : 0;
+        latex_with_root(b, true, [this, from](LatexRoot &r) {
+            r.view_from = from;
+            latex_request_build(r);
+        });
     });
 }
 

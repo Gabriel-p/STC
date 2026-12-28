@@ -2,6 +2,15 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.8-alpha · 28 December 2026
+
+- Fixed: Save As over a file that is open in another tab left two tabs with different texts for that file, and F5 could run the one that was not shown. The other tab goes now, or shows the saved text if it is in another pane. If it has unsaved changes, STC saves nothing and shows you that tab.
+- Fixed: if a file was changed from outside while you stayed in STC, for example by a command in its terminal, and its folder was not open in the side bar, F5 ran the new text while the tab showed the old one. F5 and the LaTeX build look at the disk first now, and the tab shows what they use. STC also looks when you leave its terminal.
+- The side bar refuses to rename a file to the name of one that is still open in a tab.
+- Fixed: after "Project: Save Project As…" the side bar still offered the project that the window showed. The list of recent projects follows the project now, and other windows bring theirs up to date when you go to them.
+- The recent projects and folders scroll. A full list made the window at least 761 pixels high, too much for small screens.
+- Paste and Indent on thousands of blank lines is much faster. 8,000 took about 3 s and take about a tenth of a second.
+
 ## 0.9.7-alpha · 28 December 2026
 
 - The side bar lists recent projects in every window without a folder again, also in new projects and in saved ones. The list is called "Open a recent project" now, so that it does not look like a part of the project.

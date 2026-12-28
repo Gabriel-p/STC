@@ -391,18 +391,47 @@ void Window::build_sidebar_frame() {
     }), this);
 }
 
+Window::Recents Window::recents() const {
+    Recents r{project_file::recent(state_dir), {recent_folders.begin(), recent_folders.end()}};
+    std::erase(r.projects, project_file);
+    if (r.projects.size() > 5) r.projects.resize(5);
+    if (r.folders.size() > 8) r.folders.resize(8);
+    return r;
+}
+
+// A little later, as the click that brings the window to the front may be on one of them.
+void Window::recents_soon() {
+    if (recents_timer || !project_root.empty() || !gtk_widget_get_visible(sidebar)) return;
+    recents_timer = g_timeout_add(300, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        GdkModifierType keys{};
+        gdk_window_get_device_position(gtk_widget_get_window(w->window), gdk_seat_get_pointer(gdk_display_get_default_seat(gtk_widget_get_display(w->window))),
+                                       nullptr, nullptr, &keys);
+        if (keys & GDK_BUTTON1_MASK) return G_SOURCE_CONTINUE;
+        w->recents_timer = 0;
+        if (w->closed || !w->project_root.empty() || !gtk_widget_get_visible(w->sidebar) || w->recents() == w->recents_shown) return G_SOURCE_REMOVE;
+        GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(w->window));
+        const bool inside = focused && gtk_widget_is_ancestor(focused, w->sidebar_empty);
+        w->fill_sidebar_empty();
+        gtk_widget_show_all(w->sidebar_empty);
+        if (inside) gtk_widget_grab_focus(w->current().view->edit.widget);
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
 void Window::fill_sidebar_empty() {
     GList *old = gtk_container_get_children(GTK_CONTAINER(sidebar_empty));
     for (GList *item = old; item; item = item->next) gtk_widget_destroy(GTK_WIDGET(item->data));
     g_list_free(old);
     // STC's own class names: desktop themes style "heading" and the like with
     // other font sizes and weights, and each new face costs the first frame.
+    GtkWidget *into = sidebar_empty;
     auto add_label = [&](const char *text, const char *style) {
         auto *l = gtk_label_new(text);
         gtk_label_set_xalign(GTK_LABEL(l), 0);
         gtk_label_set_line_wrap(GTK_LABEL(l), true);
         gtk_style_context_add_class(gtk_widget_get_style_context(l), style);
-        gtk_box_pack_start(GTK_BOX(sidebar_empty), l, false, false, 0);
+        gtk_box_pack_start(GTK_BOX(into), l, false, false, 0);
     };
     add_label("FOLDERS", "stc-heading");
     add_label("No folder is open.", "stc-note");
@@ -429,20 +458,24 @@ void Window::fill_sidebar_empty() {
             if (std::error_code ec; project_file::named(p) && !fs::is_directory(p, ec)) w->open_path(p);
             else w->open_folder(p);
         }), this);
-        gtk_box_pack_start(GTK_BOX(sidebar_empty), button, false, false, 0);
+        gtk_box_pack_start(GTK_BOX(into), button, false, false, 0);
     };
-    auto projects = project_file::recent(state_dir);
-    std::erase(projects, project_file);
-    if (projects.size() > 5) projects.resize(5);
+    recents_shown = recents();
+    const auto &[projects, folders] = recents_shown;
+    if (projects.empty() && folders.empty()) return;
+    // They scroll, or a full list would make the window higher than some screens.
+    into = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    auto *scroller = gtk_scrolled_window_new(nullptr, nullptr);
+    gtk_widget_set_name(scroller, "recents");
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroller), 60);
+    gtk_container_add(GTK_CONTAINER(scroller), into);
+    gtk_container_set_focus_vadjustment(GTK_CONTAINER(into), gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller)));
+    gtk_box_pack_start(GTK_BOX(sidebar_empty), scroller, true, true, 0);
     if (!projects.empty()) add_label("OPEN A RECENT PROJECT", "stc-heading");  // Under "PROJECTS" they looked like a part of a new one.
     for (const auto &file : projects) add_recent(file, project_file::title(file));
-    if (recent_folders.empty()) return;
-    add_label("RECENT", "stc-heading");
-    size_t shown = 0;
-    for (const auto &folder : recent_folders) {
-        if (shown++ == 8) break;
-        add_recent(folder, folder.filename().string());
-    }
+    if (!folders.empty()) add_label("RECENT", "stc-heading");
+    for (const auto &folder : folders) add_recent(folder, folder.filename().string());
 }
 
 void Window::build_sidebar() {
@@ -1309,6 +1342,10 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
         const fs::path to = where.parent_path() / *name;
         std::error_code ec;
         if (fs::exists(to, ec)) return message(to.filename().string() + " already exists.");
+        // One that went from the disk can still be open, and there would be two texts of one file.
+        for (const auto &b : buffers)
+            if (const auto within = b->path.lexically_relative(to); !b->path.empty() && !within.empty() && *within.begin() != "..")
+                return message(b->name() + " is still open in a tab under that name. Close it first, or choose another name.");
         fs::rename(where, to, ec);
         if (ec) return message("Could not rename: " + ec.message());
         moved_on_disk(where, to);

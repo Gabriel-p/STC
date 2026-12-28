@@ -271,6 +271,26 @@ def counts(v, home):
     print("counts: of small and large files, after typing and undo, for new tabs")
 
 
+def changes_a_file(v, home):
+    """A file that a command changed is read again when you leave the terminal."""
+    configure(home)
+    shell(home)
+    proj = make(home)
+    # The side bar watches the folders that it shows, and this one it does not.
+    with start(v, home, [proj / "b.txt"], "b.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        sleep(0.5)
+        type_text(v, f"echo from the shell > {proj / 'b.txt'}\n")
+        wait_for(lambda: (proj / "b.txt").read_text() == "from the shell\n", "not written")
+        v.key(CTRL, "1")
+        app.wait("message Reloaded b.txt from disk.")
+        sleep(0.3)
+        assert app.clipboard() == b"from the shell\n", app.clipboard()
+    print("changes_a_file: the tab has the new text")
+
+
 def new_tab(v, home):
     """A new tab has the page of text files, near white in Mariana, until it becomes code."""
     configure(home)
@@ -890,7 +910,7 @@ def messages(v, home):
 
 
 def run():
-    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, late_size, first_frame, messages]
+    tests = [folders, keys, closing, flood, build, counts, changes_a_file, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, late_size, first_frame, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

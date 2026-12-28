@@ -379,6 +379,58 @@ def indented_at_many_places(v, home):
     print("indented_at_many_places: %.2f s, and each caret is after its text" % taken)
 
 
+def indented_on_blank_lines(v, home):
+    """Paste and Indent on thousands of blank lines, and the level it finds for them."""
+    configure(home)
+    f = home / "blank.py"
+    count = 8000
+    for unit in ("", " "):
+        f.write_text((unit + "\n") * count)
+        with start(v, home, [f], "blank.py", fresh=True) as app:
+            app.wait("menus filled")
+            if unit:
+                v.key(CTRL, "f")
+                sleep(0.2)
+                v.key("space")
+                app.wait("find 1 of ")
+                v.key(ALT, "Return")
+            else:
+                v.key(CTRL, "a")
+                v.key(CTRL, SHIFT, "l")
+            app.wait(" selections", 20)
+            sleep(0.6)
+            put_clipboard(v, "abc")
+            sleep(0.2)
+            begin = clock()
+            v.key(CTRL, SHIFT, "v")
+            app.wait("pasted indented", 60)
+            taken = clock() - begin
+            app.save()
+            got = f.read_text()
+            assert got.count("abc\n") >= count - 1 and set(got.split("\n")) <= {"abc", ""}, got[:80]
+            assert taken < (12 if "asan" in str(APP) else 1), taken  # It took 3 s.
+            v.key(CTRL, "z")  # One step.
+            sleep(0.2)
+            app.save()
+            assert f.read_text().count("\n") == count and "abc" not in f.read_text()
+    # Two runs of blank lines, with other levels above them.
+    f.write_text("def f():\n\n\n\nx = 1\n\n\n")
+    with start(v, home, [f], "blank.py", fresh=True) as app:
+        app.wait("menus filled")
+        goto(v, 2)
+        for _ in range(5):
+            v.key(ALT, SHIFT, "Down")
+            sleep(0.05)
+        app.wait("| 6 selections")
+        put_clipboard(v, "y()")
+        sleep(0.2)
+        v.key(CTRL, SHIFT, "v")
+        app.wait("pasted indented")
+        app.save()
+        assert f.read_text().startswith("def f():\n    y()\n    y()\n    y()\n    y()x = 1\ny()\ny()"), f.read_text()
+    print("indented_on_blank_lines: %.2f s" % taken)
+
+
 def symbols(v, home):
     """Names of every Python, LaTeX and BibTeX file of the project, also unsaved ones."""
     configure(home)
@@ -409,7 +461,7 @@ def symbols(v, home):
         app.wait("paper.tex:2")
 
 
-TESTS = [folding, fold_kinds, selections, at_many_places, pasting, copied_parts, indented_at_many_places, symbols]
+TESTS = [folding, fold_kinds, selections, at_many_places, pasting, copied_parts, indented_at_many_places, indented_on_blank_lines, symbols]
 
 
 def run():

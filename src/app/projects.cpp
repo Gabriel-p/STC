@@ -231,6 +231,7 @@ void Window::save_project_as() {
     mark_project();
     title();
     if (trace) std::fprintf(stderr, "project taken %s\n", file.c_str());
+    recents_soon();
     remember_last();
     message("Saved as " + display_path(file) + ". This window is the project's now and keeps the file up to date.");
 }

@@ -43,13 +43,82 @@ BufferPtr Window::make_buffer() {
 
 BufferPtr Window::find_buffer(const fs::path &path) {
     for (auto &b : buffers)
-        if (!b->path.empty() && b->path == path) return b;
+        if ((!b->path.empty() && b->path == path) || (b->saving && b->saving_to == path)) return b;
     const Stamp stamp = Stamp::of(path);
     if (!stamp.exists) return nullptr;
     for (auto &b : buffers)
         if (!b->path.empty() && b->disk.exists && b->disk.dev == stamp.dev && b->disk.ino == stamp.ino)
             return b;
     return nullptr;
+}
+
+// Another text of the same file, also under another name of its folder. A hard
+// link is a file of its own, as saving takes it out.
+BufferPtr Window::other_text_of(const fs::path &path, const Buffer *b) {
+    std::error_code ec;
+    const fs::path real = fs::weakly_canonical(path, ec);
+    const auto same = [&](const fs::path &p) { return !p.empty() && (p == path || (p.filename() == path.filename() && fs::weakly_canonical(p, ec) == real)); };
+    for (auto &other : buffers)
+        if (other.get() != b && (same(other->path) || (other->saving && same(other->saving_to)))) return other;
+    return nullptr;
+}
+
+// A file has one text in a window. Save As over a file that is open in another
+// tab replaces that text too, unless it would be lost.
+bool Window::may_replace(const fs::path &target, const Buffer *b) {
+    const BufferPtr other = other_text_of(target, b);
+    if (!other) return true;
+    const std::string name = target.filename().string();
+    if (!other->dirty && !other->saving && !other->reloading) return true;
+    if (!other->dirty) {
+        message(name + " is being read or saved in another tab. Nothing was saved; try again in a moment.");
+        return false;
+    }
+    ask("“" + name + "” has unsaved changes in another tab",
+        "Nothing was saved, so that neither text is lost. Save or close that tab first, or choose another name.", {{"_OK", 0}}, 0);
+    for (auto *g : shown_groups(&current()))
+        for (size_t i = 0; i < g->tabs.size(); ++i)
+            if (g->tabs[i].buf == other) return select(*g, static_cast<int>(i)), false;
+    return false;
+}
+
+// After Save As: the tabs that had the old text of the file show the new one,
+// or go if there is one with it in their pane. Says what became of them.
+std::string Window::take_tabs(const BufferPtr &b) {
+    std::string note;
+    while (const BufferPtr other = other_text_of(b->path, b.get())) {
+        if (other->dirty || other->saving) {  // Typed while the file was written.
+            copilot_forget(other.get());
+            other->path.clear();
+            other->label.clear();
+            other->untitled = ++untitled_count;
+            other->disk = {};
+            other->conflict = false;
+            other->opened.reset();
+            other->base_stale = other->need_base = true;
+            schedule_flush();
+            update_tabs(other.get());
+            note = "what you typed in its other tab is in " + other->name();
+            continue;
+        }
+        for (auto &g : groups) {
+            const auto at = [&](const BufferPtr &of) {
+                const auto t = std::find_if(g->tabs.begin(), g->tabs.end(), [&](const Tab &t) { return t.buf == of; });
+                return t == g->tabs.end() ? -1 : static_cast<int>(t - g->tabs.begin());
+            };
+            for (int old = at(other); old >= 0; old = at(other)) {
+                int with = at(b);
+                const bool front = g->active == old;
+                if (with < 0) with = add_tab(*g, b, old + 1);
+                if (front && g->index == focus) select(*g, with);
+                else if (front) show(*g, with);
+                drop_tab(*g, at(other));
+            }
+        }
+        forget(other.get());
+        note = "the tab with its old text is closed";
+    }
+    return note;
 }
 
 void Window::remember_recent(const fs::path &path) {
@@ -464,6 +533,11 @@ void Window::save(const BufferPtr &b, bool as, std::optional<Buffer::Format> for
         // The dialog asked about a file that was there, not about one that appears from now on.
         std::error_code ec;
         overwrite = fs::exists(target, ec);
+        if (!may_replace(target, b.get())) {
+            give_up(b.get());
+            return abandon();
+        }
+        b->saving_to = target;
     }
     if (target == settings_path() && !settings_accepted(b)) {
         give_up(b.get());
@@ -536,6 +610,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, Buf
 void Window::run_save(const std::shared_ptr<SaveRun> &run) {
     const BufferPtr &b = run->b;
     b->saving = true;
+    b->saving_to = run->job.target;
     message("Saving " + b->name() + "…");
     auto begin = [this, run, root = history_folder()] {
         background([run, root] {
@@ -595,6 +670,8 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
                             " lacks some of its characters, so it was saved as UTF-8";
         }
         if (moved) {
+            // The servers hear that the old text is closed before they get the new one.
+            if (const BufferPtr other = other_text_of(target, b.get())) python_untrack(other.get());
             python_untrack(b.get());
             Language lang = language_for(target);
             if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;  // Its text is a table still.
@@ -626,6 +703,8 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         schedule_branch(true);
         latex_saved(b.get());
         server_saved(b.get());
+        if (moved)
+            if (const std::string note = take_tabs(b); !note.empty()) job->warning += (job->warning.empty() ? "" : " · ") + note;
         update_tabs(b.get());
         title();
         refresh();
@@ -736,8 +815,12 @@ void Window::next_wish() {
             return request_quit(true);
         }
         if (dialog_open) {
-            if (!wishes.empty() || !unsettled.empty() || quit_requested) wish_later();
+            if (!wishes.empty() || !unsettled.empty() || !after_reads.empty() || quit_requested) wish_later();
             return;
+        }
+        if (!after_reads.empty() && !reading()) {
+            for (auto &fn : std::exchange(after_reads, {})) fn();
+            continue;
         }
         if (!unsettled.empty()) {
             const auto run = unsettled.front();
@@ -936,6 +1019,19 @@ void Window::check_disk() {
             message(b->name() + " changed on disk. Your unsaved edits are kept; saving will ask first.");
         }
     }
+}
+
+// One whose text was discarded is waited for by the save of it.
+bool Window::reading() const {
+    return std::any_of(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->reloading && !b->discarded; });
+}
+
+// What runs a file uses the one on the disk. Another program may have changed it
+// while STC kept the focus, and then the tab shows it first.
+void Window::when_read(std::function<void()> then) {
+    check_disk();
+    if (!reading()) return then();
+    after_reads.push_back(std::move(then));
 }
 
 void Window::request_quit(bool signal) {

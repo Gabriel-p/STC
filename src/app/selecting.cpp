@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <tuple>
 #include <utility>
 
@@ -117,6 +118,7 @@ void Window::paste_and_indent() {
         const auto main = order[static_cast<size_t>(e.send(SCI_GETMAINSELECTION))];
         std::sort(order.rbegin(), order.rend());
         std::vector<sptr_t> carets, grew;
+        sptr_t blank = std::numeric_limits<sptr_t>::max(), level = 0;
         for (size_t i = 0; i < order.size(); ++i) {
             const auto [start, end] = order[i];
             const sptr_t line = e.line_of(start), first = e.send(SCI_POSITIONFROMLINE, line);
@@ -132,9 +134,13 @@ void Window::paste_and_indent() {
                 // On a blank line, or in the indentation of one: the level is that of
                 // the caret, or what a new line would get there.
                 const sptr_t column = e.send(SCI_GETCOLUMN, start);
-                sptr_t above = line;
-                while (above > 0 && e.send(SCI_GETLINEINDENTPOSITION, above - 1) == e.send(SCI_GETLINEENDPOSITION, above - 1)) --above;
-                in.target = static_cast<int>(column ? column : e.wanted_indentation(above, b->lang));
+                if (!column && line < blank) {
+                    // The first line of these blank ones, which the next places may be in too.
+                    blank = line;
+                    while (blank > 0 && e.send(SCI_GETLINEINDENTPOSITION, blank - 1) == e.send(SCI_GETLINEENDPOSITION, blank - 1)) --blank;
+                    level = e.wanted_indentation(blank, b->lang);
+                }
+                in.target = static_cast<int>(column ? column : level);
                 from = first;
                 put = in.tabs ? std::string(static_cast<size_t>(in.target / tab), '\t') + std::string(static_cast<size_t>(in.target % tab), ' ')
                               : std::string(static_cast<size_t>(in.target), ' ');

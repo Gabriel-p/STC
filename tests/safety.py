@@ -17,6 +17,7 @@ from pathlib import Path
 
 from editor import APP, CTRL, desktop, sleep, wait_for
 from project import command
+from projects import focus
 from python import FAKE, dirty, python_settings, titles
 from workflow import ALT, SHIFT, configure, journals, start, type_text
 
@@ -1183,6 +1184,130 @@ def long_names(v, home):
     print("long_names: the longest names are saved, and a pipe is refused at once")
 
 
+def save_over(v, path):
+    """Save As over a file that is there."""
+    v.key(CTRL, SHIFT, "s")
+    focus(v, "Save As")
+    sleep(0.5)
+    v.key(CTRL, "a")
+    type_text(v, str(path))
+    sleep(0.4)
+    v.key("Return")
+    sleep(0.8)
+    v.key(ALT, "r")
+
+
+def one_text(v, home):
+    """A file has one text in a window, also after Save As over one that is open in another tab."""
+    configure(home)
+    script = "from pathlib import Path\nPath(__file__).with_name('result.txt').write_text('%s')\n"
+    proj = home / "one"
+    proj.mkdir()
+    first, second, result = proj / "first.py", proj / "second.py", proj / "result.txt"
+
+    def write():
+        first.write_text(script % "FIRST")
+        second.write_text(script % "SECOND")
+        result.unlink(missing_ok=True)
+
+    def tabs(app):
+        return re.findall(r"^open files (.*)", app.text(), re.M)[-1].split()
+
+    # Without changes there: one tab is left, and F5 runs what it shows.
+    write()
+    with start(v, home, [first, second], "second.py", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.5)
+        save_over(v, first)
+        app.wait("message Saved first.py · the tab with its old text is closed", 10)
+        v.key(ALT, "1")
+        v.key("F5")
+        wait_for(lambda: result.exists() and result.read_text(), "not run", 10)
+        assert result.read_text() == first.read_text().split("'")[-2] == "SECOND"
+        v.key(CTRL, "w")  # The output.
+        focus(v, "first.py")
+        sleep(0.4)
+        assert tabs(app) == ["1:first.py<"], tabs(app)
+        assert app.clipboard().decode() == script % "SECOND"
+        v.key(CTRL, "Home")
+        type_text(v, "#")
+        app.save()
+        assert first.read_text() == "#" + script % "SECOND", first.read_text()
+        v.key(CTRL, "z")
+        app.save()
+        assert first.read_text() == script % "SECOND" and second.read_text() == script % "SECOND"
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, [], "first.py") as app:
+        sleep(0.6)
+        assert tabs(app) == ["1:first.py<"], tabs(app)
+
+    # In another pane its tab shows the saved text: the two are views of one.
+    write()
+    with start(v, home, [first], "first.py", fresh=True) as app:
+        app.wait("menus filled")
+        command(v, "layout new pane right")
+        app.wait("groups=2")
+        v.key(CTRL, "2")
+        sleep(0.3)
+        type_text(v, "new text")
+        sleep(0.2)
+        save_over(v, first)
+        app.wait("message Saved first.py · the tab with its old text is closed", 10)
+        sleep(0.4)
+        assert tabs(app) == ["1:first.py<", "2:first.py<"] or tabs(app) == ["1:first.py", "2:first.py<"], tabs(app)
+        type_text(v, " more")
+        v.key(CTRL, "1")
+        sleep(0.4)
+        assert app.clipboard() == b"new text more", app.clipboard()
+        app.save()
+        assert first.read_text().strip() == "new text more"
+
+    # With changes there nothing is saved, and both texts stay.
+    write()
+    with start(v, home, [first, second], "second.py", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(ALT, "1")
+        focus(v, "first.py")
+        type_text(v, "#")
+        app.wait("edit us=")
+        v.key(ALT, "2")
+        focus(v, "second.py")
+        save_over(v, first)
+        app.wait("dialog “first.py” has unsaved changes in another tab", 10)
+        assert first.read_text() == script % "FIRST"
+        sleep(0.3)
+        v.key("Return")
+        focus(v, "first.py")  # That tab is in front.
+        sleep(0.3)
+        assert app.clipboard().decode() == "#" + script % "FIRST"
+        v.key(ALT, "2")
+        focus(v, "second.py")
+        sleep(0.2)
+        assert app.clipboard().decode() == script % "SECOND" and not app.saves() and first.read_text() == script % "FIRST"
+
+    # Typed into the other tab while the file is written: it gets a tab of its own.
+    small, large = home / "small.txt", home / "large.txt"
+    small.write_text("small\n")
+    line = "one two three\n"
+    large.write_text(line * (6 << 20))
+    with start(v, home, [small, large], "large.txt", fresh=True) as app:
+        app.wait("message Large file", 20)
+        sleep(0.5)
+        save_over(v, small)
+        app.wait("message Saving", 10)
+        focus(v, "large.txt")  # Until then the keys can go to the dialog that closes.
+        v.key(ALT, "1")
+        v.key("x")
+        app.wait("message Saved small.txt · what you typed in its other tab is in untitled", 60)
+        sleep(0.5)
+        assert app.clipboard() == b"xsmall\n", app.clipboard()
+        assert small.stat().st_size == large.stat().st_size == len(line) * (6 << 20)
+        assert len(tabs(app)) == 2 and "untitled*<" in tabs(app)[0], tabs(app)
+        app.process.kill()
+    print("one_text: in one pane and in two, with changes, and typed during the save")
+
+
 def lookalikes(v, home):
     configure(home)
     path = home / "draft.txt"
@@ -1201,7 +1326,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, one_text, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

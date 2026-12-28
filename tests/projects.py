@@ -17,7 +17,7 @@ from pathlib import Path
 from editor import APP, CTRL, desktop, sleep, wait_for
 from project import command
 from python import titles
-from workflow import App, configure, journals, start, type_text
+from workflow import ALT, App, configure, journals, start, type_text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 from display import wait_window  # noqa: E402
@@ -748,6 +748,64 @@ def new_project(v, home):
     print("new_project: an empty window of its own, saved as a project and opened again; the others are listed in each window without folders")
 
 
+def recent_list(v, home):
+    """The side bar's lists follow the project, scroll, and leave the window its size."""
+    configure(home)
+    place = make(home, "many", {"a.py": "a = 1\n"})
+    files = {name: place / f"{name}.project.stc" for name in ("beta", "alpha", "p1", "p2", "p3", "p4")}
+    folders = [make(home, f"folder{i}", {"a.txt": "a\n"}) for i in range(8)]
+    text = ("[project]\nformat=1\n[window]\ncolumns=1\nsidebar=true\n[group 0]\ntabs=\n[history]\nfolders=" +
+            "".join(f"{folder};" for folder in folders) + "\n")
+
+    def quit_it(app):
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+
+    for name, file in files.items():
+        with start(v, home, ["--new-project"], "untitled - STC") as app:
+            save_as(v, app, file)
+            app.wait("project taken")
+            sleep(0.3)
+            quit_it(app)
+        if name == "alpha":
+            # Taking the name of another project takes its row out. The list had alpha at the top.
+            with start(v, home, [files["beta"]], "(beta) - STC") as app:
+                app.wait("menus filled")
+                save_as(v, app, file)
+                app.wait("dialog Replace alpha.project.stc?")
+                sleep(0.3)
+                v.key(ALT, "r")
+                app.wait("project taken")
+                focus(v, "(alpha) - STC")
+                sleep(0.8)
+                v.click(60, 206)
+                app.wait("project launch " + str(files["beta"]))
+                focus(v, "(beta) - STC")
+                # Coming back from it, a third one is at the top.
+                v.key(CTRL, "q")
+                focus(v, "(alpha) - STC")
+                quit_it(app)
+    files["p4"].write_text(text)
+    with start(v, home, [files["p4"]], "(p4) - STC") as app:
+        app.wait("menus filled")
+        sleep(0.4)
+        tree = sp.run(["xwininfo", "-root", "-tree"], env=v.env, capture_output=True, text=True).stdout
+        row = next(line for line in tree.splitlines() if "(p4) - STC" in line)
+        assert " 800x600+" in row, row
+        least = sp.run(["xprop", "-id", row.split()[0], "WM_NORMAL_HINTS"], env=v.env, capture_output=True, text=True).stdout
+        height = int(re.search(r"minimum size: \d+ by (\d+)", least)[1])
+        assert height < 480, least
+        # The last folder is in sight after scrolling.
+        for _ in range(12):
+            v.click(60, 400, which=5)
+            sleep(0.05)
+        sleep(0.4)
+        v.click(60, 474)
+        app.wait("tree root=" + str(folders[7]), timeout=8)
+        quit_it(app)
+    print("recent_list: %d pixels are enough, and the last folder is reached" % height)
+
+
 def not_found(v, home):
     """A project file that is not there gives an empty window, and the plain window keeps what it had."""
     configure(home)
@@ -904,7 +962,7 @@ def opened_last(v, home):
     print("opened_last: after closing and a crash, not once closed or replaced, and told when it is gone")
 
 
-TESTS = [opened_last, not_found, new_project, other_ways_in, save_and_reopen, terminals, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
+TESTS = [opened_last, not_found, new_project, recent_list, other_ways_in, save_and_reopen, terminals, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
 
 
 def run():

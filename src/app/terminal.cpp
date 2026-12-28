@@ -311,6 +311,12 @@ Window::Terminal &Window::add_terminal(const fs::path &folder, const std::string
     gtk_widget_show_all(t.tab);
     gtk_widget_show_all(t.page);
 
+    // Its commands may have changed files that are open.
+    g_signal_connect(t.view, "focus-out-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
+        w->check_disk();
+        return false;
+    }), this);
+
     g_signal_connect(t.view, "child-exited", callback([](GtkWidget *, int status, Terminal *t) {
         if (t->win->trace) std::fprintf(stderr, "terminal ended status=%d\n", status);
         if (!t->win->closed) t->win->close_terminal(t, false);

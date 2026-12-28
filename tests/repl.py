@@ -118,6 +118,37 @@ def run_file(v, home):
     print("run_file: saves all, runs in a tab with python -u, read-only at the end, traceback")
 
 
+def changed_outside(v, home):
+    """F5 looks at the disk first, so the tab shows what runs. A tab with changes asks."""
+    settings(home)
+    proj = home / "outside"
+    proj.mkdir()
+    main = proj / "main.py"
+    main.write_text("print('first')\n")
+    with start(v, home, [main], "main.py", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.5)
+        main.write_text("print('second')\n")
+        v.key("F5")
+        app.wait("message Reloaded main.py from disk.")
+        display.wait_window(v, "Python")
+        assert "\nsecond\n" in shows(v, "***Python ended***")
+        v.key(CTRL, "w")
+        display.wait_window(v, "main.py")
+        sleep(0.3)
+        assert app.clipboard() == b"print('second')\n", app.clipboard()
+        v.key("End")
+        type_text(v, "# mine")
+        main.write_text("print('third')\n")
+        v.key("F5")
+        app.wait("dialog “main.py” changed on disk")
+        sleep(0.3)
+        v.key("Escape")
+        app.wait("message Run cancelled: main.py was not saved.")
+        assert main.read_text() == "print('third')\n" and app.text().count("repl started pid=") == 1
+    print("changed_outside: the tab is read again before it runs")
+
+
 def prompt(v, home):
     """A prompt's input is edited, sent and recalled; its output cannot change."""
     settings(home)
@@ -440,7 +471,7 @@ def cells(v, home):
         assert f.read_text().endswith("c = b / 0\n")
 
 
-TESTS = [run_file, prompt, discovery, panes, options, output, cells]
+TESTS = [run_file, changed_outside, prompt, discovery, panes, options, output, cells]
 
 
 def run():

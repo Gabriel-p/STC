@@ -102,6 +102,7 @@ struct Buffer {
         std::optional<Format> format;  // From Save with Encoding.
     };
     size_t saving_revision = 0;   // Of the text that the running save writes.
+    fs::path saving_to;           // Its file, which is not path yet in Save As.
     bool formatting = false;      // That save waits for Ruff, and has written nothing yet.
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
     std::optional<Saved> agreed;  // For Quit, while it waits for its turn: the text that the answer was about.
@@ -626,6 +627,9 @@ struct Window {
     bool wished(Wish::What what, const Buffer *b) const;
     void wish(Wish::What what, const BufferPtr &b);
     void next_wish();
+    std::vector<std::function<void()>> after_reads;
+    void when_read(std::function<void()> then);  // Once every tab without changes has the text on the disk.
+    bool reading() const;
     void wish_later();
     void give_up(const Buffer *b);  // After Cancel, or a save that failed.
     void cancel_quit();
@@ -642,6 +646,9 @@ struct Window {
     void request_quit(bool signal);
     void finish_quit();
     void remember_recent(const fs::path &path);
+    BufferPtr other_text_of(const fs::path &path, const Buffer *b);
+    bool may_replace(const fs::path &target, const Buffer *b);  // Tells if not.
+    std::string take_tabs(const BufferPtr &b);
 
     // Recovery journal (files.cpp).
     void journal_record(Buffer *b, const SCNotification *n);
@@ -931,6 +938,13 @@ struct Window {
     void build_sidebar_frame();
     void place_sidebar();           // Puts the side bar on its side at its width.
     void fill_sidebar_empty();
+    struct Recents {
+        std::vector<fs::path> projects, folders;
+        bool operator==(const Recents &) const = default;
+    };
+    Recents recents() const, recents_shown;
+    void recents_soon();  // Lists them again if they are others by then.
+    guint recents_timer = 0;
     GtkTreeStore *tree_store = nullptr;
     std::map<std::string, GFileMonitor *> monitors;  // Expanded folders.
     std::set<std::string> tree_dirty;
@@ -1648,6 +1662,7 @@ struct Window {
     // Python runs and prompts in tabs (repl.cpp).
     std::weak_ptr<Buffer> last_repl;
     void python_run(bool interactive);
+    void run_saved(bool interactive, const fs::path &file, int from);  // Saves every changed file first.
     int repl_group(int from);
     void open_repl(bool interactive, const fs::path &file, int from);
     void start_repl(const BufferPtr &b, const fs::path &file, const fs::path &folder, std::vector<std::string> base);

@@ -474,6 +474,27 @@ def problems_without_panel(v, home):
         v.key(CTRL, "q")
 
 
+def built_from_disk(v, home):
+    """Ctrl+B reads a file again that another program changed, and then builds it."""
+    proj = home / "outside"
+    proj.mkdir(exist_ok=True)
+    doc = proj / "doc.tex"
+    text = "\\documentclass{article}\n\\begin{document}\n%s\n\\end{document}\n"
+    doc.write_text(text % "Old.")
+    latex_settings(home, "view_after_build=false\nbuild_panel=never\n")
+    with start(v, home, [proj, doc], "doc.tex", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.5)
+        doc.write_text(text % "New.")
+        v.key(CTRL, "b")
+        app.wait("message Reloaded doc.tex from disk.")
+        app.wait("latex build done", timeout=60)
+        said = app.text()
+        assert said.index("message Reloaded doc.tex") < said.index("latex build start"), said[-1500:]
+        assert app.clipboard().decode() == text % "New."
+        v.key(CTRL, "q")
+
+
 def queued_build(v, home):
     """Ctrl+B during a build saves then; the rerun builds that text, not later typing."""
     proj = home / "queued"
@@ -517,7 +538,7 @@ def run():
             failed_bibliography,
             problems_without_panel,
             snippets_and_navigation,
-            queued_build,
+            built_from_disk, queued_build,
         ]
         only = sys.argv[1:]
         for test in tests:

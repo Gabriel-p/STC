@@ -988,3 +988,18 @@ Speed against 0.9.5, in alternating runs. The median difference of the first fra
 ## 0.9.7 The list of recent projects
 
 The side bar lists recent projects in every window without a folder again, under a clearer title. `new_project` in `tests/projects.py` clicks it in each kind of window. The build is `e22862d652c4`. All 28 suites, the Wayland tests and the unit checks passed at the first try. Speed was not measured again, as only that list changed.
+
+## 0.9.8 A ninth outside review
+
+The review found four faults, all reproduced on 0.9.7 `e22862d652c4`. Save As over a file that is open in another tab left two texts for one file, and F5 could run the one that was not shown. The side bar offered the project that the window showed. A full side bar made the window 761 pixels high. Paste and Indent was slow on blank lines that follow each other. Two more of the first kind were found on the way: a rename in the side bar to the name of an open tab, and F5 after a file was changed from outside.
+
+| | 0.9.7 | 0.9.8 |
+| --- | ---: | ---: |
+| Paste and Indent on 8,000 blank lines | 2.4 to 3.1 s | 0.07 to 0.12 s |
+| Least height of the window with full lists | 761 pixels | 329 pixels |
+
+`one_text` in `tests/safety.py`, `folder_tree` in `tests/window.py`, `changed_outside` in `tests/repl.py`, `built_from_disk` in `tests/latex.py`, `changes_a_file` in `tests/terminal.py`, `recent_list` in `tests/projects.py` and `indented_on_blank_lines` in `tests/blocks.py` fail with 0.9.7 and pass now.
+
+The build is `c07016ae72fa`. Of the 28 suites 26 passed at the first try, as did the Wayland tests and the unit checks. `python` and `latex` each missed a limit of time while other programs were busy, and passed in full when repeated. Of 76 tests with AddressSanitizer 74 passed at the first try. `one_text` typed before the window had the focus back from a dialog; the test is corrected and passed six times since. `latex_scenario` missed the limit for typing that is meant for the ordinary build, also in one of three repeats. There was no report from AddressSanitizer, and 2,979 frames of the minimap were right.
+
+Speed against 0.9.7, in alternating runs. The first frame came 2.6, 2.8 and 0.6 ms later in the median of 20, 30 and 30 pairs, and in 60 more starts of each the median was 129.4 ms against 131.2. Typing had 95th percentiles of 18.7 and 18.7 ms in Python against 18.6 and 18.7, and of 18.4 and 18.3 ms in LaTeX against 18.6 and 18.7. Switching tabs had medians of 14.8 and 14.4 ms against 15.9 and 14.6.
