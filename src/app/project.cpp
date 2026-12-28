@@ -431,11 +431,10 @@ void Window::fill_sidebar_empty() {
         }), this);
         gtk_box_pack_start(GTK_BOX(sidebar_empty), button, false, false, 0);
     };
-    // Only in the plain window. Under a new project they look like a part of it.
-    std::vector<fs::path> projects;
-    if (kind == WindowKind::Session && project_file.empty()) projects = project_file::recent(state_dir);
+    auto projects = project_file::recent(state_dir);
+    std::erase(projects, project_file);
     if (projects.size() > 5) projects.resize(5);
-    if (!projects.empty()) add_label("PROJECTS", "stc-heading");
+    if (!projects.empty()) add_label("OPEN A RECENT PROJECT", "stc-heading");  // Under "PROJECTS" they looked like a part of a new one.
     for (const auto &file : projects) add_recent(file, project_file::title(file));
     if (recent_folders.empty()) return;
     add_label("RECENT", "stc-heading");

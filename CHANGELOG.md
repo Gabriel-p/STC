@@ -2,6 +2,10 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.7-alpha · 28 December 2026
+
+- The side bar lists recent projects in every window without a folder again, also in new projects and in saved ones. The list is called "Open a recent project" now, so that it does not look like a part of the project.
+
 ## 0.9.6-alpha · 28 December 2026
 
 - "Project: New Project" opens a window with nothing in it. Its side bar listed your recent projects, which looked like a part of the new one. Only the plain window lists them now. "Project: Open Recent Project…" has them everywhere.

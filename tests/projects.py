@@ -725,28 +725,27 @@ def new_project(v, home):
         focus(v, "a.py (work) - STC")
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
-    # The side bar of the plain window lists the projects, and a click there opens
-    # one. In a new project, and in a project without folders, there is no list.
+    # Without a folder the side bar lists the other projects, and a click there opens
+    # one: in the plain window, in a new project, and in a project without folders.
     state = home / ".local/state/stc"
-    for args, title, listed in (([], "untitled - STC", True), (["--new-project"], "untitled - STC", False), ([file], "(fresh) - STC", False)):
+    second = other / "second.project.stc"
+    second.write_text(file.read_text())
+    for args, title, listed in (([], "untitled - STC", file), (["--new-project"], "untitled - STC", file), ([second], "(second) - STC", file),
+                                ([file], "(fresh) - STC", second)):
         (state / "session.ini").unlink(missing_ok=True)
         (state / "last-project").unlink(missing_ok=True)
         with start(v, home, args, title) as app:
             app.wait("menus filled")
             v.click(60, 206)
-            if listed:
-                app.wait("project launch " + str(file))
-                focus(v, "(fresh) - STC")
-                pid = pid_of(v, file)
-                v.key(CTRL, "q")
-                wait_for(lambda: gone(pid), "the project stayed", 10)
-                focus(v, title)
-            else:
-                sleep(0.8)
-                assert "project launch" not in app.text(), app.text()[-1500:]
+            app.wait("project launch " + str(listed))
+            focus(v, f"({listed.name.split('.')[0]}) - STC")
+            pid = pid_of(v, listed)
+            v.key(CTRL, "q")
+            wait_for(lambda: gone(pid), "the project stayed", 10)
+            focus(v, title)
             v.key(CTRL, "q")
             assert app.process.wait(timeout=10) == 0
-    print("new_project: an empty window of its own, saved as a project and opened again, without a list of other projects")
+    print("new_project: an empty window of its own, saved as a project and opened again; the others are listed in each window without folders")
 
 
 def not_found(v, home):

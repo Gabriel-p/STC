@@ -984,3 +984,7 @@ The memory after 40 saves of an 8 MiB file levels off at about 100 MiB.
 The build is `64c4269b0a13`. All 28 suites, the Wayland tests and the unit checks passed at the first try. In a second run, after changes to some tests, `python`, `latex` and `stress` missed limits of time while other programs were busy. Alone and in turn, 0.9.5 missed one in 3 of 9 runs and 0.9.6 in 1 of 9. Of 65 tests with AddressSanitizer 59 passed at the first try. Three of the others read the clipboard too early and are corrected, two missed limits of time, and `low_find_all` cannot be relied on there, as Find All gives up after 5 s. The first five passed three times since. There was no report from AddressSanitizer, and about 4,400 frames of the minimap were right.
 
 Speed against 0.9.5, in alternating runs. The median difference of the first frame was 0 and 2.5 ms in two times 30 pairs, the second time in favour of 0.9.6, and in 60 more starts of each the median was 145.8 ms against 145.7. Typing had 95th percentiles of 19.1 and 18.7 ms in Python against 18.6 and 18.3, and of 18.7 and 18.3 ms in LaTeX against 18.4 and 18.3. Switching tabs had medians of 9.7 and 9.9 ms against 13.2 and 13.9.
+
+## 0.9.7 The list of recent projects
+
+The side bar lists recent projects in every window without a folder again, under a clearer title. `new_project` in `tests/projects.py` clicks it in each kind of window. The build is `e22862d652c4`. All 28 suites, the Wayland tests and the unit checks passed at the first try. Speed was not measured again, as only that list changed.
