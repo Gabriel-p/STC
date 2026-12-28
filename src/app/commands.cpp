@@ -504,6 +504,7 @@ void Window::register_commands() {
     auto save_with = [this, active](const char *charset, bool bom) {
         auto b = active();
         if (!b || !b->ready || b->preview || b->repl || b->results) return;
+        if (b->discarded) return save(b);  // Which says what it waits for. The file's own encoding comes with it.
         b->charset = charset;
         b->bom = bom;
         if (b->dirty) b->need_base = true;  // Its journal names the encoding.

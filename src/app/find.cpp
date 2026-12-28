@@ -664,7 +664,7 @@ void Window::mark_words(Group &g) {
     if (b && b->ready && !b->results && !b->reduced && !e.send(SCI_GETSELECTIONEMPTY) && !find_showing()) {
         const sptr_t main = e.send(SCI_GETMAINSELECTION);
         const sptr_t a = e.send(SCI_GETSELECTIONNSTART, main), z = e.send(SCI_GETSELECTIONNEND, main);
-        if (z > a && z - a <= kLongestWord && e.send(SCI_ISRANGEWORD, a, z) && e.send(SCI_WORDENDPOSITION, a, 1) == z)
+        if (z - a <= kLongestWord && e.whole_word(a, z))
             word = e.range(a, z);
     }
     if (word.empty()) return mark_names_soon(g);

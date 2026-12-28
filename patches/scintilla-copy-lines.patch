@@ -1,6 +1,6 @@
 --- a/gtk/ScintillaGTK.cxx
 +++ b/gtk/ScintillaGTK.cxx
-@@ -1363,6 +1363,7 @@
+@@ -1355,6 +1355,7 @@
  	if (!sel.Empty()) {
  		SelectionText *clipText = new SelectionText();
  		CopySelectionRange(clipText);
@@ -10,10 +10,19 @@
  		if (sel.IsRectangular()) {
 --- a/src/Editor.cxx
 +++ b/src/Editor.cxx
-@@ -2242,11 +2242,73 @@
+@@ -2231,11 +2231,82 @@
  	}
  }
  
++// STC: a caret on an empty line stands for that line among several selections, as after
++// they were split into lines. One in other text has nothing to copy.
++bool Editor::CopiesRange(const SelectionRange &range) const {
++	if (!range.Empty())
++		return true;
++	const Sci::Line line = pdoc->SciLineFromPosition(range.Start().Position());
++	return pdoc->LineStart(line) == pdoc->LineEnd(line);
++}
++
 +// STC: text goes in parts to as many selections, in the order of the document. The
 +// parts are the selections it was copied from, or else its lines.
 +void Editor::RememberCopy(const SelectionText &copied) {
@@ -24,7 +33,7 @@
 +	std::vector<SelectionRange> ranges = sel.RangesCopy();
 +	std::ranges::sort(ranges);
 +	for (const SelectionRange &range : ranges) {
-+		if (!range.Empty())
++		if (CopiesRange(range))
 +			copiedParts.push_back(RangeText(range.Start().Position(), range.End().Position()));
 +	}
 +	copiedText.assign(copied.Data(), copied.Length());
@@ -84,7 +93,7 @@
  	std::string convertedText;
  	if (convertPastes) {
  		// Convert line endings of the paste into our local line-endings mode
-@@ -4510,15 +4572,19 @@
+@@ -4499,15 +4570,22 @@
  	} else {
  		std::string text;
  		std::vector<SelectionRange> rangesInOrder = sel.RangesCopy();
@@ -100,14 +109,17 @@
 +		// STC: several selections are copied in the order of the text, each to a line of its own.
 +		std::ranges::sort(rangesInOrder);
 +		const bool rectangle = sel.selType == Selection::SelTypes::rectangle;
++		bool ended = true;	// The part before has its line end, or there is none before.
 +		for (const SelectionRange &range : rangesInOrder) {
 +			if (!rectangle) {
-+				if (range.Empty())
++				if (!CopiesRange(range))
 +					continue;
-+				if (!text.empty() && !AnyOf(text.back(), '\n', '\r'))
++				if (!ended)
 +					text.append(pdoc->EOLString());
 +			}
-+			text.append(RangeText(range.Start().Position(), range.End().Position()));
++			const std::string part = RangeText(range.Start().Position(), range.End().Position());
++			text.append(part);
++			ended = !part.empty() && AnyOf(part.back(), '\n', '\r');
 +			if (rectangle)
 +				text.append(pdoc->EOLString());
  		}
@@ -115,7 +127,7 @@
  			vs.styles[StyleDefault].characterSet, sel.IsRectangular(), sel.selType == Selection::SelTypes::lines);
 --- a/src/Editor.h
 +++ b/src/Editor.h
-@@ -440,6 +440,12 @@
+@@ -440,6 +440,13 @@
  	void ClearSelectionRange(SelectionRange &range);
  	void ClearBeforeTentativeStart();
  	void InsertPaste(std::string_view text);
@@ -123,6 +135,7 @@
 +	inline static std::vector<std::string> copiedParts;
 +	inline static std::string copiedText;
 +	void RememberCopy(const SelectionText &copied);
++	bool CopiesRange(const SelectionRange &range) const;
 +	std::vector<std::string> PartsForCarets(std::string_view text) const;
 +	void InsertParts(const std::vector<std::string> &parts);
  	[[deprecated]] void InsertPaste(const char *text, Sci::Position len);

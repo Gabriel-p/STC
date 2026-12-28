@@ -1122,6 +1122,33 @@ def many_carets(v, home):
             v.key(CTRL, "z")
         app.save()
         assert file.read_text() == "a b c d\n" * 21000, file.read_text()[-40:]
+        # Alt+F3 accepted. The text stays where it is.
+        v.key(CTRL, "Home")
+        v.key(ALT, "F3")
+        sleep(0.3)
+        shown = v.pixels((326, 100, 300, 300))
+        v.key(ALT, "F3")
+        app.wait("dialog Edit in 21,000 places at once?", count=4)
+        sleep(0.2)
+        many = app.text().count("| 21000 selections")
+        begin = clock()
+        v.key(ALT, "e")
+        app.wait("| 21000 selections", 30, many + 1)
+        taken = clock() - begin
+        assert taken < (12 if "asan" in str(APP) else 1.5), taken  # It was 4 to 6 s.
+        v.key("Escape")  # Leaves the word that was selected first.
+        wait_for(lambda: v.pixels((326, 100, 300, 300)) == shown, "the text moved")
+        v.key(ALT, "F3")
+        app.wait("dialog Edit in 21,000 places at once?", count=5)
+        sleep(0.2)
+        v.key(ALT, "e")
+        sleep(0.5)
+        key("x")
+        app.save()
+        assert file.read_text() == "x b c d\n" * 21000, file.read_text()[-40:]
+        v.key(CTRL, "z")
+        app.save()
+        assert file.read_text() == "a b c d\n" * 21000, file.read_text()[-40:]
     print("many_carets: STC asks before it makes thousands")
 
 
@@ -2293,7 +2320,84 @@ def copy_selections(v, home):
         v.key(ALT, "F3")
         v.key(SHIFT, "End")
         copied("ab 1\r\nab 2")
-    print("copy_selections: from Ctrl+D and Alt+F3, whole lines, cut, pasted in parts, and with CRLF")
+    # An empty line among them is a part like the others, wherever it is.
+    rows = home / "rows.txt"
+    for lines in (["one", "", "three"], ["", "two", "three"], ["one", "two", ""], ["", "", "three"], ["", "", ""]):
+        for end in ("\n", "\r\n"):
+            source = home / "source.txt"
+            source.write_bytes(end.join(lines + [""]).encode())
+            rows.write_text("1 X\n2 X\n3 X\n")
+            with start(v, home, [rows, source], "source.txt", fresh=True) as app:
+                app.wait("menus filled")
+                v.key(CTRL, "Home")
+                for _ in range(2):
+                    v.key(ALT, SHIFT, "Down")
+                v.key(SHIFT, "End")
+                if any(lines):
+                    copied(end.join(lines))
+                else:
+                    sp.run(["xclip", "-selection", "clipboard"], input=b"kept", env=v.env, check=True, timeout=5)
+                    copied("kept")  # Only carets: as ever, there is nothing to copy.
+                    continue
+                v.key(CTRL, "Page_Up")
+                display.wait_window(v, "rows.txt")
+                v.key(CTRL, "Home")
+                for _ in range(2):
+                    v.key(ALT, SHIFT, "Down")
+                v.key("End")
+                v.key(SHIFT, "Left")
+                v.key(CTRL, "v")
+                app.save()
+                want = "".join(f"{i} {line}\n" for i, line in enumerate(lines, 1))
+                assert rows.read_text() == want, (lines, end, rows.read_text())
+                v.key(CTRL, "z")
+                app.save()
+                assert rows.read_text() == "1 X\n2 X\n3 X\n", rows.read_text()
+    print("copy_selections: from Ctrl+D and Alt+F3, whole lines, cut, pasted in parts, empty lines, and with CRLF")
+
+
+def whole_words(v, home):
+    """What is selected as a whole word is looked for as one, however it was selected; a part of a word is not."""
+    configure(home)
+    path = home / "w.txt"
+    text = "cat catalog bobcat cat catapult cat_1 cat\n"
+    words, parts = "x catalog bobcat x catapult cat_1 x\n", "xt xtalog bobxt xt xtapult xt_1 xt\n"
+    path.write_text(text)
+    with start(v, home, [path], "w.txt", fresh=True) as app:
+        app.wait("menus filled")
+        ways = {
+            "caret, Alt+F3 twice": ([], [(ALT, "F3")] * 2, words),
+            "word, Alt+F3": ([(SHIFT, "Right")] * 3, [(ALT, "F3")], words),
+            "backwards, Alt+F3": ([("Right",)] * 3 + [(SHIFT, "Left")] * 3, [(ALT, "F3")], words),
+            "Ctrl+D from a caret": ([], [(CTRL, "d")] * 3, words),
+            "Ctrl+D from a word": ([(SHIFT, "Right")] * 3, [(CTRL, "d")] * 2, words),
+            "part, Alt+F3": ([(SHIFT, "Right")] * 2, [(ALT, "F3")], parts),
+            "part, Ctrl+D": ([(SHIFT, "Right")] * 2, [(CTRL, "d")] * 6, parts),
+            "two of them, then Alt+F3": ([(SHIFT, "Right")] * 3, [(CTRL, "d"), (ALT, "F3")], words),
+        }
+        for name, (before, then, want) in ways.items():
+            v.key(CTRL, "Home")
+            for keys in before + then:
+                v.key(*keys)
+                sleep(0.05)
+            v.key("x")
+            app.save()
+            assert path.read_text() == want, (name, path.read_text())
+            v.key(CTRL, "z")
+            app.save()
+            assert path.read_text() == text, (name, path.read_text())
+            v.key("Escape")
+        # A double click selects a word too.
+        marked = app.text().count("word marks cat: 3")
+        y = 12 + int(re.findall(r"minimap group=0 w\.txt at x=\d+ y=(\d+)", app.text())[-1])
+        v.click(318, y)
+        v.click(318, y)
+        app.wait("word marks cat: 3", count=marked + 1)
+        v.key(ALT, "F3")
+        v.key("x")
+        app.save()
+        assert path.read_text() == words, path.read_text()
+    print("whole_words: Ctrl+D and Alt+F3 take what the marks show")
 
 
 def lists(v, home):
@@ -2440,7 +2544,7 @@ def lost_selection(v, home):
     print("lost_selection: the colour of the selection stays dark behind the text")
 
 
-TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

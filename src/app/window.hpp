@@ -97,6 +97,7 @@ struct Buffer {
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
     std::optional<Saved> agreed;  // For Quit, while it waits for its turn: the text that the answer was about.
     bool reloading = false;    // Its text is being read again from the disk.
+    bool discarded = false;    // And the one that is still shown was given up, so it must not be saved.
     bool highlighted = false;  // The find bar has marked matches in it.
     size_t revision = 0;
     // Its words and characters, and the text they are of.
@@ -120,7 +121,7 @@ struct Buffer {
     std::optional<std::pair<sptr_t, sptr_t>> jump;  // Line and column after loading.
     sptr_t jump_select = 0;  // Bytes to select from the jump target.
     std::vector<std::function<void()>> when_ready;  // Run once the text is loaded.
-    std::vector<std::function<void(bool ok)>> after_save;  // Run once the next save ends.
+    std::vector<std::function<void(bool ok)>> after_save;  // Run once the next save ends, or a reload that leaves nothing to save.
     std::string save_note;  // Added to the message of the next save.
     bool results = false;  // The Find Results buffer.
     bool user_settings = false;  // settings-user.ini, checked while it is typed in.

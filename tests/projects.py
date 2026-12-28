@@ -16,6 +16,7 @@ from pathlib import Path
 
 from editor import APP, CTRL, desktop, sleep, wait_for
 from project import command
+from python import titles
 from workflow import App, configure, journals, start, type_text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
@@ -541,7 +542,6 @@ def damaged(v, home):
     proj = make(home, "proj", {"a.py": "a = 1\n"})
     bad = proj / "bad.project.stc"
     bad.write_text("these are not the lines\n")
-    run_stc(v, home, proj / "none.project.stc", ok=1)
     with start(v, home, [bad], "bad.project.stc - STC", fresh=True) as app:
         app.wait("message bad.project.stc is not a project STC can open")
         assert app.clipboard() == b"these are not the lines\n"
@@ -728,6 +728,89 @@ def new_project(v, home):
     print("new_project: an empty window of its own, saved as a project and opened again")
 
 
+def not_found(v, home):
+    """A project file that is not there gives an empty window, and the plain window keeps what it had."""
+    configure(home)
+    state = home / ".local/state/stc"
+    last = state / "last-project"
+    folder = make(home, "work", {"a.py": "a = 1\n", "b.txt": "b\n"})
+    file = folder / "p.project.stc"
+    said = "message ~/work/p.project.stc was not found, so this is a new, empty project."
+
+    def empty(app, title="untitled - STC"):
+        """No folder in the title, and nothing of the folder or the tabs in the trace."""
+        app.wait(said)
+        sleep(0.4)
+        assert shown(v, title) and not shown(v, "(work)"), app.text()[-1500:]
+        assert "load a.py" not in app.text() and "Opening a.py" not in app.text(), app.text()
+
+    def quit_it(app):
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+
+    # The plain window has a folder and a file.
+    with start(v, home, [folder, folder / "a.py"], "a.py (work) - STC", fresh=True) as app:
+        quit_it(app)
+    before = (state / "session.ini").read_text()
+    # The project shown last, also with a file to open.
+    last.write_text(f"{file}\n")
+    with start(v, home, title="untitled - STC") as app:
+        empty(app)
+        quit_it(app)
+    assert not last.exists()
+    last.write_text(f"{file}\n")
+    with start(v, home, [folder / "b.txt"], "b.txt - STC") as app:
+        empty(app, "b.txt - STC")
+        quit_it(app)
+    # Given to STC, twice at once.
+    with start(v, home, [file, folder / "q.project.stc"], "untitled - STC") as app:
+        empty(app)
+        wait_for(lambda: len([t for t in titles(v) if t == "untitled - STC"]) == 2, lambda: str(titles(v)), 10)
+        for _ in range(2):
+            focus(v, "untitled - STC")
+            v.key(CTRL, "q")
+            sleep(0.6)
+        assert app.process.wait(timeout=10) == 0
+    assert (state / "session.ini").read_text() == before
+    # The plain window is as it was.
+    with start(v, home, title="a.py (work) - STC") as app:
+        app.wait("load a.py")
+        # From a list of projects, when the file went after it was made.
+        file.write_text("[project]\nformat=1\nfolder=.\n[window]\ncolumns=1\n[group 0]\ntabs=buffer 1;\nstates=0,0,0,0,1;\nactive=0\n[buffer 1]\npath=b.txt\n")
+        run_project = sp.Popen([APP, file], env=v.env, cwd=home, stderr=sp.DEVNULL)
+        focus(v, "b.txt (p) - STC")
+        v.key(CTRL, "End")
+        type_text(v, "kept")
+        sleep(0.3)
+        v.key(CTRL, "q")
+        assert run_project.wait(timeout=10) == 0
+        focus(v, "a.py (work) - STC")
+        command(v, "open recent project")
+        sleep(0.4)
+        file.unlink()
+        v.key("Return")
+        app.wait("message p.project.stc was not found. An empty window opens in its place.")
+        wait_for(lambda: shown(v, "untitled - STC"), "no empty window", 10)
+        assert not shown(v, "p.project.stc")
+        focus(v, "untitled - STC")
+        v.key(CTRL, "q")
+        focus(v, "a.py (work) - STC")
+        quit_it(app)
+    # Its unsaved text waits for the plain window.
+    with start(v, home, [file], "untitled - STC") as app:
+        app.wait(said + " Its unsaved text is kept, and the plain window opens it at its next start.")
+        quit_it(app)
+    with start(v, home, title="(work) - STC") as app:
+        app.wait("Unsaved text of a project whose file is gone was opened here (p).")
+        if not shown(v, "b.txt (work) - STC"):
+            v.key(CTRL, "Page_Down")
+            wait_window(v, "b.txt")
+            sleep(0.4)
+        assert app.clipboard() == b"b\nkept"
+        quit_it(app)
+    print("not_found: an empty window at the start, with a file, given, and from a list")
+
+
 def opened_last(v, home):
     """A start without files opens the project shown last, unless it was closed or the plain window took its place."""
     configure(home)
@@ -740,6 +823,7 @@ def opened_last(v, home):
         save_as(v, app, file)
         app.wait("project taken")
         wait_for(last.exists, "not remembered")
+        focus(v, "a.py (keep) - STC")  # The file dialog may still have the keys.
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
     with start(v, home, title="a.py (keep) - STC") as app:
@@ -761,7 +845,7 @@ def opened_last(v, home):
     last.write_text(str(away / file.name) + "\n")
     away.rename(home / "elsewhere")
     with start(v, home, title="untitled - STC") as app:
-        app.wait("keep.project.stc, the project shown last, cannot be opened.")
+        app.wait("keep.project.stc was not found, so this is a new, empty project.")
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
     (home / "elsewhere").rename(away)
@@ -786,7 +870,7 @@ def opened_last(v, home):
     # Not if the project is gone, which is said.
     last.write_text(str(home / "gone.project.stc") + "\n")
     with start(v, home, [note], "notes.txt - STC") as app:
-        app.wait("gone.project.stc, the project shown last, cannot be opened.")
+        app.wait("gone.project.stc was not found, so this is a new, empty project.")
         v.key(CTRL, "q")
         assert app.process.wait(timeout=10) == 0
     # A plain window with a file takes the project's place.
@@ -800,7 +884,7 @@ def opened_last(v, home):
     print("opened_last: after closing and a crash, not once closed or replaced, and told when it is gone")
 
 
-TESTS = [opened_last, new_project, other_ways_in, save_and_reopen, terminals, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
+TESTS = [opened_last, not_found, new_project, other_ways_in, save_and_reopen, terminals, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
 
 
 def run():

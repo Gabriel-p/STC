@@ -483,9 +483,20 @@ std::vector<Editor::LineSpan> Editor::selected_lines() const {
     return merged;
 }
 
+bool Editor::whole_word(sptr_t from, sptr_t to) const {
+    return to > from && send(SCI_ISRANGEWORD, from, to) && send(SCI_WORDENDPOSITION, from, 1) == to;
+}
+
+// The first selection decides, which is a word if there was only a caret. The
+// next ones keep to it, also where a part of a word matches a whole one.
+bool Editor::words_only() const {
+    if (send(SCI_GETSELECTIONS) > 1) return word_mode;
+    return send(SCI_GETSELECTIONEMPTY) || whole_word(send(SCI_GETSELECTIONSTART), send(SCI_GETSELECTIONEND));
+}
+
 void Editor::select_next(bool skip) {
     const sptr_t count = send(SCI_GETSELECTIONS);
-    if (count == 1) word_mode = send(SCI_GETSELECTIONEMPTY);
+    word_mode = words_only();
     send(SCI_TARGETWHOLEDOCUMENT);
     send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (word_mode ? SCFIND_WHOLEWORD : 0));
     if (skip && !send(SCI_GETSELECTIONEMPTY)) {
@@ -499,18 +510,48 @@ void Editor::select_next(bool skip) {
 }
 
 void Editor::select_all_matches() {
-    if (send(SCI_GETSELECTIONS) == 1) word_mode = send(SCI_GETSELECTIONEMPTY);
-    send(SCI_TARGETWHOLEDOCUMENT);
+    word_mode = words_only();
+    const sptr_t main = send(SCI_GETMAINSELECTION), from = send(SCI_GETSELECTIONNSTART, main), to = send(SCI_GETSELECTIONNEND, main);
+    if (from == to) return void(send(SCI_MULTIPLESELECTADDEACH));  // Takes the word.
+    // Scintilla scrolls to each and looks through all others for it. Here they
+    // are added in order, and the text stays where it is.
+    const std::string text = range(from, to);
+    const bool backwards = send(SCI_GETSELECTIONNCARET, main) == from;
+    std::vector<std::pair<sptr_t, sptr_t>> found, all;
     send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (word_mode ? SCFIND_WHOLEWORD : 0));
-    send(SCI_MULTIPLESELECTADDEACH);
+    const auto look = [&](sptr_t pos, sptr_t end) {
+        while (pos < end) {
+            send(SCI_SETTARGETRANGE, pos, end);
+            if (send(SCI_SEARCHINTARGET, text.size(), text.c_str()) < 0) return;
+            pos = send(SCI_GETTARGETEND);
+            found.emplace_back(send(SCI_GETTARGETSTART), pos);
+        }
+    };
+    look(0, from);
+    found.emplace_back(from, to);
+    look(to, send(SCI_GETLENGTH));
+    // Other selections stay, unless they touch one of these.
+    for (sptr_t i = 0, n = send(SCI_GETSELECTIONS); i < n; ++i) {
+        const std::pair<sptr_t, sptr_t> other(send(SCI_GETSELECTIONNSTART, i), send(SCI_GETSELECTIONNEND, i));
+        const auto next = std::lower_bound(found.begin(), found.end(), other.first, [](const auto &f, sptr_t at) { return f.second < at; });
+        if (next == found.end() || next->first > other.second) all.push_back(other);
+    }
+    all.insert(all.end(), found.begin(), found.end());
+    std::sort(all.begin(), all.end());
+    sptr_t chosen = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        const auto [a, z] = all[i];
+        send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(backwards ? a : z), backwards ? z : a);
+        if (a == from && z == to) chosen = static_cast<sptr_t>(i);
+    }
+    send(SCI_SETMAINSELECTION, chosen);
 }
 
 size_t Editor::matches_of_selection() {
     const sptr_t main = send(SCI_GETMAINSELECTION), from = send(SCI_GETSELECTIONNSTART, main), to = send(SCI_GETSELECTIONNEND, main);
     if (from == to) return 1;  // Its word is selected first.
     const std::string text = range(from, to);
-    const bool words = send(SCI_GETSELECTIONS) == 1 ? false : word_mode;
-    send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (words ? SCFIND_WHOLEWORD : 0));
+    send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (words_only() ? SCFIND_WHOLEWORD : 0));
     size_t count = 0;
     for (sptr_t pos = 0, length = send(SCI_GETLENGTH); pos < length; ++count) {
         send(SCI_SETTARGETRANGE, pos, length);

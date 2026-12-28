@@ -271,6 +271,10 @@ bool Window::open_project(const fs::path &path) {
         message("This window shows " + file_name(file) + ".");
         return true;
     }
+    if (std::error_code ec; !fs::exists(file, ec)) {
+        if (launch({file.string()})) message(file_name(file) + " was not found. An empty window opens in its place.");
+        return true;
+    }
     if (const std::string why = project_file::problem(project_file::read(file)); !why.empty()) {
         startup_text = file_name(file) + " is not a project STC can open: " + why + ". It is shown as text.";
         message(startup_text);

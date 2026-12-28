@@ -2,6 +2,14 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.4-alpha · 28 December 2026
+
+- If a project file is not found, STC opens an empty window, without files or folders, and says so. At the start it showed the files and folder of the plain window instead, a file given to `stc` or opened from the desktop gave no window at all, and one that went away while a list of projects was open came up as a new text file.
+- Fixed: after "Discard" in "File: Revert to Disk Version", Save, Save All, Run and the LaTeX build could still write the discarded text to the disk while a large file was being read again. Nothing saves that text now. Run and Build wait until the file is read and then use what is on the disk. If you typed meanwhile, your text stays unsaved and they do not start.
+- Fixed: Alt+F3 and Ctrl+D also took parts of longer words when a whole word was selected with a double click, or when the first press had selected it. They now take the occurrences that are outlined. Select a part of a word to find it everywhere.
+- Fixed: copying several selections left out those on empty lines, so that pasting at as many carets gave each of them the whole clipboard. An empty line is now a part like the others.
+- Alt+F3 is much faster with thousands of matches, and the text stays where it is. 20,000 took 4 to 6 s and take a few hundredths of a second.
+
 ## 0.9.3-alpha · 28 December 2026
 
 - Fixed: when Quit saved several files, what you typed after choosing "Save" in a file still waiting for its turn was saved too, even after Cancel. Each file is now saved as it was when you answered, and STC asks again about newer text. Cancel also drops the saves that have not begun.

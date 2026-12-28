@@ -49,10 +49,19 @@ Window *instance(GApplication *app, bool with_files) {
         const auto *gone = static_cast<const char *>(g_object_get_data(G_OBJECT(app), "gone"));
         const auto kind = static_cast<WindowKind>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(app), "kind")));
         w = new Window(GTK_APPLICATION(app), with_files, kind, project ? project : "", place ? place : "");
-        if (kind == WindowKind::NewProject) w->message("New project: add its folders, then use Project: Save Project As.");
         if (gone) {
-            w->startup_text += (w->startup_text.empty() ? "" : " ") + Window::home_path(gone) + ", the project shown last, cannot be opened.";
+            std::string text = Window::home_path(gone);
+            if (kind == WindowKind::NewProject) {
+                text += " was not found, so this is a new, empty project.";
+                for (const auto &[recovery, file] : project_file::abandoned(process::info().state_dir))
+                    if (file == gone) text += " Its unsaved text is kept, and the plain window opens it at its next start.";
+            } else {
+                text += ", the project shown last, cannot be opened.";
+            }
+            w->startup_text += (w->startup_text.empty() ? "" : " ") + text;
             w->message(w->startup_text);
+        } else if (kind == WindowKind::NewProject) {
+            w->message("New project: add its folders, then use Project: Save Project As.");
         }
         g_object_set_data_full(G_OBJECT(app), "editor", w, [](gpointer p) { delete static_cast<Window *>(p); });
     }
@@ -254,7 +263,7 @@ int main(int argc, char **argv) {
     bool last_project = true, in_project = false;
     std::string place;  // Where to open the settings.
     std::vector<char *> args{argv[0]};
-    std::vector<std::filesystem::path> projects;
+    std::vector<std::filesystem::path> projects, missing;
     bool options = true;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
@@ -283,12 +292,10 @@ int main(int argc, char **argv) {
             return 2;
         } else if (const std::filesystem::path path = argv[i]; stc::project_file::named(path)) {
             std::error_code ec;
-            if (!std::filesystem::exists(path, ec)) {
-                std::fprintf(stderr, "stc: there is no project %s. Project: Save Project As makes one.\n", argv[i]);
-                return 1;
-            }
             // The plain window shows a damaged one as text and says why.
-            if (stc::project_file::problem(stc::project_file::read(path)).empty())
+            if (!std::filesystem::exists(path, ec))
+                missing.push_back(stc::project_file::canonical(path));
+            else if (stc::project_file::problem(stc::project_file::read(path)).empty())
                 projects.push_back(stc::project_file::canonical(path));
             else
                 args.push_back(argv[i]);
@@ -299,6 +306,13 @@ int main(int argc, char **argv) {
     // A project has a process of its own, named after its file.
     for (size_t i = 1; i < projects.size(); ++i) stc::process::start(projects[i].string());
     if (!projects.empty()) kind = WindowKind::Session;
+    // One that is not there gives an empty window, and not what the plain one had.
+    std::string gone;
+    if (projects.empty() && !missing.empty() && kind != WindowKind::Settings) {
+        kind = WindowKind::NewProject;
+        gone = missing[0].string();
+    }
+    for (size_t i = gone.empty() ? 0 : 1; i < missing.size(); ++i) stc::process::start(missing[i].string());
     if (kind == WindowKind::Settings) args.resize(1);
     std::string project = projects.empty() ? "" : projects[0].string();
     stc::start_fonts();  // Meanwhile the session bus may be asked for the window to use.
@@ -321,7 +335,6 @@ int main(int argc, char **argv) {
     }
     // The project shown last opens again, unless the plain window is there or,
     // without files, its own. Files open in it, as in Sublime Text.
-    std::string gone;
     if (const auto last = stc::project_file::last(stc::process::info().state_dir);
         last_project && !last.empty() && project.empty() && kind == WindowKind::Session && (args.size() == 1 || resume) &&
         stc::process::info().restarted_from.empty() && !running(stc::kAppId) && (resume || !running(stc::project_file::app_id(last)))) {
@@ -330,6 +343,7 @@ int main(int argc, char **argv) {
             project = last.string();
         } else {
             gone = last.string();
+            if (!std::filesystem::exists(last, ec)) kind = WindowKind::NewProject;
             // On a drive that is not there it may come back.
             if (std::filesystem::is_directory(last.parent_path(), ec))
                 std::filesystem::remove(std::filesystem::path(stc::process::info().state_dir) / "last-project", ec);

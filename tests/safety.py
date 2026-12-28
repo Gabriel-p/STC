@@ -364,6 +364,7 @@ def queued_saves(v, home):
     large.write_text(line * count)
     with start(v, home, [large], "large.txt", fresh=True) as app:
         app.wait("menus filled")
+        app.wait("message Large file", 20)
         sleep(0.5)
         v.key("x")
         app.wait("edit us=")
@@ -901,6 +902,7 @@ def reread_first(v, home):
     for key in ("q", "w"):
         with start(v, home, [other, big], "big.txt", fresh=True) as app:
             app.wait("menus filled")
+            app.wait("message Large file", 20)
             sleep(0.6)
             v.key("x")
             app.wait("edit us=", 10)
@@ -923,6 +925,117 @@ def reread_first(v, home):
     print("reread_first: a discarded text does not come back")
 
 
+def discarded_text(v, home):
+    """While a file is read again after Discard, nothing saves the old text, and Run and Build wait for the new one."""
+    keys = "save_all=ctrl+alt+a\nrevert=ctrl+alt+r\n"  # The palette would take as long as the file.
+    configure(home, keymap=keys)
+    proj = home / "work"
+    proj.mkdir()
+    script, notes, result = proj / "check.py", proj / "notes.txt", proj / "result.txt"
+    script.write_text("from pathlib import Path\nhere = Path(__file__).parent\n"
+                      "with open(here / 'notes.txt') as f:\n    (here / 'result.txt').write_text(f.readline())\n")
+    first = "one two three four\n"
+    size = notes.write_text(first * (5 << 20))
+    not_saved = "message notes.txt is still being read from the disk. The text you discarded is not saved."
+
+    def revert(app):
+        """Leaves STC while it reads."""
+        edits, asked = app.text().count("edit us="), app.text().count("dialog Discard")
+        v.key(CTRL, "Home")
+        v.key("x")
+        app.wait("edit us=", 10, edits + 1)
+        sleep(0.3)
+        v.key(CTRL, ALT, "r")
+        app.wait("dialog Discard unsaved changes to", 10, asked + 1)
+        sleep(0.3)
+        v.key(ALT, "d")
+        app.wait("answer 1", 10, asked + 1)
+        sleep(0.02)
+
+    def on_disk():
+        with notes.open() as f:
+            assert f.readline() == first and notes.stat().st_size == size
+
+    with start(v, home, [script, notes], "notes.txt", fresh=True) as app:
+        app.wait("menus filled")
+        app.wait("message Large file", 20)
+        sleep(0.6)
+        for n, how in enumerate(("save", "all"), 1):
+            revert(app)
+            if how == "all":
+                v.key(CTRL, ALT, "a")
+            else:
+                v.key(CTRL, "s")
+            app.wait(not_saved, count=n)  # Otherwise the file was read before that.
+            app.wait("message Reloaded notes.txt", 20, n)
+            sleep(0.3)
+            on_disk()
+            assert not dirty(v, "notes.txt")
+        # Run waits, and reads what is on the disk.
+        revert(app)
+        v.key(CTRL, "Page_Up")
+        v.key("F5")
+        app.wait(not_saved, count=3)
+        wait_for(lambda: result.exists() and result.read_text(), "not run", 20)
+        assert result.read_text() == first
+        assert app.text().count("message Reloaded notes.txt") == 3
+        on_disk()
+        result.unlink()
+        v.key(CTRL, "w")
+        wait_for(lambda: any("check.py" in t for t in titles(v)), lambda: str(titles(v)))
+        v.key(CTRL, "Next")
+        wait_for(lambda: any("notes.txt" in t for t in titles(v)), lambda: str(titles(v)))
+        # Text typed meanwhile stays, unsaved, and nothing runs with it.
+        revert(app)
+        v.key("z")
+        v.key(CTRL, "Page_Up")
+        v.key("F5")
+        app.wait("message Run cancelled: notes.txt was not saved.", 20)
+        sleep(0.5)
+        assert not result.exists() and app.text().count("message Reloaded notes.txt") == 3
+        on_disk()
+        v.key(CTRL, "Next")
+        wait_for(lambda: dirty(v, "notes.txt"), "what was typed is gone")
+        # A second Revert waits for the first, then asks about the newer text.
+        revert(app)
+        v.key("y")
+        v.key(CTRL, ALT, "r")
+        app.wait("message notes.txt can be reverted once it is read from the disk.")
+        app.wait("dialog Discard unsaved changes to", 20, 6)
+        sleep(0.3)
+        v.key(ALT, "d")
+        app.wait("message Reloaded notes.txt", 20, 4)
+        sleep(0.3)
+        assert not dirty(v, "notes.txt")
+        # Save As opens once the text is there.
+        revert(app)
+        v.key(CTRL, SHIFT, "s")
+        app.wait("message Save As opens once notes.txt is read from the disk.")
+        app.wait("message Reloaded notes.txt", 20, 5)
+        wait_for(lambda: any("Save As" in t for t in titles(v)), lambda: str(titles(v)))
+        v.key("Escape")
+        sleep(0.3)
+        on_disk()
+    # A build waits too. The document has a long comment after its end.
+    doc, tool, log = proj / "doc.tex", home / "bin/fake-latexmk", home / "built"
+    doc.write_text("\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n" + ("% " + first) * (5 << 20))
+    tool.parent.mkdir(exist_ok=True)
+    tool.write_text(f"#!/bin/sh\nhead -n 1 {doc} >> {log}\nexit 1\n")
+    tool.chmod(0o755)
+    (home / ".config/stc/settings-user.ini").write_text(f"[LaTeX]\nlatexmk_command={tool}\nbuild_panel=never\n[keys]\n{keys}")
+    with start(v, home, [proj, doc], "doc.tex", fresh=True) as app:
+        app.wait("menus filled")
+        app.wait("message Large file", 20)
+        sleep(0.6)
+        revert(app)
+        v.key(CTRL, "b")
+        app.wait("message doc.tex is still being read from the disk.")
+        wait_for(lambda: log.exists() and log.read_text(), "not built", 20)
+        assert "message Reloaded doc.tex" in app.text()
+        assert log.read_text() == "\\documentclass{article}\n", log.read_text()
+    print("discarded_text: not saved, run or built")
+
+
 def asked_in_save(v, home):
     """What is typed before STC asks about a file that changed is not part of the save."""
     configure(home)
@@ -931,6 +1044,7 @@ def asked_in_save(v, home):
     path.write_text("one two three\n" * count)
     with start(v, home, [path], "asked.txt", fresh=True) as app:
         app.wait("menus filled")
+        app.wait("message Large file", 20)
         sleep(0.5)
         v.key("x")
         app.wait("edit us=")
@@ -1074,7 +1188,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, asked_in_save, marked, long_names, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

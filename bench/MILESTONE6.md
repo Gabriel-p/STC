@@ -923,3 +923,22 @@ A profile of the first key at 5,000 carets in one line gave 82 % to the characte
 The build is `47148741c2fa`. Of the 28 suites 27 passed at the first try. In `window` a click in the side bar opened no file, in the test `changes`, and the same happened once with AddressSanitizer. The cause was not found. That test then passed 10 times of 10 with four others at once, as it did with 0.9.2, and the whole suite passed twice. Of 45 tests with AddressSanitizer 40 passed at the first try, with the Wayland tests running beside them. The other five ran into time limits or missed a window, and passed three times each afterwards. There was no report from it.
 
 Speed against 0.9.2, in alternating runs. The first frame came 5.0 ms earlier in the median of 20 pairs, and in 60 more starts of each the median was 163.5 ms against 158.8. The computer was in use, and both are within the spread of the runs. In 40 more pairs in each order, with more load, 0.9.3 came first in both, by 28 and 14 ms. Typing had 95th percentiles of 18.4 and 18.5 ms in Python against 18.5 and 18.6, and of 18.4 and 18.4 ms in LaTeX against 18.3 and 18.3. Switching tabs had medians of 12.4 and 12.9 ms against 11.7 and 14.3. No slowdown was found.
+
+## 0.9.4 A sixth outside review
+
+The review found four faults, all reproduced on 0.9.3 `47148741c2fa` and on 0.9.2. A save, Run or a build while a large file was read again wrote the text that had just been discarded. Alt+F3 and Ctrl+D took parts of longer words where whole ones were outlined. Empty lines were left out when several selections were copied. Alt+F3 was slow with thousands of matches, and about 40 % slower in 0.9.3 than before.
+
+Seconds until all matches are selected with Alt+F3:
+
+| Matches | 0.9.2 | 0.9.3 | 0.9.4 |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 1.26, 1.29 | 1.65, 1.65 | 0.02 |
+| 20,000 | 4.06, 4.49 | 5.91, 6.41 | 0.02 |
+
+Scintilla's own command scrolls to each match and looks through all others for it. STC now collects the matches and adds them in order.
+
+`discarded_text` in `tests/safety.py`, `whole_words`, `copy_selections` and `many_carets` in `tests/window.py` fail with 0.9.3 and pass now.
+
+The build is `751b2c0577ae`. Of the 28 suites 26 passed at the first try. `python` and `latex` ran into limits of time with four suites at once, and passed three times each alone. The LaTeX scenario alone, with four others beside it, failed in 7 of 30 runs with 0.9.3 and in 10 of 30 with this version, in both for the limit of typing or for a tooltip that did not come, so this is put down to the load. The Wayland tests and the unit checks passed. Of 50 tests with AddressSanitizer 46 passed at the first try. Three of the others sent a key before the large file was open, or while a closing dialog still had the keyboard; those tests are corrected and passed since. The fourth is the LaTeX scenario, which passed two of three times afterwards and once missed the limit of typing. There was no report from AddressSanitizer.
+
+Speed against 0.9.3, in alternating runs. The first frame came 0.9 ms earlier in the median of 20 pairs, and in 60 more starts of each the median was 164.5 ms against 160.6, within the spread of the runs. Typing had 95th percentiles of 18.6 and 18.4 ms in Python against 18.4 and 18.5, and of 18.4 and 18.3 ms in LaTeX against 18.3 and 18.3. Switching tabs had medians of 9.2 and 8.3 ms against 9.7 and 8.0. No slowdown was found.

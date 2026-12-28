@@ -105,7 +105,8 @@ def start(v, home, args=(), title="STC", fresh=False, name="trace", app=None):
         try:
             # A restored session titles the window before it is mapped, and
             # focusing an unmapped window is an X error, so wait for a frame.
-            wait_for(lambda: re.search("^frame |^start guard", log.read_text(), re.M), "no first frame", 20)
+            # An empty window without a session tells of its font only.
+            wait_for(lambda: re.search("^frame |^start guard|^editor font", log.read_text(), re.M), "no first frame", 20)
             wait_window(v, title, timeout=20)
             running = App(v, home, log)
             running.process, running.started = p, begin

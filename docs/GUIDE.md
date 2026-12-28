@@ -47,6 +47,7 @@ Each project has a window and a process of its own. Any number of them can be op
 - **Moving and sharing.** Paths below the project file's folder are stored relative to it, so the folder can be moved, synchronized or put in git with its project; other paths are stored whole. A project file moved on its own still finds its folders. A copy is a project of its own. Folders that cannot be found, such as on a drive that is not connected, stay in the project.
 - **Changes from outside.** If another program changes, moves or deletes the file of an open project, STC says so and stops saving it. "Project: Save Project" then writes this window's version; closing the window and opening the project again loads the other. A project file made read-only is never changed.
 - **The next start.** `stc`, with files or without, opens the project shown last again. "Project: Close Project" goes back to the plain window. If you close a plain window with files or a folder in it last, the next start shows that one.
+- **A project file that is not found**, at the start, in a list of projects or given to `stc`, gives an empty window like "Project: New Project", with a message that names the file. What the plain window had stays as it was, for when you open that one.
 - **Quit and Restart** act on one window. The settings and keys are shared.
 
 ### Folders
@@ -59,7 +60,7 @@ Ctrl+Shift+F opens a panel laid out as Sublime's, with Find, Where and Replace f
 
 Lines that differ from the version in git's index have a mark left of their number: green for added, orange for modified, and a red wedge where lines were removed. They last through saves, until you commit or `git add` the file. For files git does not know, the comparison is with the file as you opened it, so their marks also stay after saving. They go when you open the file again, or when STC reads it anew because another program changed it. `mini_diff=false` turns the marks off.
 
-Double-click a word, or select it whole, and its other occurrences are outlined in the text and marked on the minimap; Alt+F3 selects them all. While a search is highlighted, its matches are shown instead. In Python code it is enough to leave the caret on a name: every place where it is used is underlined, if there is more than one. With ty those are the uses of that variable, function or class, and not of another one with the same name; without a type checker they are the same word outside comments and strings.
+Double-click a word, or select it whole, and its other occurrences are outlined in the text and marked on the minimap; Alt+F3 selects them all, and Ctrl+D one after the other. With only a part of a word selected, both find that part everywhere. While a search is highlighted, its matches are shown instead. In Python code it is enough to leave the caret on a name: every place where it is used is underlined, if there is more than one. With ty those are the uses of that variable, function or class, and not of another one with the same name; without a type checker they are the same word outside comments and strings.
 
 In the find bar, Enter and Shift+Enter step through matches, Alt+Enter selects all of them that have letters (STC asks first if there are more than 20,000, and takes up to 50,000), Tab moves to the replace field, and Ctrl+Alt+Enter replaces all as one undo step. Its `.*` button turns on regular expressions, the same as in Find in Files (PCRE): a match may cross lines, and the replacement takes the codes named above. "Pattern too slow" means that STC gave up, after two seconds or a quarter of one while you type; Enter tries again for longer. The status line shows the language, the number of lines, words and characters, the caret's line and column, the indentation and the encoding. Click the syntax to choose another one; the palette sets it too, and the indentation and line endings. View > Line Endings marks the ones the file has.
 
@@ -212,7 +213,7 @@ A query is what SQLite takes, and `SELECT` and `FROM t` may be left out: `name, 
 | Ctrl+K Ctrl+Alt+arrow / Ctrl+K Ctrl+Shift+arrow | Move the file to a new pane on that side / remove the pane on that side |
 | Ctrl+1…3 / Ctrl+Shift+1…3 | Focus a pane / move the tab to it |
 | Ctrl+F, Ctrl+H, F3, Ctrl+F3 | Find, replace, next match, find the word under the caret |
-| Ctrl+D, Ctrl+K Ctrl+D, Alt+F3 | Add next match, skip it, select all matches. Copying several selections puts each on a line of its own; pasted at as many carets, each gets its own part. |
+| Ctrl+D, Ctrl+K Ctrl+D, Alt+F3 | Add next match, skip it, select all matches. Copying several selections puts each on a line of its own; pasted at as many carets, each gets its own part. An empty line among them is a part too. |
 | Ctrl+Shift+A / Ctrl+Alt+Shift+A | Expand the selection to what is around it / back |
 | Ctrl+Shift+V / Ctrl+K Ctrl+V | Paste at the right indentation / paste one of the last copies |
 | Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold |

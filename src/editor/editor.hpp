@@ -93,6 +93,8 @@ struct Editor {
     void select_next(bool skip);
     void select_all_matches();
     size_t matches_of_selection();  // How many that would select.
+    bool whole_word(sptr_t from, sptr_t to) const;  // As the marks of a selected word have it.
+    bool words_only() const;  // Whether the commands above look for whole words.
     size_t lines_selected();
     bool single_selection();
     void toggle_comment(Language language);

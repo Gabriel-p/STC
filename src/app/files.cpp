@@ -62,7 +62,7 @@ void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
     path = normalize(path);
     // A place in it asks for its text, as a search result does.
     std::error_code ec;
-    if (line <= 0 && project_file::named(path) && fs::is_regular_file(path, ec) && open_project(path)) return;
+    if (line <= 0 && project_file::named(path) && (fs::is_regular_file(path, ec) || !fs::exists(path, ec)) && open_project(path)) return;
     if (group >= columns) group = -1;
     Group &g = group >= 0 ? ensure_group(group) : current();
     if (BufferPtr b = find_buffer(path)) {
@@ -414,6 +414,11 @@ void Window::save(const BufferPtr &b, bool as) {
         message(b->repl ? "A tab that runs Python is not a file. Copy its text to a new tab to save it."
                         : "Read-only previews cannot be saved.");
         return abandon();
+    }
+    if (b->discarded) {  // What was asked for goes on, or not, once the file is read.
+        if (as) wish(Wish::SaveAs, b);
+        return message(as ? "Save As opens once " + b->name() + " is read from the disk."
+                          : b->name() + " is still being read from the disk. The text you discarded is not saved.");
     }
     if (b->saving) {
         if (as) {
@@ -803,9 +808,9 @@ void Window::save_all() {
 
 void Window::revert(const BufferPtr &b, bool asked) {
     if (b->path.empty() || !b->ready) return;
-    if (b->saving) {  // Neither the text of before nor that of after is on the disk for sure.
+    if (b->saving || b->reloading) {  // Neither the text of before nor that of after is on the disk for sure.
         wish(Wish::Revert, b);
-        return message(b->name() + " can be reverted once it is saved.");
+        return message(b->name() + " can be reverted once it is " + (b->saving ? "saved." : "read from the disk."));
     }
     if (b->dirty && ask("Discard unsaved changes to “" + b->name() + "”?", "The file reloads from disk.",
                         {{"_Cancel", 0}, {"_Discard", 1}}, 0) != 1)
@@ -819,16 +824,24 @@ void Window::revert(const BufferPtr &b, bool asked) {
         return message("The editor could not allocate a document.");
     }
     b->reloading = true;
+    b->discarded = b->dirty;
     std::weak_ptr<Buffer> weak = b;
     background([job] { job->run(); }, [this, job, weak, asked, was = b->disk, revision = b->revision] {
         auto b = weak.lock();
         if (closed) return;
         if (!b) return next_wish();
         b->reloading = false;
+        // What waits to run with the saved file.
+        const bool held = std::exchange(b->discarded, false);
+        const auto let_go = [&](bool ok) {
+            if (held)
+                for (auto &fn : std::exchange(b->after_save, {})) fn(ok);
+        };
         // Close Tab and Quit waited for the old text to go. It is still there.
         const auto kept = [&](const std::string &why) {
             if (asked && !quit_signal) give_up(b.get());
             if (!why.empty()) message(why);
+            let_go(false);
             next_wish();
         };
         if (!job->error.empty()) return kept(b->name() + ": " + job->error);
@@ -872,6 +885,7 @@ void Window::revert(const BufferPtr &b, bool asked) {
         update_tabs(b.get());
         refresh();
         message("Reloaded " + b->name() + " from disk.");
+        let_go(true);
         next_wish();
     });
 }
