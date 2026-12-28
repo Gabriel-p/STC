@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(stc VERSION 0.9.2 LANGUAGES C CXX)
+project(stc VERSION 0.9.3 LANGUAGES C CXX)
 set(STC_STAGE "-alpha")  # Follows the number in --version; empty for a stable release.
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,13 +72,13 @@ target_link_libraries(stc PRIVATE engine)
 set_source_files_properties(src/app/count.cpp PROPERTIES COMPILE_OPTIONS -O3)
 
 # Unit checks for the journal, saves, ignore rules, ranking, index and search.
-add_executable(stc-unit tests/unit.cpp tests/selections.cpp src/theme.cpp ${CMAKE_CURRENT_BINARY_DIR}/themes.cpp src/app/settings.cpp src/app/keymap.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/editor/markup.cpp src/editor/rst.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
+add_executable(stc-unit tests/unit.cpp tests/selections.cpp tests/counting.cpp src/theme.cpp ${CMAKE_CURRENT_BINARY_DIR}/themes.cpp src/app/settings.cpp src/app/keymap.cpp src/editor/highlight.cpp src/editor/markdown.cpp src/editor/markup.cpp src/editor/rst.cpp src/io/disk.cpp src/io/encoding.cpp src/io/journal.cpp src/io/worker.cpp
   src/project/ignore.cpp src/project/index.cpp src/project/fuzzy.cpp src/project/search.cpp src/project/pattern.cpp
   src/project/projectfile.cpp src/project/icons.cpp src/project/linediff.cpp src/project/hunks.cpp src/project/scan.cpp src/project/git.cpp
   src/tools/json.cpp src/tools/csv.cpp src/tools/spawn.cpp src/tools/repl_text.cpp src/tools/pydef.cpp src/tools/pipe.cpp src/tools/lsp.cpp src/tools/tex.cpp src/tools/prose.cpp src/tools/hardwrap.cpp src/tools/spell.cpp src/tools/remember.cpp
   src/tools/blocks.cpp src/tools/symbols.cpp src/tools/pycell.cpp src/tools/cite.cpp src/tools/ghost.cpp src/tools/texpreview.cpp src/io/history.cpp src/io/packed.cpp)
 target_include_directories(stc-unit PRIVATE src)
-set_source_files_properties(tests/selections.cpp PROPERTIES INCLUDE_DIRECTORIES ${sci}/src)
+set_source_files_properties(tests/selections.cpp tests/counting.cpp PROPERTIES INCLUDE_DIRECTORIES ${sci}/src)
 target_compile_definitions(stc-unit PRIVATE STC_SOURCE_DIR="${PROJECT_SOURCE_DIR}" STC_VERSION="${PROJECT_VERSION}${STC_STAGE}")
 target_compile_options(stc-unit PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(stc-unit PRIVATE engine)

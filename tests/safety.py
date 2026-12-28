@@ -753,6 +753,176 @@ def one_at_a_time(v, home):
     print("one_at_a_time: one dialog at a time, in order, until the end or Cancel")
 
 
+def slow_format(v, home, hot_exit):
+    """Ruff takes 1.8 s, so that there is time to do things during a save."""
+    python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", sort_imports_on_save="false", format_timeout_ms="6000")
+    settings = home / ".config/stc/settings-user.ini"
+    settings.write_text(settings.read_text().replace("[editor]\n", f"[editor]\nhot_exit={hot_exit}\n", 1))
+    v.env["FAKE_LSP_DELAY_MS"] = "1800"
+
+
+def quit_as_answered(v, home):
+    """Quit saves the texts that its question was about, and Cancel drops the saves that have not begun."""
+    slow_format(v, home, "false")
+    path, other = home / "q.py", home / "other.txt"
+    asks, again = "dialog Save changes to 2 files before closing?", "dialog Save changes to 1 file before closing?"
+
+    def begin(app):
+        """An edit in each, Quit and Save. The first one is being formatted then."""
+        app.wait("menus filled")
+        v.key("f")
+        app.wait("edit us=")
+        v.key(CTRL, "Page_Up")
+        sleep(0.4)
+        v.key("x")
+        sleep(0.3)
+        v.key(CTRL, "q")
+        app.wait(asks)
+        sleep(0.3)
+        v.key(ALT, "s")
+        app.wait("message Formatting q.py")
+
+    def to_other():
+        v.key(CTRL, "Page_Down")
+        sleep(0.25)
+
+    for case in ("typed", "first", "cancelled", "saved", "queued", "undone"):
+        path.write_text("v = 1\n")
+        other.write_text("other\n")
+        with start(v, home, [path, other], "other.txt", fresh=True) as app:
+            begin(app)
+            if case == "first":
+                v.key("z")
+            elif case == "queued":
+                v.key("z")
+                v.key(CTRL, "s")
+                sleep(0.1)
+            if case not in ("first", "queued"):
+                to_other()
+                v.key("z") if case != "undone" else v.key(CTRL, "z")
+                sleep(0.1)
+                assert path.read_text() == "v = 1\n", "it was formatted too soon for this test"
+            if case in ("typed", "first"):
+                app.wait(again, 10)
+                sleep(0.3)
+                late, texts = (other, ("xv = 1\n", "fother\n")) if case == "typed" else (path, ("xv = 1\n", "fother\n"))
+                assert (path.read_text(), other.read_text()) == texts
+                assert dirty(v, late.name) and not dirty(v, (path if late is other else other).name)
+                v.key("Escape")
+                sleep(0.4)
+                # What was saved is a step that Undo comes back to.
+                v.key(CTRL, "z")
+                sleep(0.4)
+                assert app.clipboard().decode() == late.read_text() and not dirty(v, late.name)
+                v.key("w")
+                app.save()
+                assert late.read_text().count("w") == 1 and app.process.poll() is None
+            elif case == "cancelled":
+                v.key(CTRL, "w")
+                app.wait("dialog Save changes to “other.txt” before closing?")
+                sleep(0.3)
+                v.key("Escape")
+                wait_for(lambda: path.read_text() == "xv = 1\n", lambda: path.read_text(), 10)
+                sleep(1)
+                assert app.process.poll() is None and other.read_text() == "other\n" and dirty(v, "other.txt")
+                assert again not in app.text()
+                app.save()
+                sleep(0.5)
+                assert app.process.poll() is None and other.read_text() == "fzother\n"
+            elif case == "saved":
+                # A save of its own is newer than the answer, which must not come after it.
+                v.key(CTRL, "s")
+                wait_for(lambda: other.read_text() == "fzother\n", lambda: other.read_text())
+                sleep(0.2)
+                v.key("y")
+                app.wait(again, 10)
+                sleep(0.3)
+                assert path.read_text() == "xv = 1\n" and other.read_text() == "fzother\n" and dirty(v, "other.txt")
+                v.key(ALT, "s")
+                assert app.process.wait(timeout=10) == 0
+                assert other.read_text() == "fzyother\n"
+            else:
+                assert app.process.wait(timeout=10) == 0
+                want = ("xv = 1\n", "other\n") if case == "undone" else ("xzv = 1\n", "fother\n")
+                assert (path.read_text(), other.read_text()) == want
+    v.env.pop("FAKE_LSP_DELAY_MS")
+    print("quit_as_answered: what is typed after the answer is not saved without asking")
+
+
+def reread_first(v, home):
+    """Quit and Close Tab wait until a discarded text is gone."""
+    path, other, big = home / "q.py", home / "other.txt", home / "big.txt"
+    discards = "dialog Discard unsaved changes to "
+
+    def again(name, text=None):
+        with start(v, home, [], name, name="again") as app:
+            app.wait("menus filled")
+            sleep(0.8)
+            assert not dirty(v, name), "the discarded text is back"
+            assert text is None or app.clipboard().decode() == text
+
+    for hot_exit, key, answer in (("true", "q", "d"), ("false", "q", "d"), ("true", "w", "d"), ("true", "w", None), ("true", "q", None)):
+        slow_format(v, home, hot_exit)
+        path.write_text("v = 1\n")
+        other.write_text("o\n")
+        with start(v, home, [other, path], "q.py", fresh=True) as app:
+            app.wait("menus filled")
+            v.key("x")
+            app.wait("edit us=")
+            v.key(CTRL, "s")
+            app.wait("save waits for Ruff")
+            v.key("y")
+            sleep(0.05)
+            command(v, "file revert to disk")
+            app.wait("message q.py can be reverted once it is saved.")
+            v.key(CTRL, key)
+            app.wait(discards, 10)
+            sleep(0.3)
+            assert path.read_text() == "xv = 1\n"
+            if answer is None:  # That ends Close Tab and Quit too.
+                v.key("Escape")
+                sleep(1)
+                assert app.process.poll() is None and dirty(v, "q.py") and app.clipboard().decode() == "xyv = 1\n"
+            else:
+                v.key(ALT, answer)
+                if key == "q":
+                    assert app.process.wait(timeout=10) == 0
+                else:
+                    wait_for(lambda: any("other.txt" in t for t in titles(v)), lambda: str(titles(v)))
+                    assert app.process.poll() is None
+            assert "dialog Save changes" not in app.text(), "it asks about a text that was discarded"
+            assert path.read_text() == "xv = 1\n"
+        if hot_exit == "true" and key == "q" and answer:
+            again("q.py", "xv = 1\n")
+    v.env.pop("FAKE_LSP_DELAY_MS")
+    # Without a save, in a file that takes a while to read.
+    configure(home)
+    big.write_text("one two three four\n" * (5 << 20))
+    for key in ("q", "w"):
+        with start(v, home, [other, big], "big.txt", fresh=True) as app:
+            app.wait("menus filled")
+            sleep(0.6)
+            v.key("x")
+            app.wait("edit us=", 10)
+            sleep(0.3)
+            command(v, "file revert to disk")
+            app.wait(discards)
+            sleep(0.3)
+            v.key(ALT, "d")
+            app.wait("answer 1")
+            sleep(0.02)
+            v.key(CTRL, key)
+            if key == "q":
+                assert app.process.wait(timeout=20) == 0
+            else:
+                wait_for(lambda: any("other.txt" in t for t in titles(v)), lambda: str(titles(v)), 20)
+            assert "dialog Save changes" not in app.text(), "it asks about a text that was discarded"
+            print("  waited for the file:", "is read from the disk" in app.text())
+        if key == "q":
+            again("big.txt")
+    print("reread_first: a discarded text does not come back")
+
+
 def asked_in_save(v, home):
     """What is typed before STC asks about a file that changed is not part of the save."""
     configure(home)
@@ -904,7 +1074,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, asked_in_save, marked, long_names, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, asked_in_save, marked, long_names, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

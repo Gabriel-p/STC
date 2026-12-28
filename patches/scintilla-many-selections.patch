@@ -1,25 +1,27 @@
---- a/gtk/ScintillaGTKAccessible.cxx	2026-12-24 14:50:54.516425339 -0300
-+++ b/gtk/ScintillaGTKAccessible.cxx	2026-12-27 20:02:34.461524713 -0300
-@@ -834,7 +834,7 @@
+--- a/gtk/ScintillaGTKAccessible.cxx	2026-12-28 08:30:34.821877782 -0300
++++ b/gtk/ScintillaGTKAccessible.cxx	2026-12-28 08:30:34.879098096 -0300
+@@ -834,7 +834,15 @@
  
  // Callbacks
  
 -void ScintillaGTKAccessible::UpdateCursor() {
 +void ScintillaGTKAccessible::UpdateCursor(bool edited) {
- 	Sci::Position pos = sci->WndProc(Message::GetCurrentPos, 0, 0);
- 	if (old_pos != pos) {
- 		int charPosition = CharacterOffsetFromByteOffset(pos);
-@@ -843,6 +843,13 @@
- 	}
- 
- 	size_t n_selections = sci->sel.Count();
++	size_t n_selections = sci->sel.Count();
 +	// STC patch: an edit at each of many selections compared all of them each
-+	// time. Once is enough, before the window is drawn.
++	// time, and told of the caret. Once is enough, before the window is drawn.
 +	if (edited && n_selections >= 64) {
 +		sels_waiting = true;
 +		return;
 +	}
 +	sels_waiting = false;
+ 	Sci::Position pos = sci->WndProc(Message::GetCurrentPos, 0, 0);
+ 	if (old_pos != pos) {
+ 		int charPosition = CharacterOffsetFromByteOffset(pos);
+@@ -842,7 +850,6 @@
+ 		old_pos = pos;
+ 	}
+ 
+-	size_t n_selections = sci->sel.Count();
  	size_t prev_n_selections = old_sels.size();
  	bool selection_changed = n_selections != prev_n_selections;
  
@@ -49,8 +51,8 @@
  				UpdateCursor();
  			}
  		} break;
---- a/gtk/ScintillaGTKAccessible.h	2026-09-27 19:55:56.000000000 -0300
-+++ b/gtk/ScintillaGTKAccessible.h	2026-12-27 20:02:13.840990435 -0300
+--- a/gtk/ScintillaGTKAccessible.h	2026-12-28 08:30:34.851709711 -0300
++++ b/gtk/ScintillaGTKAccessible.h	2026-12-28 08:30:34.873967639 -0300
 @@ -21,9 +21,10 @@
  	// local state for comparing
  	Sci::Position old_pos;
@@ -63,9 +65,9 @@
  	void Notify(GtkWidget *widget, gint code, Scintilla::NotificationData *nt);
  	static void SciNotify(GtkWidget *widget, gint code, Scintilla::NotificationData *nt, gpointer data) {
  		try {
---- a/src/Editor.cxx	2026-12-24 14:50:54.526085489 -0300
-+++ b/src/Editor.cxx	2026-12-27 20:02:13.838922634 -0300
-@@ -2110,19 +2110,24 @@
+--- a/src/Editor.cxx	2026-12-28 08:30:34.828263763 -0300
++++ b/src/Editor.cxx	2026-12-28 08:30:34.874568567 -0300
+@@ -2099,19 +2099,24 @@
  	{
  		UndoGroup ug(pdoc, (sel.Count() > 1) || !sel.Empty() || inOverstrike);
  
@@ -99,7 +101,7 @@
  			if (!RangeContainsProtected(*currentSel)) {
  				if (!currentSel->Empty()) {
  					ClearSelectionRange(*currentSel);
-@@ -2135,8 +2140,9 @@
+@@ -2124,8 +2129,9 @@
  						}
  					}
  				}
@@ -110,8 +112,8 @@
  				if (lengthInserted > 0) {
  					*currentSel = SelectionRange(selInsert.Position() + lengthInserted);
  				}
---- a/src/Selection.cxx	2026-12-03 19:49:22.000000000 -0300
-+++ b/src/Selection.cxx	2026-12-27 20:12:14.109480481 -0300
+--- a/src/Selection.cxx	2026-12-28 08:30:34.825000257 -0300
++++ b/src/Selection.cxx	2026-12-28 08:30:34.877536562 -0300
 @@ -324,11 +324,11 @@
  }
  
@@ -257,7 +259,7 @@
 +			return false;
 +		}
 +		lag.rank[lag.order[k]] = k;
- 	}
++	}
 +	lag.on = true;
 +	lag.touches = 0;
 +	lag.moves = 0;
@@ -270,7 +272,7 @@
 +		const size_t k = lag.rank[lag.touched[i]];
 +		if ((k && EndOf(k - 1) > StartOf(k)) || (k + 1 < ranges.size() && EndOf(k) > StartOf(k + 1)))
 +			return false;
-+	}
+ 	}
 +	return true;
 +}
 +
@@ -386,19 +388,29 @@
  	if (ranges.size() > 1) {
  		ranges.erase(ranges.begin() + 1, ranges.end());
  	}
-@@ -469,17 +634,27 @@
+@@ -468,18 +633,37 @@
+ 	mainRange = 0;
  }
  
++// Whether b comes after a, so that neither has to be trimmed. They may touch if
++// a is not empty.
++static bool Follows(const SelectionRange &a, const SelectionRange &b) noexcept {
++	return a.End() < b.Start() || (a.End() == b.Start() && !a.Empty());
++}
++
  void Selection::AddSelection(SelectionRange range) {
 -	TrimSelection(range);
 +	Settle();
 +	// STC patch: going through all of them for each new one is felt with
 +	// thousands, and those added in order have nothing to trim.
-+	const bool after = !ranges.empty() && (ranges.size() == 1 || ascending == ranges.size()) && ranges.back().End() < range.Start();
++	const bool after = !ranges.empty() && (ranges.size() == 1 || ascending == ranges.size()) && Follows(ranges.back(), range);
 +	if (!after)
 +		TrimSelection(range);
  	ranges.push_back(range);
-+	ascending = after ? ranges.size() : 0;
++	// After any other one, those that follow may be in order still.
++	const bool inOrder = after || std::adjacent_find(ranges.begin(), ranges.end(),
++		[](const SelectionRange &a, const SelectionRange &b) noexcept { return !Follows(a, b); }) == ranges.end();
++	ascending = inOrder ? ranges.size() : 0;
  	mainRange = ranges.size() - 1;
  }
  
@@ -415,7 +427,7 @@
  	if ((ranges.size() > 1) && (r < ranges.size())) {
  		size_t mainNew = mainRange;
  		if (mainNew >= r) {
-@@ -499,6 +674,8 @@
+@@ -499,6 +683,8 @@
  }
  
  void Selection::TentativeSelection(SelectionRange range) {
@@ -424,7 +436,7 @@
  	if (!tentativeMain) {
  		rangesSaved = ranges;
  	}
-@@ -518,6 +695,7 @@
+@@ -518,6 +704,7 @@
  }
  
  InSelection Selection::CharacterInSelection(Sci::Position posCharacter) const noexcept {
@@ -432,7 +444,7 @@
  	for (size_t i=0; i<ranges.size(); i++) {
  		if (ranges[i].ContainsCharacter(posCharacter))
  			return RangeType(i);
-@@ -526,6 +704,7 @@
+@@ -526,6 +713,7 @@
  }
  
  InSelection Selection::InSelectionForEOL(Sci::Position pos) const noexcept {
@@ -440,7 +452,7 @@
  	for (size_t i=0; i<ranges.size(); i++) {
  		if (!ranges[i].Empty() && (pos > ranges[i].Start().Position()) && (pos <= ranges[i].End().Position()))
  			return RangeType(i);
-@@ -534,6 +713,7 @@
+@@ -534,6 +722,7 @@
  }
  
  Sci::Position Selection::VirtualSpaceFor(Sci::Position pos) const noexcept {
@@ -448,7 +460,7 @@
  	Sci::Position virtualSpace = 0;
  	for (const SelectionRange &range : ranges) {
  		if ((range.caret.Position() == pos) && (virtualSpace < range.caret.VirtualSpace()))
-@@ -545,6 +725,8 @@
+@@ -545,6 +734,8 @@
  }
  
  void Selection::Clear() noexcept {
@@ -457,7 +469,7 @@
  	if (ranges.size() > 1) {
  		ranges.erase(ranges.begin() + 1, ranges.end());
  	}
-@@ -558,6 +740,41 @@
+@@ -558,6 +749,41 @@
  }
  
  void Selection::RemoveDuplicates() noexcept {
@@ -499,7 +511,7 @@
  	for (size_t i=0; i<ranges.size()-1; i++) {
  		if (ranges[i].Empty()) {
  			size_t j=i+1;
-@@ -579,10 +796,14 @@
+@@ -579,10 +805,14 @@
  }
  
  void Selection::SetRanges(const Ranges &rangesToSet) {
@@ -514,7 +526,7 @@
  	// This may be needed when applying a persisted selection onto a document that has been shortened.
  	for (SelectionRange &range : ranges) {
  		range.Truncate(length);
-@@ -593,6 +814,7 @@
+@@ -593,6 +823,7 @@
  }
  
  std::string Selection::ToString() const {
@@ -522,8 +534,8 @@
  	std::string result;
  	switch (selType) {
  	case SelTypes::rectangle:
---- a/src/Selection.h	2026-12-03 19:49:22.000000000 -0300
-+++ b/src/Selection.h	2026-12-27 20:12:14.108934036 -0300
+--- a/src/Selection.h	2026-12-28 08:30:34.826379835 -0300
++++ b/src/Selection.h	2026-12-28 08:30:34.875726197 -0300
 @@ -8,6 +8,9 @@
  #ifndef SELECTION_H
  #define SELECTION_H

@@ -477,6 +477,7 @@ struct Window::SaveRun {
 };
 
 void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, Buffer::Saved *from) {
+    drop_agreed(b.get());  // This is that text, or a newer one.
     auto run = std::make_shared<SaveRun>();
     run->b = b;
     SaveJob *job = &run->job;
@@ -687,24 +688,31 @@ void Window::wish_later() {
     }, this);
 }
 
+// And the saves of Quit that have not begun.
 void Window::cancel_quit() {
+    std::erase_if(wishes, [](const Wish &w) { return w.what == Wish::Save; });
+    for (auto &b : buffers) b->agreed.reset();
     quit_requested = terminals_left = project_closing = false;
     process::cancel_restart();
 }
 
-// What would take the text away does not go on, and neither do the saves that
-// Quit asked for.
+void Window::drop_agreed(Buffer *b) {
+    b->agreed.reset();
+    std::erase_if(wishes, [&](const Wish &w) { return w.what == Wish::Save && w.of.lock().get() == b; });
+}
+
+// What would take the text away does not go on.
 void Window::give_up(const Buffer *b) {
     std::erase_if(wishes, [&](const Wish &w) {
         const auto of = w.of.lock();
-        return !of || w.what == Wish::Save || (w.what == Wish::Close && of.get() == b);
+        return !of || (w.what == Wish::Close && of.get() == b);
     });
     cancel_quit();
 }
 
-// Every save that ends comes here, and so does the end of a dialog that
-// something waits for. Any step may end in a dialog or a save, so what is left
-// is looked at anew after each.
+// Every save and every reload that ends comes here, and so does the end of a
+// dialog that something waits for. Any step may end in a dialog or a save, so
+// what is left is looked at anew after each.
 void Window::next_wish() {
     while (!closed && !quitting) {
         if (quit_requested && quit_signal) {  // Nobody may be there to answer.
@@ -729,7 +737,7 @@ void Window::next_wish() {
         for (auto it = wishes.begin(); it != wishes.end(); ++it) {
             const auto b = it->of.lock();
             // For Quit one file after the other, as each may end in a question.
-            if (it->what == Wish::Save ? any_saving : b->saving || b->queued) continue;
+            if (b->reloading || (it->what == Wish::Save ? any_saving : b->saving || b->queued)) continue;
             if (next == wishes.end() || it->what < next->what) next = it;
         }
         if (next == wishes.end()) {
@@ -741,7 +749,14 @@ void Window::next_wish() {
         wishes.erase(next);
         switch (w.what) {
         case Wish::Save:
-            if (b->dirty) save(b);
+            if (!b->dirty) {  // Undone meanwhile.
+                b->agreed.reset();
+            } else if (b->agreed && b->agreed->revision != b->revision && !b->path.empty()) {
+                b->queued = std::exchange(b->agreed, std::nullopt);
+                save_queued(b);  // The newer text stays unsaved, and Quit asks about it.
+            } else {
+                save(b);
+            }
             break;
         case Wish::SaveAs: {
             const bool closes = wished(Wish::Close, b.get()), quits = quit_requested;
@@ -794,31 +809,36 @@ void Window::revert(const BufferPtr &b, bool asked) {
     }
     if (b->dirty && ask("Discard unsaved changes to “" + b->name() + "”?", "The file reloads from disk.",
                         {{"_Cancel", 0}, {"_Discard", 1}}, 0) != 1)
-        return cancel_quit();
+        return give_up(b.get());
     if (closed) return;
     auto job = std::make_shared<LoadJob>();
     job->file = b->path;
     job->loader = make_loader(Stamp::of(b->path).size);
-    if (!job->loader) return message("The editor could not allocate a document.");
+    if (!job->loader) {
+        if (asked) give_up(b.get());
+        return message("The editor could not allocate a document.");
+    }
     b->reloading = true;
     std::weak_ptr<Buffer> weak = b;
     background([job] { job->run(); }, [this, job, weak, asked, was = b->disk, revision = b->revision] {
         auto b = weak.lock();
-        if (!b || closed) return;
+        if (closed) return;
+        if (!b) return next_wish();
         b->reloading = false;
-        if (!job->error.empty()) {
-            message(b->name() + ": " + job->error);
-            return;
-        }
-        if (b->saving || !b->disk.same(was)) {
-            if (asked) message(b->name() + " was saved meanwhile, so it was not reverted.");
-            return;
-        }
+        // Close Tab and Quit waited for the old text to go. It is still there.
+        const auto kept = [&](const std::string &why) {
+            if (asked && !quit_signal) give_up(b.get());
+            if (!why.empty()) message(why);
+            next_wish();
+        };
+        if (!job->error.empty()) return kept(b->name() + ": " + job->error);
+        if (b->saving || !b->disk.same(was))
+            return kept(asked ? b->name() + " was saved meanwhile, so it was not reverted." : "");
         if (b->revision != revision) {
             b->conflict = true;
-            message(b->name() + " was edited while it reloaded. Your edits are kept; saving will ask first.");
-            return;
+            return kept(b->name() + " was edited while it reloaded. Your edits are kept; saving will ask first.");
         }
+        drop_agreed(b.get());
         for (auto &g : groups)
             if (g->shown == b.get()) save_state(*g);
         const sptr_t old = b->doc;
@@ -852,6 +872,7 @@ void Window::revert(const BufferPtr &b, bool asked) {
         update_tabs(b.get());
         refresh();
         message("Reloaded " + b->name() + " from disk.");
+        next_wish();
     });
 }
 
@@ -900,6 +921,9 @@ void Window::request_quit(bool signal) {
     // Asked before the saves that it waits for.
     if (std::any_of(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->saving; }) || (!quit_signal && !wishes.empty()))
         return message("Waiting for saves to finish…");
+    // Its text was discarded, and would be kept as unsaved.
+    for (auto &b : buffers)
+        if (b->reloading && b->dirty) return message("Waiting until " + b->name() + " is read from the disk…");
     // The settings are not kept unsaved: their window has no session.
     // Without the journal unsaved text cannot be kept either.
     if (!quit_signal && (!settings.hot_exit || kind == WindowKind::Settings || !journal_works())) {
@@ -919,6 +943,20 @@ void Window::request_quit(bool signal) {
                         message("Open " + b->name() + " to review its recovered text before saving.");
                         return cancel_quit();
                     }
+                // What is typed before a file's turn comes was not asked about. The
+                // first one's comes now.
+                try {
+                    for (auto &b : dirty)
+                        if (b != dirty.front() && !b->path.empty())
+                            with_doc(b.get(), [&](Editor &e) {
+                                b->agreed = Buffer::Saved{e.text(), b->revision, static_cast<int>(e.send(SCI_GETUNDOCURRENT))};
+                                e.send(SCI_BEGINUNDOACTION);  // Undo stops here, though one types on without a pause.
+                                e.send(SCI_ENDUNDOACTION);
+                            });
+                } catch (const std::bad_alloc &) {
+                    cancel_quit();
+                    return message("There is not enough memory to save them all at once. Save them one by one first.");
+                }
                 for (auto &b : dirty) wish(Wish::Save, b);
                 return next_wish();  // Which comes back here after the last one.
             }

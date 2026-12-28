@@ -149,15 +149,22 @@ gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
     }
     const sptr_t span_begin = main.send(SCI_POSITIONFROMLINE, first);
     const sptr_t span_end = last < total ? main.send(SCI_POSITIONFROMLINE, last) : main.send(SCI_GETLENGTH);
+    // The column of a position, or `columns` for one that is right of the overview:
+    // each is counted from the start of its line, and there may be thousands.
+    const sptr_t farthest = 4 * (sptr_t(std::ceil(std::max(columns, 0.0))) + 1);  // In UTF-8.
+    auto column_at = [&](sptr_t pos, sptr_t line) {
+        if (pos - main.send(SCI_POSITIONFROMLINE, line) > farthest) return columns;
+        return double(main.send(SCI_GETCOLUMN, pos));
+    };
     // Adds one rectangle per overview line for the text from `a` to `b`,
     // clipped to the lines being drawn. A range running past a line's end
     // covers its line end too.
     auto span = [&](sptr_t a, sptr_t b, double y_off, double h, double min_w) {
         const sptr_t la = main.send(SCI_LINEFROMPOSITION, a), lb = main.send(SCI_LINEFROMPOSITION, b);
         for (sptr_t line = std::max(first, la); line <= std::min(last - 1, lb); ++line) {
-            const double x0 = line == la ? double(main.send(SCI_GETCOLUMN, a)) : 0;
-            double x1 = line == lb ? double(main.send(SCI_GETCOLUMN, b))
-                                   : double(main.send(SCI_GETCOLUMN, main.send(SCI_GETLINEENDPOSITION, line))) + 1;
+            const double x0 = line == la ? column_at(a, line) : 0;
+            double x1 = line == lb ? column_at(b, line)
+                                   : column_at(main.send(SCI_GETLINEENDPOSITION, line), line) + 1;
             x1 = std::min(x1, columns);
             if (x1 <= x0 && !(line == la && line == lb && min_w > 0)) continue;
             const double w = std::max((x1 - x0) * kColumn, min_w);

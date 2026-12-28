@@ -1413,9 +1413,10 @@ bool Window::close_tab(Group &g, int index) {
         for (auto &t : other->tabs) views += t.buf == b;
     // First what was asked for before: the tab would take the text with it, and
     // whether the save works decides if there is anything to ask.
-    if (views == 1 && (b->saving || wished(Wish::SaveAs, b.get()))) {
+    const bool reads = b->reloading && b->dirty;  // Its text was discarded.
+    if (views == 1 && (b->saving || reads || wished(Wish::SaveAs, b.get()) || wished(Wish::Revert, b.get()))) {
         wish(Wish::Close, b);
-        message(b->name() + " closes once it is saved.");
+        message(b->name() + (reads ? " closes once it is read from the disk." : " closes once it is saved."));
         return true;
     }
     if (views == 1 && b->dirty) {
@@ -1674,8 +1675,10 @@ void Window::end_save_mark(Buffer *b, bool saved) {
 
 // An edit after Undo takes the place of the steps from there on.
 void Window::note_step(Buffer *b, const Editor &e, int kind) {
-    if (!b->save_mark || kind & (SC_PERFORMED_UNDO | SC_PERFORMED_REDO)) return;
+    if ((!b->save_mark && !b->agreed) || kind & (SC_PERFORMED_UNDO | SC_PERFORMED_REDO)) return;
     const auto now = static_cast<int>(e.send(SCI_GETUNDOCURRENT));
+    if (b->agreed && now <= b->agreed->at) b->agreed->at = -1;
+    if (!b->save_mark) return;
     for (int *step : {&b->save_mark->before, &b->save_mark->at, b->queued ? &b->queued->at : nullptr})
         if (step && now <= *step) *step = -1;
 }

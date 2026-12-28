@@ -2,6 +2,14 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.3-alpha · 28 December 2026
+
+- Fixed: when Quit saved several files, what you typed after choosing "Save" in a file still waiting for its turn was saved too, even after Cancel. Each file is now saved as it was when you answered, and STC asks again about newer text. Cancel also drops the saves that have not begun.
+- Fixed: Quit or Close Tab right after "File: Revert to Disk Version" could bring the discarded text back at the next start, or ask about it. They now wait until the file is read again. Cancel at the question of Revert ends them too.
+- Fixed: Revert Change could not go back to the opened text if you typed right after "Save As…" from a file in a git repository, or if git stopped knowing the file after your first change.
+- Keys at thousands of carets in one long line are much faster: 10,000 took 3 to 8 s and take about a quarter of a second or less.
+- Selecting thousands of matches is as fast when some of them touch. One such pair near the start of a file made 50,000 matches take 9 s.
+
 ## 0.9.2-alpha · 27 December 2026
 
 - Typing, deleting, pasting and undoing at thousands of carets is much faster. A key at 20,000 carets took up to 5 s and takes about a quarter of a second or less. Selecting that many places is about five times as fast. STC asks first above 20,000 places, where it was 5,000.

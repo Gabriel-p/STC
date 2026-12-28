@@ -394,7 +394,53 @@ def as_opened(v, home):
     print("as_opened: marks last through saves until the file is opened again")
 
 
-TESTS = [as_opened, inline, reverting, blaming, history, history_full, history_labels]
+def beyond_git(v, home):
+    """The opened text is known also when git knew the file, and does not any more."""
+    configure(home)
+    f = repository(home)
+    copy = home / "copy.txt"
+    for case in ("at once", "a little later", "changed before", "removed"):
+        copy.unlink(missing_ok=True)
+        f.write_text(OLD)
+        git(home / "repo", "add", "a.txt")
+        with start(v, home, [f], "a.txt", fresh=True) as app:
+            app.wait("against=git")
+            app.wait("menus filled")
+            target, before = copy, OLD
+            if case == "removed":
+                target = f
+                v.key("x")
+                app.wait("edit us=")
+                sleep(0.5)
+                git(home / "repo", "rm", "-q", "--cached", "a.txt")
+            else:
+                if case == "changed before":
+                    before = "w" + OLD
+                    v.key("w")
+                    app.wait("edit us=")
+                command(v, "file save as")
+                app.wait("dialog file")
+                sleep(0.6)
+                v.key(CTRL, "a")
+                type_text(v, str(copy))
+                sleep(0.2)
+                v.key("Return")
+                app.wait("saved bytes=")
+                if case == "a little later":
+                    sleep(0.045)
+                v.key("x")
+            sleep(0.5)
+            app.save()
+            assert target.read_text() == before[:-len(OLD)] + "x" + OLD
+            # The mark is still there, and Revert Change goes back.
+            wait_for(lambda: re.findall(r"^changes \S+ against=(.*) us=", app.text(), re.M)[-1] == "opened added=0 modified=1 removed=0", lambda: app.text()[-1500:])
+            command(v, "changes revert")
+            app.wait("message The change was undone")
+            assert app.clipboard().decode() == before, case
+    print("beyond_git: Save As and git rm --cached keep the opened text")
+
+
+TESTS = [as_opened, beyond_git, inline, reverting, blaming, history, history_full, history_labels]
 
 
 def run():

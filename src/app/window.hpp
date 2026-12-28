@@ -95,6 +95,7 @@ struct Buffer {
     };
     size_t saving_revision = 0;   // Of the text that the running save writes.
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
+    std::optional<Saved> agreed;  // For Quit, while it waits for its turn: the text that the answer was about.
     bool reloading = false;    // Its text is being read again from the disk.
     bool highlighted = false;  // The find bar has marked matches in it.
     size_t revision = 0;
@@ -105,8 +106,9 @@ struct Buffer {
     std::shared_ptr<const std::vector<uint64_t>> base;
     bool base_stale = true, diff_busy = false;
     bool base_git = false;  // They are from git's index.
-    // Its text as it was opened, for the marks of a file git does not know. Null
-    // until the text is changed, and as_opened tells that it is still the same.
+    // Its text as it was opened, for the marks when git does not know the file, now
+    // or later on. Null until the text is changed, and as_opened tells that it is
+    // still the same.
     std::shared_ptr<const Packed> opened;
     bool as_opened = false;
     gint64 changes_after = 0;  // When a large text just shown may be compared.
@@ -592,6 +594,7 @@ struct Window {
     void wish_later();
     void give_up(const Buffer *b);  // After Cancel, or a save that failed.
     void cancel_quit();
+    void drop_agreed(Buffer *b);  // Something newer was saved, or read.
     void save_all();
     void revert(const BufferPtr &b, bool asked = true);
     void compare_with_disk(const BufferPtr &b);

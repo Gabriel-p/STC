@@ -78,9 +78,10 @@ ChangeBase read_change_base(const fs::path &path, const std::shared_ptr<const Pa
 }
 
 // The text as it was opened is kept from its first change on, when it still is
-// in the editor: the file may be another by the time it is asked for.
+// in the editor: the file may be another by the time it is asked for. Also if git
+// knows the file, which may end, and is not known yet right after Save As.
 void Window::keep_opened(Buffer *b, Editor &e, const SCNotification *n) {
-    if (!std::exchange(b->as_opened, false) || b->opened || b->base_git || b->path.empty() || b->reduced || b->preview || b->results || b->repl) return;
+    if (!std::exchange(b->as_opened, false) || b->opened || b->path.empty() || b->reduced || b->preview || b->results || b->repl) return;
     try {
         std::string text = e.text();
         const auto at = static_cast<size_t>(n->position), size = static_cast<size_t>(n->length);

@@ -3127,6 +3127,7 @@ void test_remember(const fs::path &dir) {
 }
 
 void test_selections();  // selections.cpp
+void test_counting();    // counting.cpp
 
 static void test_packed() {
     std::string text, noise;
@@ -3152,6 +3153,7 @@ int main() {
     const fs::path dir = made;
     g_free(made);
     test_selections();
+    test_counting();
     test_packed();
     test_csv();
     test_settings();

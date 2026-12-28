@@ -1125,6 +1125,49 @@ def many_carets(v, home):
     print("many_carets: STC asks before it makes thousands")
 
 
+def dense_carets(v, home):
+    """Matches that touch, and thousands in one line, cost no more than others."""
+    configure(home)
+    file = home / "dense.txt"
+    slow = 12 if "asan" in str(APP) else 1
+
+    def pairs(count, at):
+        rows = ["a b c d\n"] * count
+        rows[at:at + 2] = ["aa  c d\n", "  b c d\n"]
+        return "".join(rows)
+
+    # They took 1.7 s, 1.7 s, and 2 s for a key.
+    for name, text, count in (("pair at the start", pairs(20000, 0), 20000), ("pair at the end", pairs(20000, 19998), 20000),
+                              ("one line", "a," * 6000, 6000), ("é in one line", "aé🙂," * 4000, 4000)):
+        file.write_text(text)
+        with start(v, home, [file], "dense.txt", fresh=True) as app:
+            app.wait("menus filled")
+            v.key(CTRL, "f")
+            sleep(0.2)
+            type_text(v, "a")
+            app.wait("find 1 of ")
+            begin = clock()
+            v.key(ALT, "Return")
+            app.wait(f"message {count} selections", 30)
+            taken = [clock() - begin]
+            sleep(0.5)
+            for key in ("x", "y", "BackSpace"):
+                before = app.text().count("edit us=")
+                begin = clock()
+                v.key(key)
+                wait_for(lambda: app.text().count("edit us=") > before, "no edit", 40)
+                taken.append(clock() - begin)
+            print(f"  {name}:", *(f"{t:.2f}" for t in taken))
+            assert max(taken) < slow, (name, taken)
+            app.save()
+            assert file.read_text() == text.replace("a", "x"), name
+            for _ in range(4):
+                v.key(CTRL, "z")
+            app.save()
+            assert file.read_text() == text, name
+    print("dense_carets: touching matches and long lines are as fast")
+
+
 def carry(v, points, start):
     """Drags with the first button along the points and drops at the last."""
     v.move(*start)
@@ -2397,7 +2440,7 @@ def lost_selection(v, home):
     print("lost_selection: the colour of the selection stays dark behind the text")
 
 
-TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

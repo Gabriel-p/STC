@@ -1,0 +1,116 @@
+--- a/gtk/ScintillaGTKAccessible.h	2026-09-27 19:55:56.000000000 -0300
++++ b/gtk/ScintillaGTKAccessible.h	2026-12-28 08:30:34.851709711 -0300
+@@ -65,9 +65,7 @@
+ 		if (!FlagSet(sci->pdoc->LineCharacterIndex(), Scintilla::LineCharacterIndexType::Utf32)) {
+ 			return byteOffset;
+ 		}
+-		const Sci::Line line = sci->pdoc->LineFromPosition(byteOffset);
+-		const Sci::Position lineStart = sci->pdoc->LineStart(line);
+-		return sci->pdoc->IndexLineStart(line, Scintilla::LineCharacterIndexType::Utf32) + sci->pdoc->CountCharacters(lineStart, byteOffset);
++		return sci->pdoc->CharactersBefore(byteOffset);	// STC patch: not from the start of the line each time.
+ 	}
+ 
+ 	void CharacterRangeFromByteRange(Sci::Position startByte, Sci::Position endByte, int *startChar, int *endChar) {
+--- a/src/Document.cxx	2026-12-03 19:49:22.000000000 -0300
++++ b/src/Document.cxx	2026-12-28 08:40:52.800287173 -0300
+@@ -1775,9 +1775,12 @@
+ 	// replaced text so the automatic selection movement may be wrong.
+ 	const Sci::Line lineCurrentPos = SciLineFromPosition(pos);
+ 	if (allowLineStartDeletion || (LineStart(lineCurrentPos) != pos)) {
+-		const Sci::Position column = GetColumn(pos);
++		// STC patch: the column is counted from the start of the line, which matters
++		// with many carets in a long one. After the indentation it is not needed.
++		const bool indents = backspaceUnindents && pos <= GetLineIndentPosition(lineCurrentPos);
++		const Sci::Position column = indents ? GetColumn(pos) : 0;
+ 		const int indentation = GetLineIndentation(lineCurrentPos);
+-		if ((column <= indentation) && (column > 0) && backspaceUnindents) {
++		if (indents && (column <= indentation) && (column > 0)) {
+ 			return SetLineIndentation(lineCurrentPos, PreviousTab(indentation, IndentSize()));
+ 		}
+ 		DelCharBack(pos);
+@@ -1868,6 +1871,50 @@
+ 	return count;
+ }
+ 
++// STC patch, see Document.h.
++Sci::Position Document::CharactersBefore(Sci::Position pos) const noexcept {
++	const Sci::Line line = SciLineFromPosition(pos);
++	const Sci::Position lineStart = cb.LineStart(line);
++	// Only between two characters for sure, whatever is before or after.
++	const bool between = (CpUtf8 == dbcsCodePage) && pos >= 0 && pos <= LengthNoExcept() &&
++		(pos == LengthNoExcept() || !UTF8IsTrailByte(cb.UCharAt(pos)));
++	const bool known = between && countedAt >= lineStart && countedStart == lineStart;
++	Sci::Position inLine = 0;
++	if (known && countedAt <= pos)
++		inLine = countedInLine + CountCharacters(countedAt, pos);
++	else if (known && countedAt - pos < pos - lineStart)
++		inLine = countedInLine - CountCharacters(pos, countedAt);
++	else
++		inLine = CountCharacters(lineStart, pos);
++	if (between) {
++		countedAt = pos;
++		countedStart = lineStart;
++		countedInLine = inLine;
++	}
++	return IndexLineStart(line, LineCharacterIndexType::Utf32) + inLine;
++}
++
++// Called after a change of the text.
++void Document::KeepCounted(const DocModification &mh) noexcept {
++	if (countedAt < mh.position)
++		return;
++	const auto trails = [this](Sci::Position pos) noexcept {
++		return pos < LengthNoExcept() && UTF8IsTrailByte(cb.UCharAt(pos));
++	};
++	constexpr Sci::Position longText = 1000;
++	if ((CpUtf8 != dbcsCodePage) || mh.linesAdded || trails(mh.position)) {
++		countedAt = -1;	// Another line, or it became a part of the character before.
++	} else if (countedAt > mh.position) {
++		if (!FlagSet(mh.modificationType, ModificationFlags::InsertText) || mh.position < countedStart ||
++			mh.length > longText || trails(mh.position + mh.length)) {
++			countedAt = -1;
++		} else {
++			countedAt += mh.length;
++			countedInLine += CountCharacters(mh.position, mh.position + mh.length);
++		}
++	}
++}
++
+ Sci::Position Document::CountUTF16(Sci::Position startPos, Sci::Position endPos) const noexcept {
+ 	startPos = MovePositionOutsideChar(startPos, 1, false);
+ 	endPos = MovePositionOutsideChar(endPos, -1, false);
+@@ -2913,8 +2960,10 @@
+ void Document::NotifyModified(DocModification mh) {
+ 	if (FlagSet(mh.modificationType, ModificationFlags::InsertText)) {
+ 		decorations->InsertSpace(mh.position, mh.length);
++		KeepCounted(mh);
+ 	} else if (FlagSet(mh.modificationType, ModificationFlags::DeleteText)) {
+ 		decorations->DeleteRange(mh.position, mh.length);
++		KeepCounted(mh);
+ 	}
+ 	for (const WatcherWithUserData &watcher : watchers) {
+ 		watcher.watcher->NotifyModified(this, mh, watcher.userData);
+--- a/src/Document.h	2026-12-03 19:49:22.000000000 -0300
++++ b/src/Document.h	2026-12-28 08:40:52.800602665 -0300
+@@ -345,6 +345,13 @@
+ 	};
+ 
+ private:
++	// STC patch: a position or -1, the start of its line, and the characters between
++	// them. Counting goes on from there, as the start of a long line may be far.
++	mutable Sci::Position countedAt = -1;
++	mutable Sci::Position countedStart = 0;
++	mutable Sci::Position countedInLine = 0;
++	void KeepCounted(const DocModification &mh) noexcept;
++
+ 	int refCount;
+ 	CellBuffer cb;
+ 	CharClassify charClass;
+@@ -512,6 +519,7 @@
+ 	Sci::Position GetLineIndentPosition(Sci::Line line) const noexcept;
+ 	Sci::Position GetColumn(Sci::Position pos) const noexcept;
+ 	Sci::Position CountCharacters(Sci::Position startPos, Sci::Position endPos) const noexcept;
++	Sci::Position CharactersBefore(Sci::Position pos) const noexcept;	// STC patch: needs the UTF-32 line index.
+ 	Sci::Position CountUTF16(Sci::Position startPos, Sci::Position endPos) const noexcept;
+ 	Sci::Position FindColumn(Sci::Line line, Sci::Position column) const noexcept;
+ 	void Indent(bool forwards, Sci::Line lineBottom, Sci::Line lineTop);

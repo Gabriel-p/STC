@@ -900,3 +900,26 @@ The opened texts that 0.9.1 keeps for the change marks are compressed now. Six f
 The build is `7a3dac0aa2c3`. Of the 28 suites 27 passed at the first try. `latex` allows 20 ms at the 95th percentile of typing during a build and took 20.1 with four suites at once; alone it passed three times with 16.7 to 18.6. The Wayland tests, the unit checks and 41 tests with AddressSanitizer passed, without a report.
 
 Speed against 0.9.1, in alternating runs. In 100 pairs of starts the first frame differed by -0.9, -0.1 and +0.7 ms in the median of 20, 40 and 40 pairs. In 60 more starts of each the median was 138.6 ms against 137.6. Typing had 95th percentiles of 18.1 and 18.0 ms in Python against 18.0 and 18.0, and of 17.9 and 17.9 ms in LaTeX against 17.8 and 17.8. Switching tabs had medians of 14.7 and 15.1 ms against 14.7 and 15.1. No slowdown was found.
+
+## 0.9.3 A fifth outside review
+
+The review found five faults, all reproduced on 0.9.2 `7a3dac0aa2c3`. Quit saved what was typed after its question into files still waiting for their turn, also after Cancel; this was new in 0.9.2. A text discarded with Revert came back after Quit; 0.9.1 has this too, without any save. Revert Change lost the opened text right after Save As from a file in a repository, also new in 0.9.2, and after `git rm --cached`. Selecting was slow with one touching pair, and so was a key at many carets in one line.
+
+Seconds until all matches are selected, and for the first and the next key, one run each:
+
+| | 0.9.2 | 0.9.3 |
+| --- | ---: | ---: |
+| 20,000 matches, a touching pair at the start | 1.40 | 0.02 |
+| 50,000 matches, a touching pair at the start | 9.14 | 0.27 |
+| 50,000 matches, none touching | 0.27 | 0.28 |
+| 5,000 carets in one line | 1.61, 0.90 | 0.14, 0.09 |
+| 10,000 carets in one line | 5.72, 3.23 | 0.23, 0.14 |
+| 10,000 carets, one per line | 0.17, 0.09 | 0.18, 0.09 |
+
+A profile of the first key at 5,000 carets in one line gave 82 % to the characters that the accessibility layer counted from the start of the line, and 10 % to the columns that the overview asked for. Backspace counted columns as well, which the review did not mention.
+
+`quit_as_answered` and `reread_first` in `tests/safety.py`, `beyond_git` in `tests/changes.py` and `dense_carets` in `tests/window.py` fail with 0.9.2 and pass now. `tests/counting.cpp` compares the counts after random changes, also in text with broken characters.
+
+The build is `47148741c2fa`. Of the 28 suites 27 passed at the first try. In `window` a click in the side bar opened no file, in the test `changes`, and the same happened once with AddressSanitizer. The cause was not found. That test then passed 10 times of 10 with four others at once, as it did with 0.9.2, and the whole suite passed twice. Of 45 tests with AddressSanitizer 40 passed at the first try, with the Wayland tests running beside them. The other five ran into time limits or missed a window, and passed three times each afterwards. There was no report from it.
+
+Speed against 0.9.2, in alternating runs. The first frame came 5.0 ms earlier in the median of 20 pairs, and in 60 more starts of each the median was 163.5 ms against 158.8. The computer was in use, and both are within the spread of the runs. In 40 more pairs in each order, with more load, 0.9.3 came first in both, by 28 and 14 ms. Typing had 95th percentiles of 18.4 and 18.5 ms in Python against 18.5 and 18.6, and of 18.4 and 18.4 ms in LaTeX against 18.3 and 18.3. Switching tabs had medians of 12.4 and 12.9 ms against 11.7 and 14.3. No slowdown was found.
