@@ -6,6 +6,7 @@ the index completes. find_and_cancel then starts, supersedes and cancels
 project searches while typing, and checks unsaved text is searched.
 """
 
+import os
 import re
 import shutil
 import subprocess as sp
@@ -344,6 +345,131 @@ def replace_after_change(v, home):
     print("replace_after_change: only what still matches is replaced")
 
 
+def right_file(v, home):
+    """What is opened, typed and replaced goes to the file that was chosen, also if a tab has its old name or its number on the disk."""
+    from python import dirty
+
+    configure(home)
+    base = home / "right"
+    work = base / "work"
+
+    def files():
+        return {str(p.relative_to(base)): p.read_text() for p in sorted(base.rglob("*.txt"))}
+
+    def fresh():
+        shutil.rmtree(base, ignore_errors=True)
+        work.mkdir(parents=True)
+        (work / "other.txt").write_text("nothing\n")
+
+    def choose(app, name):
+        v.key(CTRL, "p")
+        sleep(0.4)
+        type_text(v, name)
+        sleep(0.5)
+        v.key("Return")
+        wait_window(v, f"{name}.txt (work) - STC")
+        sleep(0.4)
+
+    def replace_all(app):
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.4)
+        for text in ("foo", "bar"):
+            put(v, text)
+            v.key(CTRL, "a")
+            v.key(CTRL, "v")
+            sleep(0.15)
+            if text == "foo":
+                v.key("Tab")
+                v.key("Tab")
+        v.key("Return")
+        app.wait("dialog Replace 1 match in 1 file?")
+        sleep(0.3)
+        v.key(ALT, "r")
+        app.wait("replaced 1 skipped=0")
+        command(v, "save all")
+
+    moved = "message archive.txt was moved, and its tab is active.txt now."
+    # Moved into the folder or within it, by another program, while it is open.
+    for way, old in (("open", base / "archive.txt"), ("changed", work / "archive.txt"), ("replace", base / "archive.txt")):
+        fresh()
+        new = work / "active.txt"
+        old.write_text("foo\n")
+        with start(v, home, [work, old, work / "other.txt"], "other.txt", fresh=True) as app:
+            app.wait("menus filled")
+            if way == "changed":
+                v.key(ALT, "1")
+                wait_window(v, "archive.txt")
+                v.key("m")
+                app.wait("edit us=")
+                v.key(ALT, "2")
+                wait_window(v, "other.txt")
+            old.rename(new)
+            app.wait("message archive.txt was deleted or moved on disk", 10)
+            app.wait("index files=2 ", 10)
+            if way == "replace":
+                sleep(1.5)
+                replace_all(app)
+                app.wait(moved)
+                wait_for(lambda: files() == {"work/active.txt": "bar\n", "work/other.txt": "nothing\n"}, lambda: str(files()))
+            else:
+                sleep(1.5)
+                choose(app, "active")
+                app.wait(moved)
+                assert dirty(v, "active.txt") == (way == "changed")
+                v.key("x")
+                app.save()
+                want = "mxfoo\n" if way == "changed" else "xfoo\n"
+                assert files() == {"work/active.txt": want, "work/other.txt": "nothing\n"}, files()
+            app.process.kill()
+
+    # Of two hard links the one in the project is changed.
+    fresh()
+    (base / "archive.txt").write_text("foo\n")
+    os.link(base / "archive.txt", work / "active.txt")
+    with start(v, home, [work, base / "archive.txt", work / "other.txt"], "other.txt", fresh=True) as app:
+        app.wait("index files=2 ")
+        sleep(0.5)
+        replace_all(app)
+        app.wait("dialog “active.txt” has other hard links")
+        sleep(0.3)
+        v.key(ALT, "a")
+        wait_for(lambda: files() == {"archive.txt": "foo\n", "work/active.txt": "bar\n", "work/other.txt": "nothing\n"}, lambda: str(files()))
+        app.process.kill()
+
+    # A new file gets the number that a deleted one had, as after a switch of branches.
+    for changed in (False, True):
+        fresh()
+        old, new = work / "old.txt", work / "new.txt"
+        old.write_text("OLD\n")
+        with start(v, home, [work, old, work / "other.txt"], "other.txt", fresh=True) as app:
+            app.wait("menus filled")
+            if changed:
+                v.key(ALT, "1")
+                wait_window(v, "old.txt")
+                v.key("x")
+                app.wait("edit us=")
+                v.key(ALT, "2")
+                wait_window(v, "other.txt")
+            number = old.stat().st_ino
+            old.unlink()
+            new.write_text("NEW\n")
+            if new.stat().st_ino != number:
+                print("right_file: this disk does not use a number again at once, so that case is not tested")
+            app.wait("message old.txt was deleted or moved on disk", 10)
+            sleep(2)
+            choose(app, "new")
+            assert app.clipboard() == b"NEW\n"
+            v.key(CTRL, "Home")
+            v.key("y")
+            app.save()
+            assert files() == {"work/new.txt": "yNEW\n", "work/other.txt": "nothing\n"}, files()
+            v.key(ALT, "1")
+            wait_window(v, "old.txt")
+            assert app.clipboard() == (b"xOLD\n" if changed else b"OLD\n")
+            app.process.kill()
+    print("right_file: after a move, with hard links, and with the number of a deleted file")
+
+
 def replace_as_typed(v, home):
     """A backslash in the replacement is only a letter, unless regular expressions are on."""
     configure(home)
@@ -489,7 +615,7 @@ def quit_while_streaming(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
+        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, right_file, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
                  quit_while_streaming)
         for test in tests:
             if not sys.argv[1:] or test.__name__ in sys.argv[1:]:

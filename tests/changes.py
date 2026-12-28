@@ -3,9 +3,11 @@
 Run with `python3 tests/changes.py [test ...]`.
 """
 
+import os
 import re
 import subprocess as sp
 import sys
+import time
 
 from blocks import goto
 from editor import CTRL, clock, desktop, selected, sleep, wait_for
@@ -440,7 +442,62 @@ def beyond_git(v, home):
     print("beyond_git: Save As and git rm --cached keep the opened text")
 
 
-TESTS = [as_opened, beyond_git, inline, reverting, blaming, history, history_full, history_labels]
+def history_old(v, home):
+    """The text that a save replaces is kept, however long ago the file was changed, and can be restored."""
+    from safety import save_over
+
+    configure(home)
+    old, draft = home / "old.txt", home / "draft.txt"
+    kept = home / ".local/state/stc/history"
+    past = time.time() - 400 * 24 * 3600
+
+    def restore_oldest(app, versions):
+        command(v, "file local history")
+        app.wait(f"history listed {versions}\n")
+        sleep(0.4)
+        for _ in range(versions - 1):
+            v.key("Down")
+        v.key("Return")
+        sleep(0.4)
+        v.key("Down")
+        v.key("Return")
+        app.wait("message The text is that of ")
+        app.save()
+
+    for over in (False, True):
+        old.write_text("original\n")
+        draft.write_text("replacement\n")
+        os.utime(old, (past, past))
+        with start(v, home, [draft if over else old], "draft.txt" if over else "old.txt", fresh=True) as app:
+            app.wait("menus filled")
+            if over:
+                save_over(v, old)
+            else:
+                v.key("x")
+                app.save()
+            app.wait("history kept old.txt")
+            assert old.read_text() == ("replacement\n" if over else "xoriginal\n")
+            restore_oldest(app, 2)
+            assert old.read_text() == "original\n", old.read_text()
+            app.wait("history kept old.txt", count=2)
+            app.process.kill()
+
+    # The same with a history that has the text, but none since.
+    for copy in kept.rglob("*.gz"):
+        os.utime(copy, (past, past))
+    with start(v, home, [old], "old.txt") as app:
+        app.wait("menus filled")
+        type_text(v, "new ")
+        app.save()
+        app.wait("history kept old.txt")
+        wait_for(lambda: len(list(kept.rglob("*.gz"))) == 2, lambda: str(list(kept.rglob("*.gz"))))
+        restore_oldest(app, 2)
+        assert old.read_text() == "original\n", old.read_text()
+        app.process.kill()
+    print("history_old: after Ctrl+S, Save As, and a long time without a save")
+
+
+TESTS = [as_opened, beyond_git, inline, reverting, blaming, history, history_old, history_full, history_labels]
 
 
 def run():

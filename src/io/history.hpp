@@ -23,6 +23,7 @@ struct Version {
     uint64_t size = 0;    // Of the text.
     uint64_t hash = 0;    // Its fnv1a.
     fs::path file;
+    int64_t kept_ms = 0;  // When the copy was made, which its age counts from.
 };
 
 // Text equal to the newest version is not kept again. False with the reason in

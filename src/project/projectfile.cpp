@@ -218,7 +218,7 @@ std::optional<fs::path> owner_of(const fs::path &state_dir, const fs::path &file
     return best;
 }
 
-std::vector<fs::path> recent(const fs::path &state_dir, size_t most, const fs::path &without) {
+std::vector<fs::path> recent(const fs::path &state_dir, size_t most, const fs::path &without, size_t tries, bool *others) {
     std::vector<std::pair<int64_t, fs::path>> found;
     for (const auto &place : places(state_dir))
         if (const Stamp stamp = Stamp::of(place / "path"); stamp.exists) found.emplace_back(-stamp.mtime_ns, place / "path");
@@ -228,6 +228,10 @@ std::vector<fs::path> recent(const fs::path &state_dir, size_t most, const fs::p
     std::error_code ec;
     for (const auto &[when, place] : found) {
         if (out.size() == most) break;
+        if (!tries--) {
+            if (others) *others = true;
+            break;
+        }
         const fs::path file = read(place);
         if (!file.empty() && file != without && std::find(out.begin(), out.end(), file) == out.end() && fs::is_regular_file(file, ec))
             out.push_back(file);

@@ -527,6 +527,23 @@ def build_what_was_asked(v, home):
                 assert [p.name for p in proj.glob("*.pdf")] == ["first.pdf"], said[-2000:]
             app.process.kill()
 
+    # Changed while a large file is read again.
+    log.write_text("short\n")
+    one.write_text(text % "First.")
+    with start(v, home, [log, one], "first.tex", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.8)
+        log.write_text("one two three\n" * (9 << 20))
+        v.key(CTRL, "b")
+        sleep(0.25)
+        assert "latex build start" not in app.text()
+        (proj / "new").write_text(text % "Second.")
+        (proj / "new").rename(one)
+        app.wait("latex build done", 60)
+        assert "Second." in sp.run(["pdftotext", proj / "first.pdf", "-"], capture_output=True, text=True, check=True).stdout
+        assert app.clipboard().decode() == text % "Second."
+        app.process.kill()
+
     # Save As gives it another name. A large text takes a while to be written.
     shutil.rmtree(proj)
     proj.mkdir()
@@ -543,7 +560,7 @@ def build_what_was_asked(v, home):
         app.wait("latex build done", 60)
         assert [p.name for p in proj.glob("*.pdf")] == ["copy.pdf"]
         app.process.kill()
-    print("build_what_was_asked: after a change of tab, closed, and with a new name")
+    print("build_what_was_asked: after a change of tab, closed, changed, and with a new name")
 
 
 def queued_build(v, home):

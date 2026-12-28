@@ -1352,24 +1352,48 @@ def replaced_while_saved(v, home):
         assert not dirty(v, "small.txt"), titles(v)
         app.process.kill()
 
-    # If Save As fails, the save that waited goes on.
-    small.write_text(old)
-    with start(v, home, [small, large], "large.txt", fresh=True) as app:
-        begin(app)
-        app.wait("message small.txt is being replaced from another tab", 10)
-        folder.chmod(0o500)
-        try:
-            app.wait("dialog Could not save “large.txt”", 60)
-        finally:
-            folder.chmod(0o700)
-        sleep(0.3)
-        v.key("Return")
-        wait_for(lambda: app.saves() == 1, lambda: app.text()[-2000:], 20)
-        assert small.read_text() == "x" + old and large.read_text() == big
-        focus(v, "small.txt")
-        sleep(0.3)
-        assert not dirty(v, "small.txt"), titles(v)
-        app.process.kill()
+    # If Save As fails, the save that waited goes on, with the text of its moment.
+    # Save As waits for Ruff meanwhile, so that it fails only when it is time.
+    taken, source = folder / "taken.py", home / "source.py"
+    v.env["FAKE_LSP_DELAY_MS"] = "6000" if "asan" in str(APP) else "2500"
+    try:
+        python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", format_timeout_ms="20000")
+        for more in ("", "y", "undo"):
+            taken.write_text("v = 1\n")
+            source.write_text("v = 2\n")
+            with start(v, home, [taken, source], "source.py", fresh=True) as app:
+                app.wait("lsp Ruff ready", 30)
+                save_over(v, taken)
+                app.wait("message Formatting source.py", 10)
+                focus(v, "source.py")
+                v.key(ALT, "1")
+                focus(v, "taken.py")
+                v.key("x")
+                v.key(CTRL, "s")
+                app.wait("message taken.py is being replaced from another tab", 10)
+                if more:
+                    v.key(CTRL, "z") if more == "undo" else v.key("y")
+                    sleep(0.2)
+                folder.chmod(0o500)
+                try:
+                    app.wait("dialog Could not save “source.py”", 60)
+                finally:
+                    folder.chmod(0o700)
+                sleep(0.3)
+                v.key("Return")
+                wait_for(lambda: app.saves() == 1, lambda: app.text()[-2000:], 30)
+                assert taken.read_text() == "xv = 1\n" and source.read_text() == "v = 2\n", taken.read_text()
+                focus(v, "taken.py")
+                sleep(0.3)
+                assert dirty(v, "taken.py") == bool(more), (more, titles(v))
+                assert app.clipboard().decode() == {"": "x", "y": "xy", "undo": ""}[more] + "v = 1\n"
+                if more:  # Back to what is on the disk.
+                    v.key(CTRL, "y" if more == "undo" else "z")
+                    wait_for(lambda: not dirty(v, "taken.py"), lambda: str(titles(v)))
+                    assert app.clipboard() == b"xv = 1\n"
+                app.process.kill()
+    finally:
+        del v.env["FAKE_LSP_DELAY_MS"]
 
     # The other way round Save As waits for you.
     code, other = home / "code.py", home / "other.txt"

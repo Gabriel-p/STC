@@ -391,12 +391,6 @@ void Window::build_sidebar_frame() {
     }), this);
 }
 
-Window::Recents Window::recents() const {
-    Recents r{project_file::recent(state_dir, 5, project_file), {recent_folders.begin(), recent_folders.end()}};
-    if (r.folders.size() > 8) r.folders.resize(8);
-    return r;
-}
-
 // A little later, as the click that brings the window to the front may be on one of them.
 void Window::recents_soon() {
     if (recents_timer || !project_root.empty() || !gtk_widget_get_visible(sidebar)) return;
@@ -407,17 +401,39 @@ void Window::recents_soon() {
                                        nullptr, nullptr, &keys);
         if (keys & GDK_BUTTON1_MASK) return G_SOURCE_CONTINUE;
         w->recents_timer = 0;
-        if (w->closed || !w->project_root.empty() || !gtk_widget_get_visible(w->sidebar) || w->recents() == w->recents_shown) return G_SOURCE_REMOVE;
-        GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(w->window));
-        const bool inside = focused && gtk_widget_is_ancestor(focused, w->sidebar_empty);
-        w->fill_sidebar_empty();
-        gtk_widget_show_all(w->sidebar_empty);
-        if (inside) gtk_widget_grab_focus(w->current().view->edit.widget);
+        if (std::exchange(w->recents_reading, true)) {
+            w->recents_again = true;
+            return G_SOURCE_REMOVE;
+        }
+        // On a worker, as thousands of projects that are gone take a while.
+        auto found = std::make_shared<std::vector<fs::path>>();
+        background([found, state = w->state_dir, own = w->project_file] { *found = project_file::recent(state, 5, own); },
+                  [w, found, own = w->project_file] {
+            w->recents_reading = false;
+            if (w->closed) return;
+            if (std::exchange(w->recents_again, false) || own != w->project_file) return w->recents_soon();
+            if (!w->project_root.empty() || !gtk_widget_get_visible(w->sidebar) || w->recents_now(*found) == w->recents_shown) return;
+            GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW(w->window));
+            const bool inside = focused && gtk_widget_is_ancestor(focused, w->sidebar_empty);
+            w->fill_sidebar_empty(*found);
+            gtk_widget_show_all(w->sidebar_empty);
+            if (inside) gtk_widget_grab_focus(w->current().view->edit.widget);
+        });
         return G_SOURCE_REMOVE;
     }, this);
 }
 
-void Window::fill_sidebar_empty() {
+Window::Recents Window::recents_now(std::vector<fs::path> projects) const {
+    Recents r{std::move(projects), {recent_folders.begin(), recent_folders.end()}};
+    if (r.folders.size() > 8) r.folders.resize(8);
+    return r;
+}
+
+// The first list looks at the latest projects only, and a full one follows if
+// too many of those are gone.
+void Window::fill_sidebar_empty(std::optional<std::vector<fs::path>> projects) {
+    bool more = false;
+    if (!projects) projects = project_file::recent(state_dir, 5, project_file, 50, &more);
     GList *old = gtk_container_get_children(GTK_CONTAINER(sidebar_empty));
     for (GList *item = old; item; item = item->next) gtk_widget_destroy(GTK_WIDGET(item->data));
     g_list_free(old);
@@ -458,9 +474,10 @@ void Window::fill_sidebar_empty() {
         }), this);
         gtk_box_pack_start(GTK_BOX(into), button, false, false, 0);
     };
-    recents_shown = recents();
-    const auto &[projects, folders] = recents_shown;
-    if (projects.empty() && folders.empty()) return;
+    recents_shown = recents_now(std::move(*projects));
+    if (more) recents_soon();
+    const auto &[files, folders] = recents_shown;
+    if (files.empty() && folders.empty()) return;
     // They scroll, or a full list would make the window higher than some screens.
     into = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     auto *scroller = gtk_scrolled_window_new(nullptr, nullptr);
@@ -470,8 +487,8 @@ void Window::fill_sidebar_empty() {
     gtk_container_add(GTK_CONTAINER(scroller), into);
     gtk_container_set_focus_vadjustment(GTK_CONTAINER(into), gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller)));
     gtk_box_pack_start(GTK_BOX(sidebar_empty), scroller, true, true, 0);
-    if (!projects.empty()) add_label("OPEN A RECENT PROJECT", "stc-heading");  // Under "PROJECTS" they looked like a part of a new one.
-    for (const auto &file : projects) add_recent(file, project_file::title(file));
+    if (!files.empty()) add_label("OPEN A RECENT PROJECT", "stc-heading");  // Under "PROJECTS" they looked like a part of a new one.
+    for (const auto &file : files) add_recent(file, project_file::title(file));
     if (!folders.empty()) add_label("RECENT", "stc-heading");
     for (const auto &folder : folders) add_recent(folder, folder.filename().string());
 }
@@ -1187,7 +1204,7 @@ void Window::preview_file(const fs::path &where) {
     const fs::path path = normalize(where);
     Group &g = current();
     if (trace) std::fprintf(stderr, "preview %s\n", path.filename().c_str());
-    if (BufferPtr b = find_buffer(path)) {
+    if (BufferPtr b = text_to_open(path)) {
         for (auto *grp : shown_groups(&g)) {
             for (size_t i = 0; i < grp->tabs.size(); ++i)
                 if (grp->tabs[i].buf == b) {
@@ -1246,7 +1263,7 @@ void Window::close_preview(Group &g, Buffer *b) {
 
 BufferPtr Window::open_hidden(const fs::path &where) {
     const fs::path path = normalize(where);
-    if (BufferPtr b = find_buffer(path)) return b;
+    if (BufferPtr b = text_to_open(path)) return b;
     auto b = make_buffer();
     b->path = path;
     b->lang = language_for(path);

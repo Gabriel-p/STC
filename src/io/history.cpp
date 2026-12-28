@@ -65,6 +65,8 @@ std::vector<Entry> entries(const fs::path &folder) {
         e.size = size;
         e.hash = hash;
         e.file = it->path();
+        struct stat st {};
+        e.kept_ms = ::stat(e.file.c_str(), &st) ? when : int64_t(st.st_mtim.tv_sec) * 1000 + st.st_mtim.tv_nsec / 1000000;
         out.push_back(std::move(e));
     }
     std::sort(out.begin(), out.end(), [](const Entry &a, const Entry &b) { return a.when_ms != b.when_ms ? a.when_ms > b.when_ms : a.file > b.file; });
@@ -103,9 +105,11 @@ bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int
     char name[80];
     std::snprintf(name, sizeof name, "%lld-%zu-%016llx.gz", static_cast<long long>(when_ms), bytes.size(), static_cast<unsigned long long>(hash));
     if (!write_new(folder / name, packed)) return false;
+    // The one before was the file's text until now, however long ago it was saved.
+    if (!have.empty()) ::utimensat(AT_FDCWD, have[0].file.c_str(), nullptr, 0);
     std::error_code ec;
     for (size_t i = 0; i < have.size(); ++i)
-        if (i + 1 >= limits.versions || when_ms - have[i].when_ms > limits.days * kDay) fs::remove(have[i].file, ec);
+        if (i + 1 >= limits.versions || (i && when_ms - have[i].kept_ms > limits.days * kDay)) fs::remove(have[i].file, ec);
     return true;
 }
 
@@ -174,14 +178,14 @@ void prune(const fs::path &root, int64_t now_ms, const Limits &limits) {
     for (const fs::path &folder : folders) {
         const std::vector<Entry> have = entries(folder);
         for (const Entry &e : have) {
-            if (now_ms - e.when_ms > limits.days * kDay) {
+            if (now_ms - e.kept_ms > limits.days * kDay) {
                 fs::remove(e.file, ec);
                 continue;
             }
             const uint64_t bytes = fs::file_size(e.file, ec);
             if (ec) continue;
             total += bytes;
-            all.push_back({e.when_ms, bytes, e.file});
+            all.push_back({e.kept_ms, bytes, e.file});
         }
     }
     std::sort(all.begin(), all.end(), [](const Kept &a, const Kept &b) { return a.when_ms < b.when_ms; });

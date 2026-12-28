@@ -1021,3 +1021,24 @@ Milliseconds from a key to the text, 350 ms after a return to the window, in the
 The build is `cc8ad544d81e`. All 28 suites, the Wayland tests and the unit checks passed at the first try. Of 81 tests with AddressSanitizer 80 passed at the first try. `latex_scenario` missed the limit for typing that is meant for the ordinary build. It has a longer one there now and passed three times. There was no report from AddressSanitizer, and 3,200 frames of the minimap were right.
 
 Speed against 0.9.8, in alternating runs. The first frame came 0.6 ms earlier in the median of 20 pairs, and in 60 more starts of each the median was 138.0 ms against 137.2. Typing had 95th percentiles of 18.0 and 18.1 ms in Python against 18.0 and 18.1, and of 17.9 and 17.8 ms in LaTeX against 17.9 and 17.9. Switching tabs had medians of 14.9 and 15.0 ms against 14.8 and 14.9.
+
+## 0.9.10 An eleventh outside review
+
+The review found six faults, all reproduced on 0.9.9 `cc8ad544d81e`. If another program moved an open file, what was typed or replaced went to the old name. The local history dropped the original of a file older than 30 days at its first save. F5 could run a script that changed while another file was read. Restore of a version left the present line endings. A save that waited for Save As wrote what was typed after it. Thousands of missing projects delayed typing.
+
+A worse case of the first was found on the way. STC knew open files by their inode, and ext4 gave the inode of a deleted file to the next new one in 50 of 50 tries. After a switch of branches the new file opened as the deleted one, with its text and its name.
+
+`right_file` in `tests/project.py`, `history_old` in `tests/changes.py`, `restored_ends` in `tests/encodings.py`, `run_what_was_asked` in `tests/repl.py`, `build_what_was_asked` in `tests/latex.py`, `replaced_while_saved` in `tests/safety.py` and `long_history` in `tests/projects.py` fail with 0.9.9 and pass now.
+
+Milliseconds from a key to the text, 300 ms after a return to the window, in the median of five. The list is made in the background now.
+
+| Projects | 0.9.9 | 0.9.10 |
+| ---: | ---: | ---: |
+| 4,000 | 52 | 5 |
+| 4,000 missing | 119 | 5 |
+| 8,000 | 86 | 5 |
+| 8,000 missing | 186 | 5 |
+
+The build is `64e2d03c2ad7`. Of the 28 suites 27 passed at the first try, as did the Wayland tests and the unit checks. `latex` missed the limit for typing by 0.3 ms and passed in full when repeated. Of 85 tests with AddressSanitizer 84 passed at the first try. In `replaced_while_saved` Save As had ended before the test could make it fail; the test is corrected and passed three times since. There was no report from AddressSanitizer, and 3,362 frames of the minimap were right.
+
+Speed against 0.9.9, in alternating runs. The first frame came 1.0 ms later in the median of 20 pairs, and 0.0 and 0.7 ms later in two times 40 more. In 60 more starts of each the median was 137.3 ms against 134.9. Typing had 95th percentiles of 18.0 and 18.0 ms in Python against 18.1 and 18.1, and of 17.9 and 18.0 ms in LaTeX against 17.8 and 18.0. Switching tabs had medians of 14.6 and 15.0 ms against 14.9 and 14.4.

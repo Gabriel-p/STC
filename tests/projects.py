@@ -974,8 +974,8 @@ def long_history(v, home):
         (known / f"{i:08x}").mkdir(parents=True)
         (known / f"{i:08x}/path").write_text(str(file))
         os.utime(known / f"{i:08x}/path", (1000 + i, 1000 + i))
-    for name in ("p3999", "p3997"):  # The list skips what is gone.
-        (place / f"{name}.project.stc").unlink()
+    for i in [*range(100, 4000), 98]:  # The list skips what is gone, however much that is.
+        (place / f"p{i}.project.stc").unlink()
     with start(v, home, [place / "a.txt"], "a.txt") as app:
         app.wait("menus filled")
         sleep(0.8)
@@ -985,15 +985,15 @@ def long_history(v, home):
             display.sync(v.d, 0)
             sleep(0.5)
             display.wait_window(v, "a.txt")
-            sleep(0.35)
+            sleep(0.3)  # Just when it is looked at.
             edits, begin = app.text().count("edit us="), clock()
             v.key("x")
             wait_for(lambda: app.text().count("edit us=") > edits, "no edit", 10)
             took.append(1000 * (clock() - begin))
             sleep(0.3)
-        assert sorted(took)[2] < 100, took
+        assert sorted(took)[2] < 60, took
         v.click(60, 206)
-        app.wait(f"project launch {place / 'p3998.project.stc'}")
+        app.wait(f"project launch {place / 'p99.project.stc'}")
     print(f"long_history: {sorted(took)[2]:.0f} ms from a key to the text")
 
 

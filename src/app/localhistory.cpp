@@ -155,10 +155,16 @@ void Window::show_version(uint64_t serial, const fs::path &version, const std::s
             if (b->preview) return;
             with_doc(b.get(), [&](Editor &e) {
                 const sptr_t line = e.line_of(e.send(SCI_GETCURRENTPOS));
+                // Its line ends come with it, for Enter and for Undo too.
+                const auto first = text->find_first_of("\r\n");
+                const int eol = first == text->npos ? b->eol : (*text)[first] == '\n' ? SC_EOL_LF : text->compare(first, 2, "\r\n") ? SC_EOL_CR : SC_EOL_CRLF;
+                const size_t before = b->revision;
                 e.send(SCI_BEGINUNDOACTION);
                 e.send(SCI_TARGETWHOLEDOCUMENT);
                 e.send(SCI_REPLACETARGETMINIMAL, text->size(), *text);
+                if (b->revision != before && b->eol != eol) e.send(SCI_ADDUNDOACTION, LineEndStep{b->eol, eol}.token());
                 e.send(SCI_ENDUNDOACTION);
+                set_line_ends(b.get(), e, eol);
                 e.send(SCI_GOTOLINE, std::min(line, e.send(SCI_GETLINECOUNT) - 1));
             });
             return message("The text is that of " + when + ". Save to keep it.");

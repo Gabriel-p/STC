@@ -47,8 +47,27 @@ BufferPtr Window::find_buffer(const fs::path &path) {
     const Stamp stamp = Stamp::of(path);
     if (!stamp.exists) return nullptr;
     for (auto &b : buffers)
-        if (!b->path.empty() && b->disk.exists && b->disk.dev == stamp.dev && b->disk.ino == stamp.ino)
+        if (!b->path.empty() && b->disk.exists && b->disk.dev == stamp.dev && b->disk.ino == stamp.ino && same_file(b->path, path))
             return b;
+    return nullptr;
+}
+
+// The tab with a file that is about to be opened. If another program moved the
+// file since its tab read it, the tab goes along, with its changes.
+BufferPtr Window::text_to_open(const fs::path &path) {
+    if (BufferPtr b = find_buffer(path)) return b;
+    if (const auto others = other_texts_of(path, nullptr); !others.empty()) return others.front();
+    const Stamp stamp = Stamp::of(path);
+    if (!stamp.exists) return nullptr;
+    for (const BufferPtr &b : std::vector<BufferPtr>(buffers)) {
+        if (b->path.empty() || !b->ready || b->saving || b->held || b->reloading || !b->disk.same(stamp) || Stamp::of(b->path).exists) continue;
+        const std::string old = b->name();
+        moved_on_disk(b->path, path);
+        b->conflict = false;
+        remember_recent(path);
+        message(old + " was moved, and its tab is " + display_path(path) + " now.");
+        return b;
+    }
     return nullptr;
 }
 
@@ -57,7 +76,7 @@ BufferPtr Window::find_buffer(const fs::path &path) {
 std::vector<BufferPtr> Window::other_texts_of(const fs::path &path, const Buffer *b) {
     std::error_code ec;
     const fs::path real = fs::weakly_canonical(path, ec);
-    const auto same = [&](const fs::path &p) { return !p.empty() && (p == path || fs::weakly_canonical(p, ec) == real); };
+    const auto same = [&](const fs::path &p) { return !p.empty() && (p == path || fs::weakly_canonical(p, ec) == real || same_file(p, path)); };
     std::vector<BufferPtr> out;
     for (auto &other : buffers)
         if (other.get() != b && (same(other->path) || (other->saving && same(other->saving_to)))) out.push_back(other);
@@ -100,8 +119,11 @@ bool Window::may_replace(const fs::path &target, const Buffer *b) {
 std::string Window::take_tabs(const BufferPtr &b) {
     std::string note;
     for (const BufferPtr &other : other_texts_of(b->path, b.get())) {
-        if (other->dirty || other->saving) {  // Typed while the file was written.
+        if (other->dirty || other->saving || other->held) {  // Typed while the file was written.
             const bool wanted = std::exchange(other->held, false);
+            if (wanted) other->queued.reset(), other->save_mark.reset();
+            with_doc(other.get(), [&](Editor &e) { e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(-1)); });  // No step of it is on the disk now.
+            set_dirty(other.get(), true);
             copilot_forget(other.get());
             other->path.clear();
             other->label.clear();
@@ -150,7 +172,7 @@ void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
     if (line <= 0 && project_file::named(path) && (fs::is_regular_file(path, ec) || !fs::exists(path, ec)) && open_project(path)) return;
     if (group >= columns) group = -1;
     Group &g = group >= 0 ? ensure_group(group) : current();
-    if (BufferPtr b = find_buffer(path)) {
+    if (BufferPtr b = text_to_open(path)) {
         Group *where = nullptr;
         int index = -1;
         for (auto *candidate : shown_groups(&g)) {
@@ -505,7 +527,16 @@ void Window::save(const BufferPtr &b, bool as, std::optional<Buffer::Format> for
         return message(as ? "Save As opens once " + b->name() + " is read from the disk."
                           : b->name() + " is still being read from the disk. The text you discarded is not saved.");
     }
-    if (b->saving) {
+    // Two saves of one file at a time would leave it to chance which text it has.
+    // This one begins once Save As from the other tab has failed.
+    const bool replaced = !as && !b->saving && !b->held && being_replaced(b.get());
+    if (replaced) {
+        b->held = true;
+        b->saving_revision = SIZE_MAX;
+        with_doc(b.get(), [&](Editor &e) { mark_save(b.get(), e); });
+    }
+    if (b->held && !as) message(b->name() + " is being replaced from another tab, by Save As. Your text stays here.");
+    if (b->saving || b->held) {
         if (as) {
             wish(Wish::SaveAs, b);
             message("Save As opens once " + b->name() + " is saved.");
@@ -535,12 +566,6 @@ void Window::save(const BufferPtr &b, bool as, std::optional<Buffer::Format> for
             message("There is not enough memory to save " + b->name() + " again before the running save ends.");
         }
         return;
-    }
-    // Two saves of one file at a time would leave it to chance which text it has.
-    if (!as && being_replaced(b.get())) {
-        b->held = true;
-        b->held_format = format;
-        return message(b->name() + " is being replaced from another tab, by Save As. Your text stays here.");
     }
     fs::path target = b->path;
     bool overwrite = false;
@@ -787,7 +812,10 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
     for (const auto &other : std::vector<BufferPtr>(buffers))
         if (other->held && !being_replaced(other.get())) {
             other->held = false;
-            save(other, false, std::exchange(other->held_format, std::nullopt));
+            end_save_mark(other.get(), false);
+            if (other->queued) save_queued(other);
+            else  // There was no memory for a copy, as it said.
+                for (auto &fn : std::exchange(other->after_save, {})) fn(false);
         }
     next_wish();
 }
@@ -850,8 +878,21 @@ void Window::next_wish() {
             for (auto &a : after_reads) a.looked = true;  // Once, as a log that grows would never let them go.
             check_disk();
         }
-        if (!after_reads.empty() && !reading()) {
-            for (auto &a : std::exchange(after_reads, {})) a.then();
+        const auto is_read = [](const std::weak_ptr<Buffer> &w) {
+            const auto b = w.lock();
+            return !b || !b->reloading || b->discarded;
+        };
+        const auto done = std::find_if(after_reads.begin(), after_reads.end(), [&](AfterRead &a) {
+            if (!a.last && reading()) return false;
+            if (!std::exchange(a.last, true))  // They can have changed while others were read.
+                for (const auto &w : a.of)
+                    if (const auto b = w.lock(); is_open(b)) check_file(b);
+            return std::all_of(a.of.begin(), a.of.end(), is_read);
+        });
+        if (done != after_reads.end()) {
+            const auto then = std::move(done->then);
+            after_reads.erase(done);
+            then();
             continue;
         }
         if (!unsettled.empty()) {
@@ -934,9 +975,9 @@ void Window::save_all() {
 
 void Window::revert(const BufferPtr &b, bool asked) {
     if (b->path.empty() || !b->ready) return;
-    if (b->saving || b->reloading) {  // Neither the text of before nor that of after is on the disk for sure.
+    if (b->saving || b->held || b->reloading) {  // Neither the text of before nor that of after is on the disk for sure.
         wish(Wish::Revert, b);
-        return message(b->name() + " can be reverted once it is " + (b->saving ? "saved." : "read from the disk."));
+        return message(b->name() + " can be reverted once it is " + (b->saving || b->held ? "saved." : "read from the disk."));
     }
     if (b->dirty && ask("Discard unsaved changes to “" + b->name() + "”?", "The file reloads from disk.",
                         {{"_Cancel", 0}, {"_Discard", 1}}, 0) != 1)
@@ -1036,19 +1077,21 @@ void Window::compare_with_disk(const BufferPtr &b) {
 void Window::check_disk() {
     if (closed || dialog_open) return;
     settings_changed_outside();
-    for (auto b : std::vector<BufferPtr>(buffers)) {
-        if (!b->ready || b->path.empty() || b->saving || b->reloading) continue;
-        const Stamp now = Stamp::of(b->path);
-        if (now.same(b->disk) || (!now.exists && !b->disk.exists)) continue;
-        if (!now.exists) {
-            if (!b->conflict) message(b->name() + " was deleted or moved on disk. Save to recreate it.");
-            b->conflict = true;
-        } else if (!b->dirty) {
-            revert(b, false);
-        } else if (!b->conflict) {
-            b->conflict = true;
-            message(b->name() + (b->disk.exists ? " changed" : " was created") + " on disk. Your unsaved edits are kept; saving will ask first.");
-        }
+    for (const auto &b : std::vector<BufferPtr>(buffers)) check_file(b);
+}
+
+void Window::check_file(const BufferPtr &b) {
+    if (!b->ready || b->path.empty() || b->saving || b->held || b->reloading) return;
+    const Stamp now = Stamp::of(b->path);
+    if (now.same(b->disk) || (!now.exists && !b->disk.exists)) return;
+    if (!now.exists) {
+        if (!b->conflict) message(b->name() + " was deleted or moved on disk. Save to recreate it.");
+        b->conflict = true;
+    } else if (!b->dirty) {
+        revert(b, false);
+    } else if (!b->conflict) {
+        b->conflict = true;
+        message(b->name() + (b->disk.exists ? " changed" : " was created") + " on disk. Your unsaved edits are kept; saving will ask first.");
     }
 }
 
@@ -1059,14 +1102,18 @@ bool Window::reading() const {
 
 // What runs a file uses the one on the disk. Another program may have changed it
 // while STC kept the focus, and then the tab shows it first.
-void Window::when_read(std::function<void()> then) {
-    if (dialog_open) {
-        after_reads.push_back({std::move(then), false});
-        return wish_later();
+void Window::when_read(const Buffer *b, std::function<void()> then) {
+    AfterRead a{std::move(then), !dialog_open, false, {}};
+    // What the one that runs may use: a module, a chapter, a bibliography.
+    const auto kind = [](Language l) { return l == Language::BibTeX ? Language::LaTeX : l; };
+    for (const auto &other : buffers)
+        if (b && (other.get() == b || kind(other->lang) == kind(b->lang))) a.of.push_back(other);
+    if (!dialog_open) {
+        check_disk();
+        if (!reading()) return a.then();
     }
-    check_disk();
-    if (!reading()) return then();
-    after_reads.push_back({std::move(then), true});
+    after_reads.push_back(std::move(a));
+    if (dialog_open) wish_later();
 }
 
 bool Window::is_open(const BufferPtr &b) const {
@@ -1077,7 +1124,7 @@ bool Window::is_open(const BufferPtr &b) const {
 // for, under the name that it has once a running Save As has ended.
 void Window::when_named(const BufferPtr &b, const std::string &otherwise, std::function<void(const BufferPtr &)> then) {
     const auto go = [this, weak = std::weak_ptr<Buffer>(b), otherwise, name = b->name(), then = std::move(then)] {
-        when_read([this, weak, otherwise, name, then] {
+        when_read(weak.lock().get(), [this, weak, otherwise, name, then] {
             const BufferPtr b = weak.lock();
             if (!is_open(b)) return message(otherwise + name + " was closed.");
             then(b);

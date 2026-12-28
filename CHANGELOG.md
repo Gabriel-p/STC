@@ -2,6 +2,17 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.10-alpha · 28 December 2026
+
+- Fixed: STC could show another file than the one you opened. After `git checkout` or another program had deleted an open file and made a new one, the new one could open as the old one, with the old text, and what you typed was saved under the old name.
+- Fixed: if another program moved or renamed an open file, what you typed or replaced was saved under the old name. When you open the file by its new name, its tab takes that name now, with your changes, and STC says so.
+- Fixed: "Replace" in Find in Files could change another hard link than the one that was found.
+- Fixed: the local history did not keep the text from before the first save if the file was last changed more than 30 days ago. The days count from when the copy is made now.
+- Fixed: F5 and Ctrl+B could use text that the tab did not show, if the file changed while STC was reading another one.
+- Fixed: after "Restore" of a version with other line endings, Enter and pasting still added the present kind.
+- Fixed: a Ctrl+S that waited for Save As also saved what you typed after it, if Save As failed. This came with 0.9.9.
+- Thousands of recent projects that are gone no longer delay typing after a return to the window.
+
 ## 0.9.9-alpha · 28 December 2026
 
 - Fixed: STC could stop responding if you saved a file in one tab while Save As was replacing it from another. This came with 0.9.8. That save waits now. If Save As succeeds, what you typed stays in an untitled tab. If it fails, your save goes on.

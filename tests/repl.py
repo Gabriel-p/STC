@@ -196,6 +196,21 @@ def run_what_was_asked(v, home):
             wait_for(lambda: dirty(v, "main.py"), "read-only")
             app.process.kill()
 
+    # Changed while a large file is read again, which F5 waits for.
+    fresh()
+    log = proj / "log.txt"
+    log.write_text("short\n")
+    with start(v, home, [log, main], "main.py", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.5)
+        log.write_text("one two three\n" * (9 << 20))
+        v.key("F5")
+        sleep(0.25)
+        assert "repl opened" not in app.text()
+        replace(script % "SECOND")
+        assert shown(app) == ("SECOND", script % "SECOND"), app.text()[-2000:]
+        app.process.kill()
+
     v.env["FAKE_LSP_DELAY_MS"] = "2000"
     try:
         python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", format_timeout_ms="9000")
@@ -218,6 +233,18 @@ def run_what_was_asked(v, home):
             formatting(app, "1")
             replace(script % "SECOND")
             assert shown(app) == ("SECOND", script % "SECOND"), app.text()[-2000:]
+            app.process.kill()
+
+        # Changed by you as well: neither text is lost, and nothing runs.
+        fresh()
+        with start(v, home, [other, main], "main.py", fresh=True) as app:
+            formatting(app, "1")
+            type_text(v, "#")
+            replace(script % "SECOND")
+            app.wait("message Not run: main.py changed on disk, and you have changes too.", 10)
+            sleep(0.5)
+            assert "repl opened" not in app.text() and not result.exists()
+            assert app.clipboard().decode() == "#" + script % "FIRST" and main.read_text() == script % "SECOND"
             app.process.kill()
 
         # Closed meanwhile.
@@ -246,7 +273,7 @@ def run_what_was_asked(v, home):
             app.process.kill()
     finally:
         del v.env["FAKE_LSP_DELAY_MS"]
-    print("run_what_was_asked: made later, a preview, changed or closed meanwhile, and with a new name")
+    print("run_what_was_asked: made later, a preview, changed in three ways or closed meanwhile, and with a new name")
 
 
 def prompt(v, home):

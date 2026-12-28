@@ -961,7 +961,20 @@ void test_history(const fs::path &dir) {
         std::ofstream(have[0].file) << "junk";
         CHECK(!history::read(have[0], text));
     }
+    // The age counts from when the copy was made, not from the date of the text.
+    const auto made = [](const fs::path &copy, int64_t ms) {
+        const struct timespec times[2] = {{ms / 1000, 0}, {ms / 1000, 0}};
+        CHECK(!::utimensat(AT_FDCWD, copy.c_str(), times, 0));
+    };
     history::add(root, "/old", "x", now - 40 * day);
+    made(history::list(root, "/old").at(0).file, now - 29 * day);
+    history::prune(root, now);
+    CHECK(history::any(root, "/old"));
+    // The text that a save replaces stays, however old it is.
+    made(history::list(root, "/old").at(0).file, now - 31 * day);
+    history::add(root, "/old", "y", now);
+    CHECK(history::list(root, "/old").size() == 2);
+    for (const auto &v : history::list(root, "/old")) made(v.file, now - 31 * day);
     history::prune(root, now);
     CHECK(!history::any(root, "/old") && history::list(root, "/else/where/a.py").size() == 3);
     limits.total_bytes = 1;
@@ -2842,6 +2855,8 @@ void test_project_file(const fs::path &root) {
     pf::remember_place(place, file);
     CHECK(pf::recent(state, 5) == std::vector<fs::path>{file});
     CHECK(pf::recent(state, 0).empty() && pf::recent(state, 5, file).empty());
+    bool others = false;
+    CHECK(pf::recent(state, 5, {}, 0, &others).empty() && others);
     // A symbolic link is the same project.
     fs::create_symlink(file, base / "link.project.stc");
     CHECK(pf::app_id(base / "link.project.stc") == pf::app_id(file) && pf::app_id(file) != pf::app_id(other));

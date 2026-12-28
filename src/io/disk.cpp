@@ -184,6 +184,16 @@ Stamp Stamp::of(const fs::path &path) {
     return Stamp::of(st);
 }
 
+bool same_file(const fs::path &a, const fs::path &b) {
+    if (a == b) return true;
+    struct stat x, y;
+    if (::stat(a.c_str(), &x) || ::stat(b.c_str(), &y) || x.st_dev != y.st_dev || x.st_ino != y.st_ino) return false;
+    if (x.st_nlink == 1) return true;
+    std::error_code ec;
+    const fs::path real = fs::canonical(a, ec);
+    return !ec && real == fs::canonical(b, ec) && !ec;
+}
+
 bool Stamp::same(const Stamp &o) const {
     if (exists != o.exists) return false;
     return !exists || (dev == o.dev && ino == o.ino && size == o.size && mtime_ns == o.mtime_ns);

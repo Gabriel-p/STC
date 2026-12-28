@@ -24,6 +24,10 @@ struct Stamp {
     static Stamp decode(std::string_view text);
 };
 
+// Two names of one file, by links or mounts. Hard links are files of their own,
+// as saving parts them. A number that a deleted file had says nothing.
+bool same_file(const fs::path &a, const fs::path &b);
+
 uint64_t fnv1a(std::string_view data, uint64_t hash = 1469598103934665603ull);
 bool write_all(int fd, std::string_view data);
 

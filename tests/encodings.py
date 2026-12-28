@@ -315,7 +315,49 @@ def large(v, home):
     print("large: 165 MiB opened, edited, searched and saved")
 
 
-TESTS = [round_trip, convert, asked_meanwhile, line_ends, recovery, project, large]
+def restored_ends(v, home):
+    """Restore of an earlier version brings its line ends back for what is typed and pasted next, with Undo and Redo."""
+    configure(home, keymap="line_endings_crlf=ctrl+alt+w\nline_endings_lf=ctrl+alt+u\n")
+    f = home / "r.txt"
+    lf, crlf = b"one\ntwo\nthree\n", b"one\r\ntwo\r\nthree\r\n"
+    for first, other, key in ((lf, crlf, "w"), (crlf, lf, "u")):
+        for steps, now in (([], first), (["z"], other), (["z", "y"], first)):
+            f.write_bytes(first)
+            with start(v, home, [f], "r.txt", fresh=True) as app:
+                app.wait("menus filled")
+                v.key(CTRL, ALT, key)
+                sleep(0.2)
+                app.save()
+                assert f.read_bytes() == other
+                app.wait("history kept r.txt")
+                command(v, "file local history")
+                app.wait("history listed 2")
+                sleep(0.4)
+                v.key("Down")
+                v.key("Return")
+                sleep(0.4)
+                v.key("Down")
+                v.key("Return")
+                app.wait("message The text is that of ")
+                sleep(0.2)
+                for step in steps:
+                    v.key(CTRL, step)
+                    sleep(0.2)
+                end = b"\n" if now is lf else b"\r\n"
+                v.key(CTRL, "Home")
+                v.key("End")
+                v.key("Return")
+                v.key("x")
+                put(v, "p\nq")
+                v.key(CTRL, "v")
+                sleep(0.3)
+                app.save()
+                assert f.read_bytes() == now.replace(b"one", b"one" + end + b"xp" + end + b"q"), (first, steps, f.read_bytes())
+                app.process.kill()
+    print("restored_ends: in both directions, with Undo and Redo")
+
+
+TESTS = [round_trip, convert, asked_meanwhile, line_ends, restored_ends, recovery, project, large]
 
 
 def run():

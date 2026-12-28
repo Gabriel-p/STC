@@ -105,8 +105,7 @@ struct Buffer {
     fs::path saving_to;           // Its file, which is not path yet in Save As.
     bool formatting = false;      // That save waits for Ruff, and has written nothing yet.
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
-    bool held = false;            // To be saved, once Save As from another tab has not replaced its file.
-    std::optional<Format> held_format;
+    bool held = false;            // That save begins once Save As from another tab has not replaced its file.
     std::optional<Saved> agreed;  // For Quit, while it waits for its turn: the text that the answer was about.
     bool reloading = false;    // Its text is being read again from the disk.
     bool discarded = false;    // And the one that is still shown was given up, so it must not be saved.
@@ -632,9 +631,13 @@ struct Window {
     struct AfterRead {
         std::function<void()> then;
         bool looked;  // At the disk.
+        bool last;    // And once more at these, after the others were read.
+        std::vector<std::weak_ptr<Buffer>> of;
     };
     std::vector<AfterRead> after_reads;
-    void when_read(std::function<void()> then);  // Once every tab without changes has the text on the disk.
+    // Once every tab without changes has the text on the disk. Those of the kind of b are looked at last.
+    void when_read(const Buffer *b, std::function<void()> then);
+    void check_file(const BufferPtr &b);
     bool reading() const;
     void wish_later();
     void give_up(const Buffer *b);  // After Cancel, or a save that failed.
@@ -656,6 +659,7 @@ struct Window {
     void when_named(const BufferPtr &b, const std::string &otherwise, std::function<void(const BufferPtr &)> then);
     std::vector<BufferPtr> other_texts_of(const fs::path &path, const Buffer *b);
     bool being_replaced(const Buffer *b);
+    BufferPtr text_to_open(const fs::path &path);
     bool may_replace(const fs::path &target, const Buffer *b);  // Tells if not.
     std::string take_tabs(const BufferPtr &b);
 
@@ -946,13 +950,15 @@ struct Window {
     bool sidebar_right = false, sidebar_place_pending = false;
     void build_sidebar_frame();
     void place_sidebar();           // Puts the side bar on its side at its width.
-    void fill_sidebar_empty();
+    void fill_sidebar_empty(std::optional<std::vector<fs::path>> projects = {});
     struct Recents {
         std::vector<fs::path> projects, folders;
         bool operator==(const Recents &) const = default;
     };
-    Recents recents() const, recents_shown;
+    Recents recents_shown;
     void recents_soon();  // Lists them again if they are others by then.
+    Recents recents_now(std::vector<fs::path> projects) const;
+    bool recents_reading = false, recents_again = false;
     guint recents_timer = 0;
     GtkTreeStore *tree_store = nullptr;
     std::map<std::string, GFileMonitor *> monitors;  // Expanded folders.
@@ -1671,7 +1677,7 @@ struct Window {
     // Python runs and prompts in tabs (repl.cpp).
     std::weak_ptr<Buffer> last_repl;
     void python_run(bool interactive);
-    void save_before_run(std::function<void()> then);
+    void save_before_run(const BufferPtr &b, std::function<void()> then);
     int repl_group(int from);
     void open_repl(bool interactive, const fs::path &file, int from);
     void start_repl(const BufferPtr &b, const fs::path &file, const fs::path &folder, std::vector<std::string> base);

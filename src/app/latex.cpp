@@ -563,7 +563,8 @@ void Window::latex_request_build(LatexRoot &r) {
                 schedule_python_status();
             } else if (!(root->process && root->process->running())) {
                 root->again = false;
-                when_read([this, root] {  // Another build that began meanwhile has the same texts.
+                const auto main = std::find_if(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->lang == Language::LaTeX; });
+                when_read(main == buffers.end() ? nullptr : main->get(), [this, root] {  // Another build that began meanwhile has the same texts.
                     if (!(root->process && root->process->running())) latex_start(*root);
                 });
             }  // Otherwise the running build starts the next one when it ends.

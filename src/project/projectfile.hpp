@@ -68,7 +68,8 @@ private:
 // The open project whose folders hold the file; the innermost folder decides.
 std::optional<fs::path> owner_of(const fs::path &state_dir, const fs::path &file);
 // So many of the project files opened here that still exist, the latest first, without one of them.
-std::vector<fs::path> recent(const fs::path &state_dir, size_t most, const fs::path &without = {});
+// Looks at no more than tries of them, and tells if there were others.
+std::vector<fs::path> recent(const fs::path &state_dir, size_t most, const fs::path &without = {}, size_t tries = SIZE_MAX, bool *others = nullptr);
 // The project shown when STC was last closed, or empty.
 fs::path last(const fs::path &state_dir);
 // Recovery folders of projects whose file is gone, each with that file.

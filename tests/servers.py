@@ -131,7 +131,8 @@ def other_files(v, home):
         app.save()
         assert path.read_text().startswith("alpha beta\nDONE now\nuse alpha\nfig:two\n"), path.read_text()
         assert (home / "copy").read_text() == path.read_text()
-        app.wait("python status fake\n", count=2)
+        # The same status before the first problems need not be drawn.
+        wait_for(lambda: last(app, r"^python status (.*)$") == "fake", lambda: app.text()[-2000:])
         # The server dies and comes back with the text it needs.
         pid = int(re.findall(r"lsp fake started pid=(\d+)", app.text())[-1])
         os.kill(pid, signal.SIGKILL)

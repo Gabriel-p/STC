@@ -45,13 +45,13 @@ void Window::python_run(bool interactive) {
         if (open.get() == active_buffer()) b = open;
     const bool runs = !interactive && b && (!b->path.empty() || b->saving);
     if (!runs) {
-        save_before_run([this, interactive, file = b ? b->path : fs::path(), from = focus] { open_repl(interactive, file, from); });
+        save_before_run(b, [this, interactive, file = b ? b->path : fs::path(), from = focus] { open_repl(interactive, file, from); });
         return;
     }
     when_named(b, "Not run: ", [this, from = focus](const BufferPtr &b) {
         if (b->lang != Language::Python)
             return message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
-        save_before_run([this, from, name = b->name(), weak = std::weak_ptr<Buffer>(b)] {
+        save_before_run(b, [this, from, name = b->name(), weak = std::weak_ptr<Buffer>(b)] {
             const BufferPtr b = weak.lock();
             if (!is_open(b)) return message("Not run: " + name + " was closed.");
             if (b->dirty && b->conflict)  // Typed and changed since the save.
@@ -62,7 +62,7 @@ void Window::python_run(bool interactive) {
 }
 
 // The disk is looked at once more after the saves, as they can take a while.
-void Window::save_before_run(std::function<void()> then) {
+void Window::save_before_run(const BufferPtr &b, std::function<void()> then) {
     std::vector<BufferPtr> changed;
     for (auto &other : buffers)
         if (other->dirty && other->ready && !other->path.empty() && !other->preview) changed.push_back(other);
@@ -73,11 +73,11 @@ void Window::save_before_run(std::function<void()> then) {
     auto wait = std::make_shared<Wait>(Wait{changed.size(), {}});
     if (changed.empty()) return then();
     for (auto &other : changed) {
-        other->after_save.push_back([this, wait, then, name = other->name()](bool ok) {
+        other->after_save.push_back([this, wait, then, weak = std::weak_ptr<Buffer>(b), name = other->name()](bool ok) {
             if (!ok && wait->failed.empty()) wait->failed = name;
             if (--wait->left || closed || quitting) return;
             if (!wait->failed.empty()) return message("Run cancelled: " + wait->failed + " was not saved.");
-            when_read(then);
+            when_read(weak.lock().get(), then);
         });
     }
     for (auto &other : changed) save(other);
