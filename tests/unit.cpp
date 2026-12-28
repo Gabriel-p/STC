@@ -863,6 +863,18 @@ void test_blocks() {
     CHECK((grown("so $x_{i|}+1$ is", Kind::LaTeX, 4) == List{"x_", "x_{i}+1", "$x_{i}+1$", "so $x_{i}+1$ is"}) ||
           grown("so $x_{i|}+1$ is", Kind::LaTeX, 1) == List{"i"});
     CHECK((grown("# A\n\none t|wo\n\n## B\n\nx\n\n# C\n", Kind::Markdown) == List{"two", "one two", "one two/", "# A//one two//## B//x//", "# A//one two//## B//x//# C/"}));
+    // Many places of one text, looked through once, give what each gives alone.
+    const std::string whole = "@d\ndef f(a, b):\n    # c\n    return [g(a), 'x (y)', {\n        1: \"\"\"z\n(\"\"\",\n    }]\n\n\\begin{a}\n$x_{1}$ \\frac{a}{b}\n\\section{B}\n"
+                              "\\end{a}\n# H\n\none (two) `three`\nfour\n\n## I\n```\n# no\n```\n";
+    for (const Kind kind : {Kind::Python, Kind::LaTeX, Kind::Markdown, Kind::Other}) {
+        blocks::Expander all(whole, kind);
+        for (size_t a = 0; a <= whole.size(); ++a)
+            for (const size_t b : {a, std::min(a + 3, whole.size()), std::min(a + 40, whole.size())}) {
+                const blocks::Range next = all.expand({a, b});
+                CHECK(next == blocks::expand(whole, {a, b}, kind));
+                CHECK(next.from <= a && next.to >= b && (next.to - next.from > b - a || next == (blocks::Range{0, whole.size()})));
+            }
+    }
     CHECK(blocks::expand("", {0, 0}, Kind::Python) == (blocks::Range{0, 0}));
     CHECK(blocks::expand("ab", {5, 9}, Kind::Other) == (blocks::Range{0, 2}));
 

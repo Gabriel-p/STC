@@ -800,6 +800,65 @@ def late_size(v, home):
     print("late_size: the panel keeps its height and division when the window gets its size after it")
 
 
+def first_frame(v, home):
+    """The room of the terminal is there from the first frame on, so the text does not move when it comes."""
+    configure(home)
+    shell(home)
+    proj = make(home)
+
+    def drawn(app):
+        return re.findall(r"^panel drawn height=(\d+) of (\d+)", app.text(), re.M)
+
+    def quits(app):
+        v.key(CTRL, "1")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+        assert "CRITICAL" not in app.text(), app.text()[-1500:]
+
+    with start(v, home, [proj, proj / "b.txt"], "b.txt") as app:
+        app.wait("menus filled")
+        v.key(CTRL, "t")
+        app.wait("terminal started")
+        app.wait("panel height=")
+        sleep(0.3)
+        height = re.findall(r"panel height=(\d+)", app.text())[-1]
+        quits(app)
+    for with_messages in (False, True):
+        with start(v, home, [proj / "b.txt"], "b.txt", name=f"back{with_messages}") as app:
+            app.wait("terminal started")
+            sleep(0.5)
+            assert len(drawn(app)) == 1 and drawn(app)[0][0] == height, (height, drawn(app))
+            assert set(re.findall(r"panel height=(\d+)", app.text())) <= {height}, re.findall("panel height.*", app.text())
+            assert app.text().index("panel drawn") < app.text().index("terminals back"), "the terminal came first"
+            type_text(v, "yy")  # The keyboard is in the text.
+            assert app.clipboard().startswith(b"yy"), app.clipboard()
+            v.key(CTRL, "z")
+            if with_messages:
+                app.wait("messages at")
+            else:
+                command(v, "show messages")
+                sleep(0.4)
+            quits(app)
+    session = (home / ".local/state/stc/session.ini").read_text()
+    assert f"\npanel_height={height}\n" in session, session
+    # Hidden before they come, they stay so until they are asked for.
+    with start(v, home, [proj / "b.txt"], "b.txt", name="hidden") as app:
+        app.wait("terminal started")
+        command(v, "show terminal")
+        sleep(0.3)
+        quits(app)
+    with start(v, home, [proj / "b.txt"], "b.txt", name="stays") as app:
+        app.wait("menus filled")
+        sleep(0.5)
+        assert "panel drawn" not in app.text() and "terminals back" not in app.text(), app.text()[-1500:]
+        v.key(CTRL, "t")
+        app.wait("terminal started")
+        sleep(0.3)
+        assert drawn(app)[-1][0] == height, (height, drawn(app))
+        quits(app)
+    print("first_frame: the panel, with and without messages, is as high as it stays")
+
+
 def messages(v, home):
     """The panel lists what was said at the bottom and what the tools did."""
     configure(home)
@@ -831,7 +890,7 @@ def messages(v, home):
 
 
 def run():
-    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, late_size, messages]
+    tests = [folders, keys, closing, flood, build, counts, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, late_size, first_frame, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

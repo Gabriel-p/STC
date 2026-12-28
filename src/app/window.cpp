@@ -87,6 +87,7 @@ const char *css = R"(
   #pylabel:hover label {color:@white;}
   #panel-bar {background:@chrome; color:@soft; padding:3px 12px; border-top:1px solid @line;}
   #panel-hint {color:@faint;}
+  #terminal-panel {background:@canvas;}
   #terminal-bar {background:@chrome; color:@soft; min-height:26px; padding:3px 8px; border-top:1px solid @line;}
   #terminal-tab {border-radius:4px;}
   #terminal-tab.on {background:@row;}
@@ -570,6 +571,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
 
     if (trace) std::fprintf(stderr, "widgets_us=%ld\n", long(g_get_monotonic_time() - process_started));
     gtk_widget_show_all(window);
+    hold_panel();
     if (trace) std::fprintf(stderr, "show_us=%ld\n", long(g_get_monotonic_time() - process_started));
     gtk_widget_grab_focus(current().view->edit.widget);
     g_signal_connect(gtk_widget_get_frame_clock(window), "after-paint",
@@ -1912,6 +1914,10 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
 
 void Window::after_paint() {
     const auto now = g_get_monotonic_time();
+    if (body_paned && panel_stack && gtk_widget_get_visible(panel_stack)) {
+        const int room = gtk_widget_get_allocated_height(body_paned), height = room - gtk_paned_get_position(GTK_PANED(body_paned));
+        if (std::exchange(panel_drawn, height) != height) std::fprintf(stderr, "panel drawn height=%d of %d\n", height, room);
+    }
     if (palette_changed) {
         palette_changed = false;
         if (palette_key) {

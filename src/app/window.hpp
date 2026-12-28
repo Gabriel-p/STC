@@ -87,11 +87,19 @@ struct Buffer {
     Language lang = Language::Plain;
     Stamp disk;           // Disk version the text is based on.
     bool dirty = false, saving = false, conflict = false;
+    struct Format {
+        std::string charset;
+        bool bom = false;
+        bool operator==(const Format &) const = default;
+    };
+    Format format() const { return {charset, bom}; }
+    Format saving_format;  // Of the running save. The file has it once that has succeeded.
     // Text that a save writes though it may no longer be the one in the editor.
     struct Saved {
         std::string text;
         size_t revision = 0;
         int at = -1;  // Its step of the undo history, or -1 once that is gone.
+        std::optional<Format> format;  // From Save with Encoding.
     };
     size_t saving_revision = 0;   // Of the text that the running save writes.
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
@@ -237,6 +245,26 @@ struct Minimap {
     // Selection, find highlight and diagnostic colours, read with the styles.
     uint32_t match = 0, info = 0, warning = 0, error = 0;
     sptr_t selected_first = -1, selected_last = -1;  // Lines with selected text, as drawn.
+    // The overview without its shade, which stays as it is while the editor scrolls:
+    // only what changed is drawn again, and what comes into sight.
+    struct Unref {
+        void operator()(cairo_surface_t *s) const { cairo_surface_destroy(s); }
+    };
+    std::unique_ptr<cairo_surface_t, Unref> picture;
+    struct Drawn {  // What it was drawn for.
+        int width = 0, height = 0, scale = 0, tab = 0;
+        unsigned back = 0, selected = 0, words = 0;
+        bool results = false;
+        bool operator==(const Drawn &) const = default;
+    } drawn;
+    sptr_t drawn_top = 0, drawn_first = -1, drawn_last = -1;  // Its first line, and the lines with selected text in it.
+    sptr_t stale_first = 0, stale_end = kAllLines;  // Lines to draw again.
+    static constexpr sptr_t kAllLines = sptr_t(1) << 48;
+    void stale(sptr_t first, sptr_t end) {
+        if (first >= end) return;
+        if (stale_first >= stale_end) stale_first = first, stale_end = end;
+        else stale_first = std::min(stale_first, first), stale_end = std::max(stale_end, end);
+    }
     // Reused between draws: one line's styled text and the marks of each style.
     std::vector<char> styled;
     std::array<std::vector<std::array<float, 3>>, 256> marks;  // x, y and width of each run.
@@ -572,7 +600,7 @@ struct Window {
     void setup(Editor &e, Buffer *b);
     void set_language(Buffer *b, Language lang);
     void forget(Buffer *b);
-    void save(const BufferPtr &b, bool as = false);
+    void save(const BufferPtr &b, bool as = false, std::optional<Buffer::Format> format = {});
     // from: the text of an earlier moment, which is taken, instead of the current one.
     void start_save(const BufferPtr &b, fs::path target, bool overwrite, Buffer::Saved *from = nullptr);
     struct SaveRun;
@@ -1345,6 +1373,8 @@ struct Window {
     void latex_status();
     int panel_height = 0;  // Of the panel and its divider, as last seen; 0 until then.
     bool panel_placed = false;
+    int panel_drawn = 0;  // For the trace.
+    bool panel_starting = false;  // Shown before the first frame, at a height that is asked for.
     int panel_room = 0, panel_seen = 0;  // The height it shares with the editors, and its own when last laid out.
     guint panel_again = 0;               // Puts both dividers back after the window changed its size.
     bool panel_put = false, split_put = false;  // Done, and what GTK made of it is not seen yet.
@@ -1352,6 +1382,8 @@ struct Window {
     int split_width = 0;       // and that width when both were last laid out.
     int split_seen = -1;       // Where the divider was then.
     void measure_panel();
+    void settle_panel();
+    void hold_panel();
     void place_panel();
     void ensure_panel();
     bool panel_showing(GtkWidget *child) const;

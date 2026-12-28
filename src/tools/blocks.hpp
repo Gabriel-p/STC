@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,6 +23,19 @@ struct Range {
 // The smallest part that holds the range and more. The range itself when it is
 // all of the text.
 Range expand(std::string_view text, Range now, Kind kind);
+
+// The same for many ranges of one text, which it looks through only once. The
+// text must outlive it.
+class Expander {
+public:
+    Expander(std::string_view text, Kind kind);
+    ~Expander();
+    Range expand(Range now);
+
+private:
+    struct Text;
+    std::unique_ptr<Text> text;
+};
 
 struct Lines {
     size_t first = 0, last = 0;  // Both included, counted from 0.

@@ -8,9 +8,22 @@
  		StoreOnClipboard(clipText);
  #if PLAT_GTK_WIN32
  		if (sel.IsRectangular()) {
+@@ -1584,6 +1585,12 @@
+ 		GetGtkSelectionText(selectionData, selText);
+ 
+ 		UndoGroup ug(pdoc);
++		// STC: selections that touch are replaced one by one.
++		if (selection == GDK_SELECTION_CLIPBOARD && !selText.rectangular && PasteOverSelections(selText.AsView())) {
++			EnsureCaretVisible();
++			Redraw();
++			return;
++		}
+ 		if (selection == GDK_SELECTION_CLIPBOARD) {
+ 			ClearSelection(multiPasteMode == MultiPaste::Each);
+ 		}
 --- a/src/Editor.cxx
 +++ b/src/Editor.cxx
-@@ -2231,11 +2231,82 @@
+@@ -2231,11 +2231,140 @@
  	}
  }
  
@@ -79,6 +92,64 @@
 +	}
 +}
 +
++// STC: replaces each of several selections with its part of the text, or with all of
++// it. From the last one to the first, so that the places of the others stay right and
++// those that touch stay apart. False when it is not for this.
++bool Editor::PasteOverSelections(std::string_view text) {
++	if (multiPasteMode != MultiPaste::Each || sel.Count() < 2 || sel.IsRectangular())
++		return false;
++	struct Place {
++		size_t r;
++		Sci::Position start;
++		Sci::Position end;
++		Sci::Position inserted = 0;
++		bool kept = false;
++	};
++	std::vector<Place> places;
++	for (size_t r = 0; r < sel.Count(); r++) {
++		const SelectionRange range = sel.Range(r);
++		if (range.Start().VirtualSpace() || range.End().VirtualSpace())
++			return false;
++		places.push_back({r, range.Start().Position(), range.End().Position()});
++	}
++	std::ranges::sort(places, [](const Place &a, const Place &b) noexcept {
++		return (a.start != b.start) ? a.start < b.start : a.end < b.end;
++	});
++	const std::vector<std::string> parts = PartsForCarets(text);
++	const std::string whole = convertPastes ? Document::TransformLineEnds(text, pdoc->eolMode) : std::string(text);
++	const std::vector<SelectionRange> before = sel.RangesCopy();
++
++	UndoGroup ug(pdoc);
++	for (size_t i = places.size(); i-- > 0;) {
++		Place &place = places[i];
++		place.kept = RangeContainsProtected(before[place.r]);
++		if (place.kept)
++			continue;
++		if (place.end > place.start)
++			place.kept = !pdoc->DeleteChars(place.start, place.end - place.start);
++		if (place.kept)
++			continue;
++		if (parts.empty())
++			place.inserted = pdoc->InsertString(place.start, whole);
++		else
++			place.inserted = pdoc->InsertString(place.start,
++				convertPastes ? Document::TransformLineEnds(parts[i], pdoc->eolMode) : parts[i]);
++	}
++	Sci::Position moved = 0;
++	for (const Place &place : places) {
++		if (place.kept) {
++			sel.Range(place.r) = SelectionRange(before[place.r].caret.Position() + moved, before[place.r].anchor.Position() + moved);
++		} else {
++			sel.Range(place.r) = SelectionRange(place.start + moved + place.inserted);
++			moved += place.inserted - (place.end - place.start);
++		}
++	}
++	sel.RemoveDuplicates();
++	ClaimSelection();
++	SetHoverIndicatorPosition(sel.MainCaret());
++	return true;
++}
++
  void Editor::InsertPaste(const char *text, Sci::Position len) {
  	InsertPaste(std::string_view(text, len));
  }
@@ -93,7 +164,7 @@
  	std::string convertedText;
  	if (convertPastes) {
  		// Convert line endings of the paste into our local line-endings mode
-@@ -4499,15 +4570,22 @@
+@@ -4499,15 +4628,22 @@
  	} else {
  		std::string text;
  		std::vector<SelectionRange> rangesInOrder = sel.RangesCopy();
@@ -127,7 +198,7 @@
  			vs.styles[StyleDefault].characterSet, sel.IsRectangular(), sel.selType == Selection::SelTypes::lines);
 --- a/src/Editor.h
 +++ b/src/Editor.h
-@@ -440,6 +440,13 @@
+@@ -440,6 +440,14 @@
  	void ClearSelectionRange(SelectionRange &range);
  	void ClearBeforeTentativeStart();
  	void InsertPaste(std::string_view text);
@@ -138,6 +209,7 @@
 +	bool CopiesRange(const SelectionRange &range) const;
 +	std::vector<std::string> PartsForCarets(std::string_view text) const;
 +	void InsertParts(const std::vector<std::string> &parts);
++	bool PasteOverSelections(std::string_view text);
  	[[deprecated]] void InsertPaste(const char *text, Sci::Position len);
  	enum class PasteShape { stream=0, rectangular = 1, line = 2 };
  	void InsertPasteShape(std::string_view text, PasteShape shape);

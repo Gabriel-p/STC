@@ -1014,7 +1014,7 @@ void Window::ensure_panel() {
 // the window gets its final size after the start, GTK may give the difference to
 // the panel, and then it goes back to the height and division that it had.
 void Window::measure_panel() {
-    if (closed || !gtk_widget_get_visible(panel_stack)) return;
+    if (closed || panel_starting || !gtk_widget_get_visible(panel_stack)) return;
     const int room = gtk_widget_get_allocated_height(body_paned), height = room - gtk_paned_get_position(GTK_PANED(body_paned));
     const int width = gtk_widget_get_allocated_width(panel_split), at = gtk_paned_get_position(GTK_PANED(panel_split));
     bool changed = false, wider = false, moved = false;
@@ -1057,6 +1057,30 @@ void Window::measure_panel() {
     if (trace && (changed || wider)) std::fprintf(stderr, "panel height=%d split=%d of %d\n", height, at, width);
 }
 
+// The height of the panel counts the divider, whose own is known once there is a window.
+void Window::hold_panel() {
+    if (!panel_starting) return;
+    const int divider = gtk_widget_get_allocated_height(body_paned) - gtk_paned_get_position(GTK_PANED(body_paned)) - gtk_widget_get_allocated_height(panel_stack);
+    if (divider > 0 && divider < 40) gtk_widget_set_size_request(panel_stack, -1, panel_height - divider);
+    if (panel_showing(notes_box))
+        gtk_paned_set_position(GTK_PANED(panel_split), static_cast<int>(std::lround(gtk_widget_get_allocated_width(body_paned) * std::clamp(messages_at, 0.1, 0.9))));
+}
+
+// The panel's height was asked for while the window got its size. From now on the
+// divider tells it, which can be dragged.
+void Window::settle_panel() {
+    if (!std::exchange(panel_starting, false)) return;
+    const int at = gtk_paned_get_position(GTK_PANED(body_paned));
+    gtk_widget_set_size_request(panel_stack, -1, -1);
+    if (!gtk_widget_get_visible(panel_stack)) return;
+    const int room = gtk_widget_get_allocated_height(body_paned), put = std::clamp(at, room / 10, std::max(room / 10, room - 60));
+    gtk_paned_set_position(GTK_PANED(body_paned), put);
+    panel_placed = true;
+    panel_room = room;
+    panel_seen = room - put;
+    measure_panel();
+}
+
 // Puts the dividers where they belong. Where there is no room for that, what GTK
 // makes of it is not taken for a wish.
 void Window::place_panel() {
@@ -1088,6 +1112,7 @@ void Window::show_panel(GtkWidget *child, bool visible) {
         GtkWidget *had = gtk_window_get_focus(GTK_WINDOW(window));
         const bool stays = beside && had && gtk_widget_is_ancestor(had, other);
         gtk_widget_hide(beside ? child : panel_stack);
+        if (child == terminal_box && !kept_terminals.empty()) kept_shown = false;
         if (trace) std::fprintf(stderr, "panel hidden\n");
         gtk_widget_queue_draw(terminal_button);
         if (!stays) gtk_widget_grab_focus(current().view->edit.widget);
@@ -1113,6 +1138,7 @@ void Window::show_panel(GtkWidget *child, bool visible) {
     gtk_widget_get_allocation(body_paned, &a);
     const int height = a.height > 100 ? a.height : 600;
     const int at = gtk_paned_get_position(GTK_PANED(body_paned));
+    if (panel_starting) return;
     if (std::exchange(panel_placed, true) && at > 0 && at < height - 40) return;
     gtk_paned_set_position(GTK_PANED(body_paned), panel_height ? std::clamp(height - panel_height, height / 10, height - 60) : height * 62 / 100);
 }

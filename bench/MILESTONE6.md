@@ -942,3 +942,27 @@ Scintilla's own command scrolls to each match and looks through all others for i
 The build is `751b2c0577ae`. Of the 28 suites 26 passed at the first try. `python` and `latex` ran into limits of time with four suites at once, and passed three times each alone. The LaTeX scenario alone, with four others beside it, failed in 7 of 30 runs with 0.9.3 and in 10 of 30 with this version, in both for the limit of typing or for a tooltip that did not come, so this is put down to the load. The Wayland tests and the unit checks passed. Of 50 tests with AddressSanitizer 46 passed at the first try. Three of the others sent a key before the large file was open, or while a closing dialog still had the keyboard; those tests are corrected and passed since. The fourth is the LaTeX scenario, which passed two of three times afterwards and once missed the limit of typing. There was no report from AddressSanitizer.
 
 Speed against 0.9.3, in alternating runs. The first frame came 0.9 ms earlier in the median of 20 pairs, and in 60 more starts of each the median was 164.5 ms against 160.6, within the spread of the runs. Typing had 95th percentiles of 18.6 and 18.4 ms in Python against 18.4 and 18.5, and of 18.4 and 18.3 ms in LaTeX against 18.3 and 18.3. Switching tabs had medians of 9.2 and 8.3 ms against 9.7 and 8.0. No slowdown was found.
+
+## 0.9.5 A seventh outside review
+
+The review found six faults, all reproduced on 0.9.4 `751b2c0577ae`. Pasting over touching selections repeated the whole clipboard. Alt+F3 dropped selections that only touch a match, asked about too few places, and could follow the word rule of an earlier Ctrl+D. "Save with Encoding" took effect one save late. Expand Selection looked through the whole text for each selection. The cost of scrolling and the late panel of the terminals were added from daily use.
+
+Seconds until the clipboard has the expanded text of so many lines:
+
+| Lines | 0.9.4 | 0.9.5 |
+| ---: | ---: | ---: |
+| 2,000 | 0.16 | 0.01 |
+| 4,000 | 0.59 | 0.01 |
+| 8,000 | 2.17 | 0.01 |
+
+The old and the new code gave the same in 150 million steps on random texts.
+
+Scrolling with the touchpad under a private Gala, three panes at 1920 × 1080, in millions of clock cycles per frame: 17.1, 17.3 and 17.3 with 0.9.4, and 13.4, 14.0 and 13.9 with 0.9.5. Both draw 60 frames a second at about 58 % of one core, as the clock follows the load. The minimap is a picture that moves. The build with AddressSanitizer compares it with a new drawing at every frame: about 6,900 frames in 60 tests and in four sessions of random keys, none different.
+
+The panel with the terminals is in the first frame with the height it keeps. With terminals and messages open that frame came at 161.8 ms against 156.4 in the median of 12 pairs.
+
+`touching`, `whole_words` and `counted_places` in `tests/window.py`, `asked_meanwhile` in `tests/encodings.py`, `at_many_places` in `tests/blocks.py` and `first_frame` in `tests/terminal.py` fail with 0.9.4 and pass now.
+
+The build is `3d9661835065`. Of the 28 suites 27 passed at the first try. `at_many_places` wanted the number of all matches, which STC does not count to the end on a busy computer; the test is corrected, and the suite passed since. The Wayland tests and the unit checks passed. Of 58 tests with AddressSanitizer 56 passed at the first try. One of the others is that test, and the other was held to the time limit of the ordinary build and passed three times since. There was no report from AddressSanitizer.
+
+Speed against 0.9.4, in alternating runs. The first frame came 0.8 ms earlier in the median of 20 pairs, and in 60 more starts of each the median was 134.2 ms against 134.5. Typing had 95th percentiles of 18.2 and 18.0 ms in Python against 18.1 and 18.2, and of 17.9 and 17.9 ms in LaTeX against 18.0 and 17.8. Switching tabs took 14.8 ms on average against 14.5 in 400 switches of each, which is within the spread of the runs.

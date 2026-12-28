@@ -8,7 +8,7 @@ import re
 import subprocess as sp
 import sys
 
-from editor import CTRL, clock, desktop, selected, sleep, wait_for
+from editor import APP, CTRL, clock, desktop, selected, sleep, wait_for
 from project import command
 from window import geometry
 from workflow import ALT, SHIFT, configure, start, type_text
@@ -45,8 +45,12 @@ def put_clipboard(v, text):
 def copied(v):
     put_clipboard(v, "nothing")
     v.key(CTRL, "c")
-    sleep(0.15)
-    return selected(v, "clipboard").decode()
+    for _ in range(40):  # On a busy computer the copy takes its time.
+        sleep(0.05)
+        text = selected(v, "clipboard").decode()
+        if text != "nothing":
+            break
+    return text
 
 
 def folding(v, home):
@@ -76,7 +80,8 @@ def folding(v, home):
         said("2,10")
         f_text = f.read_text()
         v.key(CTRL, "a")  # Text that is folded is still text.
-        assert copied(v) == f_text
+        got = copied(v)
+        assert got == f_text, got
         said("2,10")
         # Typing before a folded part keeps it folded, and saving saves all.
         goto(v, 1)
@@ -174,6 +179,50 @@ def selections(v, home):
         assert copied(v) == PY.rstrip("\n") or copied(v) == PY
 
 
+def at_many_places(v, home):
+    """Eight thousand selections grow and shrink at once."""
+    configure(home)
+    f = home / "many.py"
+    f.write_text("def f():\n" + "    Xyz = g(a, 1)\n" * 8000)
+    with start(v, home, [f], "many.py", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, "f")
+        sleep(0.2)
+        type_text(v, "X")
+        app.wait("find 1 of ")  # On a busy computer not all are counted.
+        v.key(ALT, "Return")
+        app.wait("| 8000 selections")
+
+        def copies(want):
+            put_clipboard(v, "nothing")
+            v.key(CTRL, "c")
+            whole = "\n".join([want] * 8000)
+            wait_for(lambda: selected(v, "clipboard").decode() == whole, lambda: f"not {want}: {selected(v, 'clipboard')[:80]}", 20)
+
+        steps = ["X", "Xyz", "Xyz = g(a, 1)", "    Xyz = g(a, 1)\n"]
+        copies(steps[0])
+        slowest = 0
+        for want in steps[1:3]:
+            begin = clock()
+            v.key(CTRL, SHIFT, "a")
+            copies(want)
+            slowest = max(slowest, clock() - begin)
+        for want in reversed(steps[:2]):
+            v.key(CTRL, ALT, SHIFT, "a")
+            copies(want)
+        assert slowest < (8 if "asan" in str(APP) else 0.8), slowest  # It took over 2 s.
+        # Two in one statement become one.
+        v.key("Escape")
+        goto(v, 2)
+        v.key("End")
+        v.key(ALT, SHIFT, "Down")
+        for _ in range(4):
+            v.key(CTRL, SHIFT, "a")
+        got = copied(v)
+        assert got.count("Xyz") in (2, 8000), got[:200]
+    print("at_many_places: from a letter to the line, and back")
+
+
 def pasting(v, home):
     """At the level of the caret, and from what was copied before."""
     configure(home)
@@ -253,7 +302,7 @@ def symbols(v, home):
         app.wait("paper.tex:2")
 
 
-TESTS = [folding, fold_kinds, selections, pasting, symbols]
+TESTS = [folding, fold_kinds, selections, at_many_places, pasting, symbols]
 
 
 def run():

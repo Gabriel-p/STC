@@ -1152,6 +1152,44 @@ def many_carets(v, home):
     print("many_carets: STC asks before it makes thousands")
 
 
+def counted_places(v, home):
+    """STC asks about all the places there will be, also those that Alt+F3 leaves as they are."""
+    configure(home)
+    file = home / "both.txt"
+    for dogs, cats, asked in ((10000, 10001, "Edit in 20,001 places at once?"), (25999, 26000, "51,999 places are too many")):
+        file.write_text("dog\n" * dogs + "cat\n" * cats)
+        with start(v, home, [file], "both.txt", fresh=True) as app:
+            app.wait("menus filled")
+            v.key(CTRL, "g")
+            sleep(0.2)
+            type_text(v, str(dogs + 2))
+            v.key("Return")
+            sleep(0.3)
+            v.key("Home")
+            v.key(CTRL, SHIFT, "Home")
+            v.key(CTRL, SHIFT, "l")  # All dogs and one cat, which is the main one.
+            if dogs > 20000:
+                app.wait("dialog Edit in 26,000 places at once?")
+                sleep(0.2)
+                v.key(ALT, "e")
+            app.wait(f"| {dogs + 1} selections")
+            questions = app.text().count("dialog ")
+            v.key(ALT, "F3")
+            app.wait(f"dialog {asked}")
+            assert app.text().count("dialog ") == questions + 1, re.findall("dialog.*", app.text())
+            sleep(0.2)
+            v.key("Escape")  # Nothing changes.
+            sleep(0.3)
+            assert re.findall(r"\| (\d+) selections", app.text())[-1] == str(dogs + 1)
+            if dogs < 20000:
+                v.key(ALT, "F3")
+                app.wait(f"dialog {asked}", count=2)
+                sleep(0.2)
+                v.key(ALT, "e")
+                app.wait("| 20001 selections")
+    print("counted_places: 20,001 of two kinds are asked about, and 51,999 refused")
+
+
 def dense_carets(v, home):
     """Matches that touch, and thousands in one line, cost no more than others."""
     configure(home)
@@ -2356,6 +2394,84 @@ def copy_selections(v, home):
     print("copy_selections: from Ctrl+D and Alt+F3, whole lines, cut, pasted in parts, empty lines, and with CRLF")
 
 
+def put(v, text):
+    sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, check=True, timeout=5)
+
+
+def touching(v, home):
+    """Selections that touch are pasted over one by one, and Alt+F3 keeps those that only touch a match."""
+    configure(home)
+    a, b = home / "a.txt", home / "b.txt"
+    many = "".join(f"{i:03}\n" for i in range(100))
+    cases = [
+        ("p\nq\nr\n", "XX X", "pq r"), ("p\nq\nr\n", "XXX", "pqr"), ("p\nq\nr\n", "X X X", "p q r"),
+        ("p", "XX X", "pp p"), ("p\nq", "XXX", "p\nqp\nqp\nq"), ("p\n\nr\n", "XXX", "pr"),
+        (many, "XX " + "X " * 98, "000001 " + "".join(f"{i:03} " for i in range(2, 100))),
+    ]
+    a.write_text("")
+    b.write_text("")
+    with start(v, home, [a, b], "b.txt", fresh=True) as app:
+        app.wait("menus filled")
+        for part, there, want in cases:
+            v.key(CTRL, "a")
+            v.key("BackSpace")
+            put(v, there)
+            v.key(CTRL, "v")
+            sleep(0.2)
+            v.key(CTRL, "Home")
+            v.key(SHIFT, "Right")
+            v.key(ALT, "F3")
+            sleep(0.2)
+            put(v, part)
+            v.key(CTRL, "v")
+            sleep(0.3)
+            app.save()
+            assert b.read_text() == want, (part[:20], there[:20], b.read_text()[:200])
+            v.key(CTRL, "z")
+            app.save()
+            assert b.read_text() == there, (part[:20], there[:20], b.read_text()[:200])
+        # The same at touching places with Paste and Indent.
+        v.key(CTRL, "a")
+        v.key("BackSpace")
+        put(v, "x XXX")
+        v.key(CTRL, "v")
+        sleep(0.2)
+        v.key(SHIFT, "Left")
+        v.key(ALT, "F3")
+        sleep(0.2)
+        put(v, "p")
+        v.key(CTRL, SHIFT, "v")
+        app.wait("pasted indented")
+        app.save()
+        assert b.read_text() == "x ppp", b.read_text()
+        # Alt+F3 with what Find has selected.
+        v.key(CTRL, "f")
+        sleep(0.2)
+        v.key(SHIFT, "Tab")
+        v.key(SHIFT, "Tab")
+        v.key("space")  # Regular expression.
+        for there, want in (("fooBar", "xx"), ("foo Bar", "x x"), ("fooBar Bar", "xx x"), ("Barfoofoo", "xxx")):
+            v.key("Escape")
+            v.key(CTRL, "a")
+            put(v, there)
+            v.key(CTRL, "v")
+            sleep(0.2)
+            v.key(CTRL, "f")
+            sleep(0.2)
+            v.key(CTRL, "a")
+            put(v, "foo|Bar")
+            v.key(CTRL, "v")
+            sleep(0.4)
+            v.key(ALT, "Return")
+            sleep(0.3)
+            v.key(ALT, "F3")
+            sleep(0.2)
+            v.key("x")
+            app.save()
+            assert b.read_text() == want, (there, b.read_text())
+    print("touching: pasted in parts and as a whole, undone, and after Alt+F3")
+
+
 def whole_words(v, home):
     """What is selected as a whole word is looked for as one, however it was selected; a part of a word is not."""
     configure(home)
@@ -2387,6 +2503,27 @@ def whole_words(v, home):
             app.save()
             assert path.read_text() == text, (name, path.read_text())
             v.key("Escape")
+        # What Ctrl+D did before does not count for selections made in another way.
+        mixed = "dog\ncat\ncatalog bobcat cat dog dogma\n"
+        for before in ([], [(CTRL, "d"), ("Escape",)], [(SHIFT, "Right"), (CTRL, "d"), ("Escape",)]):
+            v.key(CTRL, "a")
+            put(v, mixed)
+            v.key(CTRL, "v")
+            sleep(0.2)
+            v.key(CTRL, "Home")
+            for keys in before + [(CTRL, "Home"), (SHIFT, "Down"), (SHIFT, "Down"), (CTRL, SHIFT, "l"), (ALT, "F3")]:
+                v.key(*keys)
+                sleep(0.05)
+            v.key("x")
+            app.save()
+            assert path.read_text() == "x\nx\ncatalog bobcat x dog dogma\n", (before, path.read_text())
+            v.key("Escape")
+        v.key(CTRL, "a")
+        put(v, text)
+        v.key(CTRL, "v")
+        sleep(0.2)
+        v.key(CTRL, "Home")
+        sleep(0.6)
         # A double click selects a word too.
         marked = app.text().count("word marks cat: 3")
         y = 12 + int(re.findall(r"minimap group=0 w\.txt at x=\d+ y=(\d+)", app.text())[-1])
@@ -2544,7 +2681,7 @@ def lost_selection(v, home):
     print("lost_selection: the colour of the selection stays dark behind the text")
 
 
-TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, touching, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, counted_places, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

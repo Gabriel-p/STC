@@ -54,7 +54,9 @@ struct Look {
 // lexer, indentation) moves with the document between views.
 struct Editor {
     GtkWidget *widget = scintilla_object_new();
-    bool word_mode = false;
+    using Spans = std::vector<std::pair<sptr_t, sptr_t>>;
+    bool word_mode = false;  // Whether the selections in word_spans were looked for as whole words.
+    Spans word_spans;
     int removal_shape = 0;  // Line height the marks were made for.
 
     sptr_t send(unsigned msg, uptr_t w = 0, sptr_t l = 0) const {
@@ -92,7 +94,9 @@ struct Editor {
     // Editing commands. Each is a single undo step.
     void select_next(bool skip);
     void select_all_matches();
-    size_t matches_of_selection();  // How many that would select.
+    size_t matches_of_selection() const;  // How many selections there are after that.
+    Spans places_of_matches() const;
+    Spans spans() const;  // Start and end of each selection.
     bool whole_word(sptr_t from, sptr_t to) const;  // As the marks of a selected word have it.
     bool words_only() const;  // Whether the commands above look for whole words.
     size_t lines_selected();

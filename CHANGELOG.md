@@ -2,6 +2,17 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.5-alpha · 28 December 2026
+
+- Fixed: pasting over selections that touch each other lost their places. As many parts as selections are pasted one to each, and not the whole clipboard to all of them. This could fill a file with copies.
+- Fixed: "Save with Encoding" during a save changed the encoding shown but not the file, until the next save. The file is now written again with it. If you cancel at a question, or the file cannot be written, it keeps the encoding that it had. Before, the next Ctrl+S wrote the one you had cancelled.
+- Fixed: Alt+F3 dropped other selections that only touched a match, as "Bar" in "fooBar".
+- Fixed: whether Alt+F3 and Ctrl+D look for whole words could depend on an earlier Ctrl+D when several selections were made in another way, as with "Split into Lines". The main selection decides now.
+- STC asks about all the places there will be before Alt+F3 makes more than 20,000. It counted only the new ones.
+- Expand Selection at thousands of places is much faster. 8,000 took about 2 s and take a few hundredths of a second.
+- Scrolling takes about a fifth less work of the processor with three panes on a full screen. The minimap is kept as a picture and moved, where it was drawn anew in each frame.
+- The panel with the terminals and the messages has its place from the first frame on. It came about a tenth of a second later, and the text moved.
+
 ## 0.9.4-alpha · 28 December 2026
 
 - If a project file is not found, STC opens an empty window, without files or folders, and says so. At the start it showed the files and folder of the plain window instead, a file given to `stc` or opened from the desktop gave no window at all, and one that went away while a list of projects was open came up as a new text file.

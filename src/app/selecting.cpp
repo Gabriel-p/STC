@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <tuple>
 #include <utility>
 
 namespace stc {
@@ -40,17 +41,24 @@ void Window::expand_selection() {
     const View::Selections before = selections_of(e);
     if (v.grown_to != before || v.grown_revision != b->revision) v.grown.clear();
     const std::string text = e.text();
-    View::Selections after;
-    for (const auto &[anchor, caret] : before) {
-        const blocks::Range now{static_cast<size_t>(std::min(anchor, caret)), static_cast<size_t>(std::max(anchor, caret))};
-        const blocks::Range next = blocks::expand(text, now, kind_of(*b));
-        const std::pair<sptr_t, sptr_t> range(static_cast<sptr_t>(next.from), static_cast<sptr_t>(next.to));
-        // Two carets in one block get it once.
-        if (std::none_of(after.begin(), after.end(), [&](const auto &r) { return r.first <= range.first && r.second >= range.second; })) {
-            std::erase_if(after, [&](const auto &r) { return r.first >= range.first && r.second <= range.second; });
-            after.push_back(range);
-        }
+    blocks::Expander blocks(text, kind_of(*b));
+    std::vector<blocks::Range> next;
+    for (const auto &[anchor, caret] : before)
+        next.push_back(blocks.expand({static_cast<size_t>(std::min(anchor, caret)), static_cast<size_t>(std::max(anchor, caret))}));
+    // Two carets in one block get it once, in the place of the first one.
+    std::vector<size_t> order(next.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return std::tuple(next[a].from, next[b].to, a) < std::tuple(next[b].from, next[a].to, b);
+    });
+    std::vector<bool> held(next.size(), false);
+    for (size_t k = 0, end = 0; k < order.size(); ++k) {
+        held[order[k]] = k && next[order[k]].to <= end;
+        end = std::max(end, next[order[k]].to);
     }
+    View::Selections after;
+    for (size_t i = 0; i < next.size(); ++i)
+        if (!held[i]) after.emplace_back(static_cast<sptr_t>(next[i].from), static_cast<sptr_t>(next[i].to));
     if (after == before) return;
     // The caret is at the end, which may be far below: the text stays in place.
     const sptr_t top = e.send(SCI_GETFIRSTVISIBLELINE);
@@ -104,12 +112,12 @@ void Window::paste_and_indent() {
         const int step = static_cast<int>(e.send(SCI_GETINDENT)), width = step ? step : tab;
         e.send(SCI_BEGINUNDOACTION);
         // From the last selection to the first, so their places stay right.
-        std::vector<std::pair<sptr_t, size_t>> order;
-        for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i) order.emplace_back(e.send(SCI_GETSELECTIONNSTART, i), static_cast<size_t>(i));
+        Editor::Spans order = e.spans();
         std::sort(order.rbegin(), order.rend());
         std::vector<sptr_t> carets;
-        for (const auto &[start, i] : order) {
-            const sptr_t end = e.send(SCI_GETSELECTIONNEND, i), line = e.line_of(start), first = e.send(SCI_POSITIONFROMLINE, line);
+        for (size_t i = 0; i < order.size(); ++i) {
+            const auto [start, end] = order[i];
+            const sptr_t line = e.line_of(start), first = e.send(SCI_POSITIONFROMLINE, line);
             const std::string before = e.range(first, start);
             blocks::Indent in;
             in.tabs = e.send(SCI_GETUSETABS);
@@ -117,7 +125,8 @@ void Window::paste_and_indent() {
             in.width = width;
             std::string put;
             sptr_t from = start;
-            if (before.find_first_not_of(" \t") == std::string::npos) {
+            const bool alone = i + 1 == order.size() || order[i + 1].second <= first;  // None is before it on its line.
+            if (alone && before.find_first_not_of(" \t") == std::string::npos) {
                 // On a blank line, or in the indentation of one: the level is that of
                 // the caret, or what a new line would get there.
                 const sptr_t column = e.send(SCI_GETCOLUMN, start);

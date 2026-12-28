@@ -6,7 +6,8 @@
 // small bar in that style's colour, read from the editor's own style bytes,
 // over the selection and under the marks of the selected word, find highlights
 // and diagnostics. Drawing the whole overview takes about a millisecond and
-// needs no second Scintilla view, font or layout. A new document is attached
+// needs no second Scintilla view, font or layout. The result is kept as a picture:
+// while the editor scrolls, it only moves. A new document is attached
 // after the frame that shows the editor's text, and large files get none.
 #include "app/window.hpp"
 #include "theme.hpp"
@@ -14,6 +15,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <tuple>
 
 namespace stc {
 
@@ -105,48 +108,33 @@ bool style_through(Editor &main, sptr_t line) {
     return true;
 }
 
-gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
+// The lines with selected text, or -1 for none.
+std::pair<sptr_t, sptr_t> selected_lines(Editor &main) {
+    sptr_t lo = -1, hi = -1;
+    for (sptr_t i = 0, n = main.send(SCI_GETSELECTIONS); i < n; ++i) {
+        const sptr_t a = main.send(SCI_GETSELECTIONNSTART, i), b = main.send(SCI_GETSELECTIONNEND, i);
+        if (a == b) continue;
+        const sptr_t la = main.send(SCI_LINEFROMPOSITION, a), lb = main.send(SCI_LINEFROMPOSITION, b);
+        lo = lo < 0 ? la : std::min(lo, la);
+        hi = std::max(hi, lb);
+    }
+    return {lo, hi};
+}
+
+// Draws the lines from `first` up to `last`, without it, on a picture that starts with line `top`.
+void draw_lines(Group *g, cairo_t *cr, int width, sptr_t top, sptr_t first, sptr_t last) {
     Minimap &m = *g->map;
     Editor &main = g->view->edit;
-    const int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
     const theme::Page &page = page_for(g->view->paper);
+    cairo_rectangle(cr, 0, double((first - top) * kLine), width, double((last - first) * kLine));
+    cairo_clip(cr);
     paint_with(cr, page.back);
     cairo_paint(cr);
-    if (!live(*g)) return true;
-    if (!m.inked) {
-        for (int style = 0; style < 256; ++style) m.ink[style] = uint32_t(main.send(SCI_STYLEGETFORE, style));
-        m.match = uint32_t(main.send(SCI_INDICGETFORE, match_indicator));
-        m.info = uint32_t(main.send(SCI_INDICGETFORE, info_indicator));
-        m.warning = uint32_t(main.send(SCI_INDICGETFORE, warning_indicator));
-        m.error = uint32_t(main.send(SCI_INDICGETFORE, error_indicator));
-        m.inked = true;
-    }
-    // Only the rows GTK asks for: an edit redraws just the rows it touched.
-    double clip_x0 = 0, clip_y0 = 0, clip_x1 = 0, clip_y1 = 0;
-    cairo_clip_extents(cr, &clip_x0, &clip_y0, &clip_x1, &clip_y1);
     const sptr_t total = main.send(SCI_GETLINECOUNT);
-    const sptr_t top = std::max<sptr_t>(0, m.top);
-    const sptr_t first = top + std::max<sptr_t>(0, sptr_t(std::floor(clip_y0 / kLine)));
-    const sptr_t last = std::min<sptr_t>({total, top + height / kLine + 1, top + sptr_t(std::ceil(clip_y1 / kLine)) + 1});
-    if (last > first) {
-        m.styling = true;  // Styling here must not queue these rows again.
-        const bool whole = style_through(main, last - 1);
-        m.styling = false;
-        if (!whole) gtk_widget_queue_draw(w);  // The colours come in the next frames.
-    }
+    last = std::min(last, total);
+    if (last <= first) return;
     const int tab = std::max<int>(1, int(main.send(SCI_GETTABWIDTH)));
     const double columns = (width - kLeft) / kColumn;
-    auto shade = [&] {
-        if (m.shade_h <= 0) return;
-        const double tone = page.light() ? 0 : 1;
-        cairo_set_source_rgba(cr, tone, tone, tone, m.hover || m.dragging ? 0.10 : 0.055);
-        cairo_rectangle(cr, 0, m.shade_y, width, m.shade_h);
-        cairo_fill(cr);
-    };
-    if (last <= first) {
-        shade();
-        return true;
-    }
     const sptr_t span_begin = main.send(SCI_POSITIONFROMLINE, first);
     const sptr_t span_end = last < total ? main.send(SCI_POSITIONFROMLINE, last) : main.send(SCI_GETLENGTH);
     // The column of a position, or `columns` for one that is right of the overview:
@@ -268,7 +256,137 @@ gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
         source(cr, colour, 1);
         cairo_fill(cr);
     }
-    shade();
+}
+
+// Brings the picture up to date: moves it, and draws what is new or has changed.
+// Returns the lines drawn.
+std::pair<sptr_t, sptr_t> draw_picture(GtkWidget *w, Group *g) {
+    Minimap &m = *g->map;
+    Editor &main = g->view->edit;
+    const theme::Page &page = page_for(g->view->paper);
+    const Minimap::Drawn now{gtk_widget_get_allocated_width(w), gtk_widget_get_allocated_height(w), gtk_widget_get_scale_factor(w),
+                             std::max<int>(1, int(main.send(SCI_GETTABWIDTH))), page.back, page.overview_selected, page.overview_words, g->shown->results};
+    const sptr_t top = std::max<sptr_t>(0, m.top);
+    if (!m.picture || now != m.drawn) {
+        if (!m.picture || now.width != m.drawn.width || now.height != m.drawn.height || now.scale != m.drawn.scale) {
+            m.picture.reset(cairo_image_surface_create(CAIRO_FORMAT_RGB24, now.width * now.scale, now.height * now.scale));
+            cairo_surface_set_device_scale(m.picture.get(), now.scale, now.scale);
+        }
+        m.drawn = now;
+        m.stale(0, Minimap::kAllLines);
+    }
+    const sptr_t whole = now.height / kLine, rows = (now.height + kLine - 1) / kLine;  // The last row may be cut.
+    const auto selected = selected_lines(main);
+    if (selected != std::pair(m.drawn_first, m.drawn_last)) {
+        if (m.drawn_first >= 0) m.stale(m.drawn_first, m.drawn_last + 1);
+        if (selected.first >= 0) m.stale(selected.first, selected.second + 1);
+        std::tie(m.drawn_first, m.drawn_last) = selected;
+    }
+    if (const sptr_t by = top - m.drawn_top; by != 0) {
+        if (std::abs(by) < whole) {
+            cairo_surface_flush(m.picture.get());
+            unsigned char *data = cairo_image_surface_get_data(m.picture.get());
+            const auto stride = static_cast<size_t>(cairo_image_surface_get_stride(m.picture.get()));
+            const size_t all = static_cast<size_t>(now.height * now.scale) * stride, gone = static_cast<size_t>(std::abs(by) * kLine * now.scale) * stride;
+            if (by > 0) std::memmove(data, data + gone, all - gone);
+            else std::memmove(data + gone, data, all - gone);
+            cairo_surface_mark_dirty(m.picture.get());
+            if (by > 0) m.stale(m.drawn_top + whole, top + rows);
+            else m.stale(top, m.drawn_top);
+        } else {
+            m.stale(0, Minimap::kAllLines);
+        }
+        m.drawn_top = top;
+    }
+    const sptr_t first = std::max(top, m.stale_first), last = std::min(top + rows, m.stale_end);
+    m.stale_first = m.stale_end = 0;
+    if (last <= first) return {top, top};
+    cairo_t *cr = cairo_create(m.picture.get());
+    draw_lines(g, cr, now.width, top, first, last);
+    cairo_destroy(cr);
+    return {first, last};
+}
+
+#ifdef __SANITIZE_ADDRESS__
+// The picture must be what drawing all of it again gives.
+void check_picture(Group *g) {
+    Minimap &m = *g->map;
+    const int wide = cairo_image_surface_get_width(m.picture.get()), high = cairo_image_surface_get_height(m.picture.get());
+    cairo_surface_t *fresh = cairo_image_surface_create(CAIRO_FORMAT_RGB24, wide, high);
+    cairo_surface_set_device_scale(fresh, m.drawn.scale, m.drawn.scale);
+    cairo_t *cr = cairo_create(fresh);
+    draw_lines(g, cr, m.drawn.width, m.drawn_top, m.drawn_top, m.drawn_top + (m.drawn.height + kLine - 1) / kLine);
+    cairo_destroy(cr);
+    cairo_surface_flush(fresh);
+    cairo_surface_flush(m.picture.get());
+    int differ = 0, from = -1, to = -1;
+    for (int y = 0; y < high; ++y) {
+        const auto row = [&](cairo_surface_t *s) { return cairo_image_surface_get_data(s) + y * cairo_image_surface_get_stride(s); };
+        const unsigned char *a = row(fresh), *b = row(m.picture.get());
+        bool same = true;
+        for (int x = 0; x < 4 * wide; ++x) same &= x % 4 == 3 || std::abs(a[x] - b[x]) <= 1;
+        if (same) continue;
+        if (!differ++) from = y;
+        to = y;
+    }
+    cairo_surface_destroy(fresh);
+    // For all runs of a test together.
+    if (const char *path = g_getenv("STC_PICTURES"))
+        if (FILE *log = std::fopen(path, "a")) {
+            std::fprintf(log, differ ? "differs in %d rows, %d-%d of %d: %s\n" : "right\n", differ, from, to, high, g->shown->name().c_str());
+            std::fclose(log);
+        }
+}
+#endif
+
+gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
+    Minimap &m = *g->map;
+    Editor &main = g->view->edit;
+    const theme::Page &page = page_for(g->view->paper);
+    if (!live(*g)) {
+        m.stale(0, Minimap::kAllLines);
+        paint_with(cr, page.back);
+        cairo_paint(cr);
+        return true;
+    }
+    if (!m.inked) {
+        for (int style = 0; style < 256; ++style) m.ink[style] = uint32_t(main.send(SCI_STYLEGETFORE, style));
+        m.match = uint32_t(main.send(SCI_INDICGETFORE, match_indicator));
+        m.info = uint32_t(main.send(SCI_INDICGETFORE, info_indicator));
+        m.warning = uint32_t(main.send(SCI_INDICGETFORE, warning_indicator));
+        m.error = uint32_t(main.send(SCI_INDICGETFORE, error_indicator));
+        m.inked = true;
+        m.stale(0, Minimap::kAllLines);
+    }
+    // Styled as far as GTK asks for: an edit redraws just the rows it touched.
+    double clip_x0 = 0, clip_y0 = 0, clip_x1 = 0, clip_y1 = 0;
+    cairo_clip_extents(cr, &clip_x0, &clip_y0, &clip_x1, &clip_y1);
+    const sptr_t top = std::max<sptr_t>(0, m.top);
+    const sptr_t first = top + std::max<sptr_t>(0, sptr_t(std::floor(clip_y0 / kLine)));
+    const sptr_t end = top + std::min<sptr_t>(gtk_widget_get_allocated_height(w) / kLine, sptr_t(std::ceil(clip_y1 / kLine))) + 1;
+    bool again = false;
+    if (const sptr_t last = std::min(main.send(SCI_GETLINECOUNT), end); last > first) {
+        m.styling = true;  // Lines styled here are drawn at once.
+        again = !style_through(main, last - 1);
+        m.styling = false;
+    }
+    const auto [from, to] = draw_picture(w, g);
+    // The other colours come in the next frames, and so do changes outside of the rows of this one.
+    if (again || (to > from && (from < first || to > end))) gtk_widget_queue_draw(w);
+#ifdef __SANITIZE_ADDRESS__
+    check_picture(g);
+#endif
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(cr, m.picture.get(), 0, 0);
+    cairo_paint(cr);
+    cairo_restore(cr);
+    if (m.shade_h > 0) {
+        const double tone = page.light() ? 0 : 1;
+        cairo_set_source_rgba(cr, tone, tone, tone, m.hover || m.dragging ? 0.10 : 0.055);
+        cairo_rectangle(cr, 0, m.shade_y, gtk_widget_get_allocated_width(w), m.shade_h);
+        cairo_fill(cr);
+    }
     return true;
 }
 }  // namespace
@@ -370,7 +488,7 @@ void Window::minimap_follow(Group &g) {
     Buffer *want = g.shown && !g.shown->reduced ? g.shown : nullptr;
     const Language lang = want && !force_plain ? want->lang : Language::Plain;
     if (m.buf == want && m.lang == lang && m.look_version == look_version) {
-        minimap_sync(g);
+        minimap_sync(g, true);
         return;
     }
     if (m.idle || m.waiting) return;
@@ -434,6 +552,7 @@ void Window::minimap_attach(Group &g) {
 void Window::minimap_sync(Group &g, bool redraw) {
     if (!minimap_on(g)) return;
     Minimap &m = *g.map;
+    if (redraw) m.stale(0, Minimap::kAllLines);
     double y = 0, h = 0;
     if (live(g)) {
         const Span s = measure(g);
@@ -447,9 +566,13 @@ void Window::minimap_sync(Group &g, bool redraw) {
         h = std::max(4.0, double(s.lines) * kLine);
     }
     if (y != m.shade_y || h != m.shade_h) {
+        const auto queue_shade = [&] {
+            gtk_widget_queue_draw_area(m.area, 0, int(m.shade_y), gtk_widget_get_allocated_width(m.area), int(std::ceil(m.shade_h)) + 1);
+        };
+        if (!redraw) queue_shade();
         m.shade_y = y;
         m.shade_h = h;
-        redraw = true;
+        if (!redraw) queue_shade();
         if (trace && m.buf)
             std::fprintf(stderr, "minimap group=%d first=%ld top=%ld shade=%d+%d\n", g.index,
                          long(g.view->edit.send(SCI_DOCLINEFROMVISIBLE, g.view->edit.send(SCI_GETFIRSTVISIBLELINE))),
@@ -461,6 +584,7 @@ void Window::minimap_sync(Group &g, bool redraw) {
 // Queues the overview rows of document lines `first` to `last`.
 void Window::minimap_rows(Group &g, sptr_t first, sptr_t last) {
     Minimap &m = *g.map;
+    m.stale(first, last + 1);
     const sptr_t height = gtk_widget_get_allocated_height(m.area);
     const sptr_t y0 = std::max<sptr_t>(0, (first - m.top) * kLine);
     const sptr_t y1 = std::min<sptr_t>(height, (last - m.top + 1) * kLine);
@@ -472,16 +596,17 @@ void Window::minimap_rows(Group &g, sptr_t first, sptr_t last) {
 void Window::minimap_changed(Group &g, const SCNotification &n) {
     if (!minimap_on(g)) return;
     Minimap &m = *g.map;
-    if (m.styling || m.top < 0 || !live(g)) return;
+    if (m.top < 0 || !live(g)) return m.stale(0, Minimap::kAllLines);
     if (!(n.modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT | SC_MOD_CHANGESTYLE | SC_MOD_CHANGEINDICATOR)))
         return;
     Editor &main = g.view->edit;
     const sptr_t line = main.send(SCI_LINEFROMPOSITION, n.position);
     sptr_t last = line;
-    if (n.linesAdded != 0) last = m.top + gtk_widget_get_allocated_height(m.area) / kLine;
+    if (n.linesAdded != 0) last = Minimap::kAllLines;
     else if (n.modificationType & (SC_MOD_CHANGESTYLE | SC_MOD_CHANGEINDICATOR))
         last = main.send(SCI_LINEFROMPOSITION, n.position + n.length);
-    minimap_rows(g, line, last);
+    if (m.styling) m.stale(line, last + 1);
+    else minimap_rows(g, line, last);
 }
 
 // Queues the rows of the old and the new selected lines when the selection
@@ -491,15 +616,7 @@ void Window::minimap_selection(Group &g) {
     Minimap &m = *g.map;
     if (m.top < 0 || !live(g)) return;
     Editor &main = g.view->edit;
-    sptr_t lo = -1, hi = -1;
-    const sptr_t selections = main.send(SCI_GETSELECTIONS);
-    for (sptr_t i = 0; i < selections; ++i) {
-        const sptr_t a = main.send(SCI_GETSELECTIONNSTART, i), b = main.send(SCI_GETSELECTIONNEND, i);
-        if (a == b) continue;
-        const sptr_t la = main.send(SCI_LINEFROMPOSITION, a), lb = main.send(SCI_LINEFROMPOSITION, b);
-        lo = lo < 0 ? la : std::min(lo, la);
-        hi = std::max(hi, lb);
-    }
+    const auto [lo, hi] = selected_lines(main);
     if (lo < 0 && m.selected_first < 0) return;
     if (m.selected_first >= 0) minimap_rows(g, m.selected_first, m.selected_last);
     if (lo >= 0) minimap_rows(g, lo, hi);
@@ -526,6 +643,7 @@ void Window::place_minimap(Group &g) {
     m.waiting = false;
     m.buf = nullptr;
     m.shade_h = 0;
+    m.picture.reset();
 }
 
 void Window::show_minimaps() {

@@ -481,21 +481,41 @@ void Window::bring_terminals() {
     if (trace) std::fprintf(stderr, "terminals back count=%zu front=%zu\n", terminals.size(), terminal_at);
 }
 
-// If they were open when the window closed, they are again, after its first
-// frame: loading VTE must not delay that.
+// If they were open when the window closed, they are again. Their panel is there from
+// the first frame on, so that the text keeps its place, and they come after it: loading
+// VTE must not delay that frame.
 void Window::bring_terminals_soon() {
     if (kept_terminals.empty() || !kept_shown) return;
+    if (panel_height) {
+        ensure_terminal_panel();
+        // Whatever size the window gets, all but this is for the text.
+        panel_starting = true;
+        gtk_widget_set_size_request(panel_stack, -1, panel_height);
+        show_panel(terminal_box, true);
+        if (kept_messages) show_messages(true);
+    }
     kept_timer = g_timeout_add_full(G_PRIORITY_LOW, 30, [](gpointer data) -> gboolean {
         auto *w = static_cast<Window *>(data);
-        if (!w->first_paint || w->typing_recently()) return G_SOURCE_CONTINUE;
+        if (!w->first_paint) return G_SOURCE_CONTINUE;
+        w->settle_panel();
+        // Hidden meanwhile, or a build has the place. They wait then until they are asked for.
+        const bool shown = w->panel_showing(w->terminal_box), wanted = shown || !w->panel_height;
+        if (wanted && w->typing_recently()) return G_SOURCE_CONTINUE;
         w->kept_timer = 0;
-        w->bring_terminals();
-        if (w->terminals.empty() || w->panel_showing(w->terminal_box)) return G_SOURCE_REMOVE;
+        if (!wanted) return G_SOURCE_REMOVE;
         // The keyboard stays in the text.
         GtkWidget *had = gtk_window_get_focus(GTK_WINDOW(w->window));
-        w->show_panel(w->terminal_box, true);
+        w->bring_terminals();
+        if (w->terminals.empty()) {  // VTE is not there.
+            w->show_panel(w->terminal_box, false);
+            w->kept_shown = true;
+            return G_SOURCE_REMOVE;
+        }
+        if (!shown) {
+            w->show_panel(w->terminal_box, true);
+            if (w->kept_messages) w->show_messages(true);
+        }
         w->select_terminal(w->terminals[w->terminal_at].get());
-        if (w->kept_messages) w->show_messages(true);
         gtk_widget_grab_focus(had ? had : w->current().view->edit.widget);
         return G_SOURCE_REMOVE;
     }, this, nullptr);

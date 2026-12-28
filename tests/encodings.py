@@ -9,7 +9,7 @@ import subprocess as sp
 import sys
 
 from latex import command
-from workflow import CTRL, SHIFT, configure, desktop, journals, sleep, start, type_text, wait_for
+from workflow import ALT, CTRL, SHIFT, configure, desktop, journals, sleep, start, type_text, wait_for
 
 LATIN = "caf\xe9 \x93quoted\x94 \x81\n".encode("latin-1") * 3
 WIDE = b"\xff\xfe" + "wide é λ 😀\r\nline\r\n".encode("utf-16-le")
@@ -73,6 +73,81 @@ def convert(v, home):
         app.wait("lacks some of its characters", count=2)  # ź is not in it either.
         assert f.read_bytes() == "źdźbło\nx".encode()
     print("convert: another fallback, and UTF-8 when a character does not fit")
+
+
+def asked_meanwhile(v, home):
+    """Save with Encoding during a save counts, and after Cancel or a failed save the file keeps its encoding."""
+    configure(home, keymap="encoding_utf_8_bom=ctrl+alt+b\nencoding_utf_16_le=ctrl+alt+l\n")
+    bom = b"\xef\xbb\xbf"
+    f = home / "e.txt"
+    text = b"one two three four\n" * (3 << 20)
+    for keys in (["b"], ["b", "s"], ["s", "b"], ["l", "b"]):
+        f.write_bytes(text)
+        with start(v, home, [f], "e.txt", fresh=True) as app:
+            app.wait("message Large file", timeout=20)
+            sleep(0.3)
+            v.key("x")
+            app.wait("edit us=", timeout=10)
+            sleep(0.2)
+            v.key(CTRL, "s")
+            for key in keys:
+                v.key(CTRL, "s") if key == "s" else v.key(CTRL, ALT, key)
+            app.wait("saved bytes=", timeout=30, count=2)
+            sleep(0.5)
+            assert f.stat().st_size == len(text) + 4, (keys, f.stat().st_size - len(text))
+            with f.open("rb") as file:
+                assert file.read(7) == bom + b"xone", keys
+            v.key("y")
+            app.save()  # And it stays.
+            with f.open("rb") as file:
+                assert file.read(7) == bom + b"xyon", keys
+    # Cancelled at a question: the text and the encoding are those of before.
+    small, link = home / "small.txt", home / "link.txt"
+    small.write_text("one\n")
+    os.link(small, link)
+    with start(v, home, [small], "small.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, ALT, "b")
+        app.wait("has other hard links")
+        sleep(0.3)
+        v.key("Escape")
+        app.wait("answer 0")
+        assert small.read_bytes() == b"one\n"
+        link.unlink()
+        v.key("y")
+        app.save()
+        assert small.read_bytes() == b"yone\n", small.read_bytes()
+        # Accepted, it is the new one.
+        os.link(small, link)
+        v.key(CTRL, ALT, "b")
+        app.wait("has other hard links", count=2)
+        sleep(0.3)
+        v.key(ALT, "a")
+        app.wait("saved bytes=", count=2)
+        assert small.read_bytes() == bom + b"yone\n", small.read_bytes()
+        v.key("z")
+        app.save()
+        assert small.read_bytes() == bom + b"yzone\n", small.read_bytes()
+        # A folder that takes no files.
+        inside = home / "closed"
+        inside.mkdir()
+    shut = inside / "s.txt"
+    shut.write_text("one\n")
+    with start(v, home, [shut], "s.txt", fresh=True) as app:
+        app.wait("menus filled")
+        inside.chmod(0o500)
+        shut.chmod(0o400)
+        v.key(CTRL, ALT, "b")
+        app.wait("dialog Could not save")
+        sleep(0.3)
+        v.key("Return")
+        sleep(0.3)
+        inside.chmod(0o700)
+        shut.chmod(0o600)
+        v.key("y")
+        app.save()
+        assert shut.read_bytes() == b"yone\n", shut.read_bytes()
+    print("asked_meanwhile: during a save, after Cancel, and when the file cannot be written")
 
 
 def recovery(v, home):
@@ -176,7 +251,7 @@ def large(v, home):
     print("large: 165 MiB opened, edited, searched and saved")
 
 
-TESTS = [round_trip, convert, recovery, project, large]
+TESTS = [round_trip, convert, asked_meanwhile, recovery, project, large]
 
 
 def run():

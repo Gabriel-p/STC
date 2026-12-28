@@ -488,10 +488,18 @@ bool Editor::whole_word(sptr_t from, sptr_t to) const {
 }
 
 // The first selection decides, which is a word if there was only a caret. The
-// next ones keep to it, also where a part of a word matches a whole one.
+// next ones keep to it, also where a part of a word matches a whole one. Several
+// that were made in another way have no first one: the main one decides.
 bool Editor::words_only() const {
-    if (send(SCI_GETSELECTIONS) > 1) return word_mode;
-    return send(SCI_GETSELECTIONEMPTY) || whole_word(send(SCI_GETSELECTIONSTART), send(SCI_GETSELECTIONEND));
+    if (send(SCI_GETSELECTIONS) > 1 && spans() == word_spans) return word_mode;
+    const sptr_t main = send(SCI_GETMAINSELECTION), from = send(SCI_GETSELECTIONNSTART, main), to = send(SCI_GETSELECTIONNEND, main);
+    return from == to || whole_word(from, to);
+}
+
+Editor::Spans Editor::spans() const {
+    Spans all;
+    for (sptr_t i = 0, n = send(SCI_GETSELECTIONS); i < n; ++i) all.emplace_back(send(SCI_GETSELECTIONNSTART, i), send(SCI_GETSELECTIONNEND, i));
+    return all;
 }
 
 void Editor::select_next(bool skip) {
@@ -507,58 +515,68 @@ void Editor::select_next(bool skip) {
         send(SCI_MULTIPLESELECTADDNEXT);
     }
     send(SCI_SCROLLCARET);
+    word_spans = spans();
 }
 
-void Editor::select_all_matches() {
-    word_mode = words_only();
+// What Select All Occurrences selects, in order: the matches of the main
+// selection, and the other selections that share no text with one. Those that
+// only touch one stay, but a caret there goes.
+Editor::Spans Editor::places_of_matches() const {
     const sptr_t main = send(SCI_GETMAINSELECTION), from = send(SCI_GETSELECTIONNSTART, main), to = send(SCI_GETSELECTIONNEND, main);
-    if (from == to) return void(send(SCI_MULTIPLESELECTADDEACH));  // Takes the word.
-    // Scintilla scrolls to each and looks through all others for it. Here they
-    // are added in order, and the text stays where it is.
     const std::string text = range(from, to);
     const bool backwards = send(SCI_GETSELECTIONNCARET, main) == from;
-    std::vector<std::pair<sptr_t, sptr_t>> found, all;
-    send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (word_mode ? SCFIND_WHOLEWORD : 0));
+    Spans found, all;  // Caret and anchor.
+    send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (words_only() ? SCFIND_WHOLEWORD : 0));
+    const auto add = [&](sptr_t a, sptr_t z) { found.emplace_back(backwards ? a : z, backwards ? z : a); };
     const auto look = [&](sptr_t pos, sptr_t end) {
         while (pos < end) {
             send(SCI_SETTARGETRANGE, pos, end);
             if (send(SCI_SEARCHINTARGET, text.size(), text.c_str()) < 0) return;
             pos = send(SCI_GETTARGETEND);
-            found.emplace_back(send(SCI_GETTARGETSTART), pos);
+            add(send(SCI_GETTARGETSTART), pos);
         }
     };
     look(0, from);
-    found.emplace_back(from, to);
+    add(from, to);
     look(to, send(SCI_GETLENGTH));
-    // Other selections stay, unless they touch one of these.
+    const auto start = [](const auto &s) { return std::min(s.first, s.second); };
+    const auto end = [](const auto &s) { return std::max(s.first, s.second); };
     for (sptr_t i = 0, n = send(SCI_GETSELECTIONS); i < n; ++i) {
-        const std::pair<sptr_t, sptr_t> other(send(SCI_GETSELECTIONNSTART, i), send(SCI_GETSELECTIONNEND, i));
-        const auto next = std::lower_bound(found.begin(), found.end(), other.first, [](const auto &f, sptr_t at) { return f.second < at; });
-        if (next == found.end() || next->first > other.second) all.push_back(other);
+        const std::pair<sptr_t, sptr_t> other(send(SCI_GETSELECTIONNCARET, i), send(SCI_GETSELECTIONNANCHOR, i));
+        const bool caret = other.first == other.second;
+        const auto next = std::partition_point(found.begin(), found.end(),
+                                               [&](const auto &f) { return caret ? end(f) < start(other) : end(f) <= start(other); });
+        if (next == found.end() || (caret ? start(*next) > end(other) : start(*next) >= end(other))) all.push_back(other);
     }
     all.insert(all.end(), found.begin(), found.end());
-    std::sort(all.begin(), all.end());
-    sptr_t chosen = 0;
-    for (size_t i = 0; i < all.size(); ++i) {
-        const auto [a, z] = all[i];
-        send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(backwards ? a : z), backwards ? z : a);
-        if (a == from && z == to) chosen = static_cast<sptr_t>(i);
-    }
-    send(SCI_SETMAINSELECTION, chosen);
+    std::sort(all.begin(), all.end(), [&](const auto &a, const auto &b) { return std::pair(start(a), end(a)) < std::pair(start(b), end(b)); });
+    return all;
 }
 
-size_t Editor::matches_of_selection() {
+void Editor::select_all_matches() {
+    const bool words = words_only();
     const sptr_t main = send(SCI_GETMAINSELECTION), from = send(SCI_GETSELECTIONNSTART, main), to = send(SCI_GETSELECTIONNEND, main);
-    if (from == to) return 1;  // Its word is selected first.
-    const std::string text = range(from, to);
-    send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE | (words_only() ? SCFIND_WHOLEWORD : 0));
-    size_t count = 0;
-    for (sptr_t pos = 0, length = send(SCI_GETLENGTH); pos < length; ++count) {
-        send(SCI_SETTARGETRANGE, pos, length);
-        if (send(SCI_SEARCHINTARGET, text.size(), text.c_str()) < 0) break;
-        pos = send(SCI_GETTARGETEND);
+    if (from == to) {
+        send(SCI_MULTIPLESELECTADDEACH);  // Takes the word.
+    } else {
+        // Scintilla scrolls to each and looks through all others for it. Here they
+        // are added in order, and the text stays where it is.
+        const Spans all = places_of_matches();
+        sptr_t chosen = 0;
+        for (size_t i = 0; i < all.size(); ++i) {
+            send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(all[i].first), all[i].second);
+            if (std::min(all[i].first, all[i].second) == from && std::max(all[i].first, all[i].second) == to) chosen = static_cast<sptr_t>(i);
+        }
+        send(SCI_SETMAINSELECTION, chosen);
     }
-    return count;
+    word_mode = words;
+    word_spans = spans();
+}
+
+size_t Editor::matches_of_selection() const {
+    const sptr_t main = send(SCI_GETMAINSELECTION);
+    if (send(SCI_GETSELECTIONNSTART, main) == send(SCI_GETSELECTIONNEND, main)) return 1;  // Its word is selected first.
+    return places_of_matches().size();
 }
 
 size_t Editor::lines_selected() {

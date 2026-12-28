@@ -402,7 +402,7 @@ bool Window::confirm_close(const BufferPtr &b) {
     return false;
 }
 
-void Window::save(const BufferPtr &b, bool as) {
+void Window::save(const BufferPtr &b, bool as, std::optional<Buffer::Format> format) {
     auto abandon = [&] {
         for (auto &fn : std::exchange(b->after_save, {})) fn(false);
     };
@@ -427,15 +427,20 @@ void Window::save(const BufferPtr &b, bool as) {
             return;
         }
         // The text of this moment, and not what is typed before its turn comes.
+        // An encoding that was asked for meanwhile stays.
+        if (!format && b->queued) format = b->queued->format;
         // Without a change since then the running save writes it already.
-        if (b->revision == b->saving_revision) {
+        if (b->revision == b->saving_revision && (!format || *format == b->saving_format)) {
             b->queued.reset();
             return;
         }
-        if (b->queued && b->queued->revision == b->revision) return;
+        if (b->queued && b->queued->revision == b->revision) {
+            b->queued->format = format;
+            return;
+        }
         try {
             with_doc(b.get(), [&](Editor &e) {
-                b->queued = Buffer::Saved{e.text(), b->revision, static_cast<int>(e.send(SCI_GETUNDOCURRENT))};
+                b->queued = Buffer::Saved{e.text(), b->revision, static_cast<int>(e.send(SCI_GETUNDOCURRENT)), format};
                 put_save_point(b.get(), e);
             });
         } catch (const std::bad_alloc &) {
@@ -461,6 +466,7 @@ void Window::save(const BufferPtr &b, bool as) {
         give_up(b.get());
         return abandon();
     }
+    b->saving_format = format.value_or(b->format());
     // Format on save goes through Ruff first, for Python files it tracks.
     if (formats_on_save(b.get(), target)) {
         if (target == b->path) python_track_now(b.get());  // Saved before its turn.
@@ -476,7 +482,7 @@ void Window::save(const BufferPtr &b, bool as) {
 struct Window::SaveRun {
     BufferPtr b;
     SaveJob job;
-    std::string charset;  // Asked for.
+    Buffer::Format format;  // Asked for.
     std::shared_ptr<const std::string> kept;  // For the local history.
     int first_kept = 0;  // Why the text before the first save could not be kept, as errno.
 };
@@ -507,7 +513,7 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, Buf
                 job->bytes = e.text();
             });
         }
-        if (b->bom) job->bytes.insert(0, "\xef\xbb\xbf");
+        if (b->saving_format.bom) job->bytes.insert(0, "\xef\xbb\xbf");
         // A copy for the local history, before the text takes the file's encoding.
         // The settings are not kept: they may hold a token.
         if (keeps_history(b.get()) && target != settings_path() && job->bytes.size() <= history::Limits{}.file_bytes)
@@ -517,7 +523,8 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, Buf
         job->error = "There is not enough memory to save it.";  // Told below, like any failure.
     }
     job->target = target;
-    job->charset = run->charset = b->charset;
+    run->format = b->saving_format;
+    job->charset = run->format.charset;
     job->expected = target == b->path ? b->disk : Stamp{};
     job->overwrite = overwrite;
     run_save(run);
@@ -548,7 +555,7 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
     const BufferPtr b = run->b;
     SaveJob *job = &run->job;
     const fs::path target = job->target;
-    const std::string &charset = run->charset;
+    const std::string &charset = run->format.charset;
     // After a question: the same text, whatever was typed before it came up.
     auto again = [&](bool links) {
         with_doc(b.get(), [&](Editor &e) {
@@ -578,8 +585,9 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         b->label.clear();
         b->disk = job->result;
         b->conflict = false;
+        b->charset = job->charset;
+        b->bom = run->format.bom;
         if (job->charset != charset) {
-            if (b->charset == charset) b->charset.clear();
             job->warning += (job->warning.empty() ? "" : " · ") + charset_label(charset, false) +
                             " lacks some of its characters, so it was saved as UTF-8";
         }
@@ -790,7 +798,7 @@ void Window::next_wish() {
 void Window::save_queued(const BufferPtr &b) {
     auto from = std::move(*b->queued);
     b->queued.reset();
-    if (b->revision == from.revision || b->path.empty()) return save(b);
+    if (b->revision == from.revision || b->path.empty()) return save(b, false, from.format);
     if (b->path == settings_path() && !settings_accepted(b)) {
         std::erase_if(wishes, [&](const Wish &w) { return w.of.lock() == b; });
         give_up(b.get());
@@ -798,6 +806,7 @@ void Window::save_queued(const BufferPtr &b) {
         return;
     }
     if (formats_on_save(b.get(), b->path)) b->save_note = "not formatted: you typed on, and the newer text is not saved";
+    b->saving_format = from.format.value_or(b->format());
     start_save(b, b->path, false, &from);
 }
 
@@ -963,7 +972,7 @@ void Window::request_quit(bool signal) {
                     for (auto &b : dirty)
                         if (b != dirty.front() && !b->path.empty())
                             with_doc(b.get(), [&](Editor &e) {
-                                b->agreed = Buffer::Saved{e.text(), b->revision, static_cast<int>(e.send(SCI_GETUNDOCURRENT))};
+                                b->agreed = Buffer::Saved{e.text(), b->revision, static_cast<int>(e.send(SCI_GETUNDOCURRENT)), {}};
                                 e.send(SCI_BEGINUNDOACTION);  // Undo stops here, though one types on without a pause.
                                 e.send(SCI_ENDUNDOACTION);
                             });
