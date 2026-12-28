@@ -879,3 +879,24 @@ After that the marks of changed lines were made to last through saves in files t
 The final build is `9d7564cdf48f`. Of the 28 suites 27 passed at the first try. `projects` could not open its private X server, before STC was started, and passed three times afterwards. The Wayland tests, the unit checks and 39 tests with AddressSanitizer passed at the first try, without a report.
 
 Speed against 0.9.0 `aa1897124bbb`, in alternating runs. The first frame came 1.1 ms earlier in the median of 20 pairs. In 60 more starts of each the median was 137.5 ms against 138.1. Typing had 95th percentiles of 18.1 and 18.0 ms in Python against 18.0 and 18.0, and of 17.8 and 17.8 ms in LaTeX against 17.8 and 17.9. Switching tabs had medians of 15.0 and 14.4 ms against 15.2 and 14.8. No slowdown was found.
+
+## 0.9.2 Many carets, and a fourth outside review
+
+A key at each of n carets cost n² steps. A sampling profiler loaded into STC showed where: Scintilla moved every selection at every change, and its accessibility layer compared all of them as often. Seconds for one key through the edited frame, in plain text:
+
+| Carets | 0.9.1, first key | 0.9.1, next keys | 0.9.2, first key | 0.9.2, next keys |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.07 | 0.03–0.05 | 0.05 | 0.02–0.03 |
+| 5,000 | 0.39 | 0.19–0.20 | 0.07 | 0.04 |
+| 20,000 | 5.12 | 2.3–3.0 | 0.26–0.28 | 0.11–0.15 |
+| 50,000 | not measured | not measured | 0.63 | 0.34–0.36 |
+
+Making 20,000 selections takes 0.29 s against 1.5 s. The new way agreed with the plain loop in 8.4 million random moves; `tests/selections.cpp` repeats a part of them.
+
+The review found six faults, all reproduced on 0.9.1 `9d7564cdf48f`. Quit could open two choosers for one text, also with two new texts and no named file. Cancel at a delayed question still quit, which was new in 0.9.1. Save As and Revert were dropped during some saves. Revert Change could bring back what another program wrote. A jump from the PDF could use half a line. `one_at_a_time` in `tests/safety.py`, `as_opened` in `tests/changes.py` and `latex_scenario` in `tests/latex.py` fail with 0.9.1 and pass now.
+
+The opened texts that 0.9.1 keeps for the change marks are compressed now. Six files of 8 MiB, one letter typed and saved in each, took 175 MiB after the first saves and 183 after the second, against 249 and 283. The first key in a file of 9.5 MiB takes about 17 ms against 12.
+
+The build is `7a3dac0aa2c3`. Of the 28 suites 27 passed at the first try. `latex` allows 20 ms at the 95th percentile of typing during a build and took 20.1 with four suites at once; alone it passed three times with 16.7 to 18.6. The Wayland tests, the unit checks and 41 tests with AddressSanitizer passed, without a report.
+
+Speed against 0.9.1, in alternating runs. In 100 pairs of starts the first frame differed by -0.9, -0.1 and +0.7 ms in the median of 20, 40 and 40 pairs. In 60 more starts of each the median was 138.6 ms against 137.6. Typing had 95th percentiles of 18.1 and 18.0 ms in Python against 18.0 and 18.0, and of 17.9 and 17.9 ms in LaTeX against 17.8 and 17.8. Switching tabs had medians of 14.7 and 15.1 ms against 14.7 and 15.1. No slowdown was found.

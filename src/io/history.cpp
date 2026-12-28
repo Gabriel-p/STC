@@ -1,4 +1,5 @@
 #include "io/history.hpp"
+#include "io/packed.hpp"
 #include "io/encoding.hpp"
 
 #include <fcntl.h>
@@ -21,26 +22,6 @@ fs::path folder_of(const fs::path &root, const fs::path &path) {
     char name[24];
     std::snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(fnv1a(path.string())));
     return root / name;
-}
-
-// Compresses or expands. More than `most` bytes count as damage.
-bool convert(GConverter *with, std::string_view in, std::string &out, size_t most) {
-    out.clear();
-    std::string part(64 << 10, '\0');
-    for (bool done = false; !done;) {
-        gsize read = 0, wrote = 0;
-        GError *error = nullptr;
-        const GConverterResult r = g_converter_convert(with, in.data(), in.size(), part.data(), part.size(), G_CONVERTER_INPUT_AT_END, &read, &wrote, &error);
-        if (r == G_CONVERTER_ERROR) {
-            g_clear_error(&error);
-            return false;
-        }
-        in.remove_prefix(read);
-        out.append(part, 0, wrote);
-        if (out.size() > most) return false;
-        done = r == G_CONVERTER_FINISHED;
-    }
-    return true;
 }
 
 bool write_new(const fs::path &target, std::string_view bytes) {

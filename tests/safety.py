@@ -593,6 +593,166 @@ def closing_in_save(v, home):
     print("closing_in_save: the save, then Save As, then Close Tab or Quit")
 
 
+def one_at_a_time(v, home):
+    """What Quit, Close Tab and Revert wait for comes one after the other, and Cancel ends it."""
+    configure(home, "hot_exit=false\n")
+    task, first, second = home / "task.txt", home / "first.txt", home / "second.txt"
+
+    def count(app, what):
+        return len(re.findall("^" + re.escape(what), app.text(), re.M))
+
+    def name(app, path, choosers):
+        """Gives a name in the only chooser there is."""
+        app.wait("dialog file", count=choosers)
+        sleep(1)
+        assert count(app, "dialog file") == choosers and count(app, "dialog Save changes") == 1, app.text()[-1500:]
+        assert sum("Save As" in t for t in titles(v)) == 1, titles(v)
+        if path is None:
+            v.key("Escape")
+            return
+        v.key(CTRL, "a")
+        type_text(v, str(path))
+        sleep(0.2)
+        v.key("Return")
+
+    # A file with a name and a new text, or two new texts.
+    for named in (True, False):
+        for cancelled in (False, True):
+            task.write_text("one\n")
+            for p in (first, second):
+                p.unlink(missing_ok=True)
+            with start(v, home, [task], "task.txt", fresh=True) as app:
+                app.wait("menus filled")
+                if named:
+                    v.key("x")
+                    app.wait("edit us=")
+                else:
+                    v.key(CTRL, "n")
+                    sleep(0.4)
+                    type_text(v, "draft a")
+                v.key(CTRL, "n")
+                sleep(0.4)
+                type_text(v, "draft b")
+                v.key(CTRL, "q")
+                app.wait("dialog Save changes to 2 files")
+                sleep(0.4)
+                v.key(ALT, "s")
+                if not named:
+                    name(app, first, 1)
+                name(app, None if cancelled else second, 1 if named else 2)
+                if not cancelled:
+                    assert app.process.wait(timeout=10) == 0
+                    assert second.read_text() == "draft b"
+                else:
+                    sleep(1)
+                    # And a save later on does not go on with it.
+                    v.key(CTRL, "Page_Up")
+                    sleep(0.3)
+                    v.key("z")
+                    if named or count(app, "saved bytes") > 0:
+                        app.save()
+                    sleep(1)
+                    assert app.process.poll() is None and not second.exists()
+                    assert count(app, "dialog Save changes") == 1
+                assert first.read_text() == "draft a" if not named and not cancelled else True
+                assert task.read_text().endswith("one\n") and ("x" in task.read_text()) == named
+
+    python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", sort_imports_on_save="false", format_timeout_ms="6000")
+    v.env["FAKE_LSP_DELAY_MS"] = "2200"
+    path, other, copy = home / "steps.py", home / "other.txt", home / "copy.py"
+    asks = "dialog Save changes to “steps.py” before closing?"
+
+    def fresh():
+        path.write_text("v = 1\n")
+        other.write_text("o\n")
+        copy.unlink(missing_ok=True)
+        return start(v, home, [other, path], "steps.py", fresh=True)
+
+    def begin(app, more=""):
+        v.key("x")
+        app.wait("edit us=")
+        v.key(CTRL, "s")
+        app.wait("save waits for Ruff")
+        if more:
+            v.key(more)
+            sleep(0.05)
+
+    # Save in the question of Close Tab, and Save As while that runs.
+    for copied in (True, False):
+        with fresh() as app:
+            v.key("x")
+            app.wait("edit us=")
+            v.key(CTRL, "w")
+            app.wait(asks)
+            sleep(0.3)
+            v.key(ALT, "s")
+            app.wait("save waits for Ruff")
+            v.key(CTRL, SHIFT, "s")
+            app.wait("message Save As opens once steps.py is saved.")
+            app.wait("dialog file", 10)
+            sleep(0.6)
+            assert path.read_text() == "xv = 1\n"
+            if copied:
+                v.key(CTRL, "a")
+                type_text(v, str(copy))
+                sleep(0.2)
+                v.key("Return")
+                wait_for(lambda: copy.exists() and copy.read_text() == "xv = 1\n", "no copy", 10)
+                wait_for(lambda: any("other.txt" in t for t in titles(v)), lambda: str(titles(v)), 10)
+            else:
+                v.key("Escape")
+                app.wait("message Save As was cancelled, so steps.py stays open.")
+                sleep(0.5)
+                assert any("steps.py" in t for t in titles(v)), titles(v)
+    # Cancel at the question of Close Tab that came after the save, with Quit behind it.
+    with fresh() as app:
+        begin(app, "y")
+        v.key(CTRL, "w")
+        v.key(CTRL, "q")
+        app.wait(asks, 10)
+        sleep(0.4)
+        v.key("Escape")
+        sleep(1)
+        assert app.process.poll() is None and dirty(v, "steps.py")
+        app.save()
+        sleep(1)
+        assert app.process.poll() is None and path.read_text() == "xyv = 1\n"
+    # Revert asks when the save has ended, and does what was answered.
+    for answer, screen in (("d", "xv = 1\n"), ("c", "xyv = 1\n")):
+        with fresh() as app:
+            begin(app, "y")
+            command(v, "file revert to disk")
+            app.wait("message steps.py can be reverted once it is saved.")
+            assert "dialog Discard" not in app.text()
+            app.wait("dialog Discard unsaved changes to “steps.py”?", 10)
+            sleep(0.3)
+            assert path.read_text() == "xv = 1\n"
+            v.key(ALT, answer) if answer == "d" else v.key("Escape")
+            sleep(0.6)
+            assert app.clipboard().decode() == screen and dirty(v, "steps.py") == (answer != "d")
+    # Also when that save failed. The question about it waits for the dialog that is open.
+    with fresh() as app:
+        begin(app, "y")
+        path.write_text("another\n")
+        command(v, "file revert to disk")
+        app.wait("message steps.py can be reverted once it is saved.")
+        v.key(CTRL, "o")
+        app.wait("dialog file")
+        sleep(3)
+        assert "dialog “steps.py” changed" not in app.text(), "two dialogs at once"
+        v.key("Escape")
+        app.wait("dialog “steps.py” changed on disk")
+        sleep(0.3)
+        v.key("Escape")
+        app.wait("dialog Discard unsaved changes")
+        sleep(0.3)
+        v.key(ALT, "d")
+        sleep(0.6)
+        assert app.clipboard().decode() == "another\n" and not dirty(v, "steps.py")
+    v.env.pop("FAKE_LSP_DELAY_MS")
+    print("one_at_a_time: one dialog at a time, in order, until the end or Cancel")
+
+
 def asked_in_save(v, home):
     """What is typed before STC asks about a file that changed is not part of the save."""
     configure(home)
@@ -744,7 +904,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, asked_in_save, marked, long_names, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, asked_in_save, marked, long_names, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

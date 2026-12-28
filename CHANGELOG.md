@@ -2,6 +2,16 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.2-alpha · 27 December 2026
+
+- Typing, deleting, pasting and undoing at thousands of carets is much faster. A key at 20,000 carets took up to 5 s and takes about a quarter of a second or less. Selecting that many places is about five times as fast. STC asks first above 20,000 places, where it was 5,000.
+- Fixed: Quit with "Save" could show two "Save As" windows for the same new text, and left one behind. What Quit, Close Tab, "Save As…" and "Revert to Disk Version" wait for is now done one step at a time, with one dialog at a time, and Cancel ends all of it.
+- Fixed: Cancel in the question of a tab that closes after a save still quit STC when Quit had been asked for too.
+- "Save As…" is no longer lost while a tab is saved because you closed it with "Save".
+- "File: Revert to Disk Version" during a save asks once that save has ended. It asked at once and then kept the text without a word.
+- Fixed: in files that git does not know, Revert Change and the marks of changed lines could take what another program wrote for the text that you had opened. That text is now kept from your first change on, and compressed, so that the marks of large files need much less memory.
+- A jump from the PDF that arrives in parts goes to the right line.
+
 ## 0.9.1-alpha · 27 December 2026
 
 - Fixed: Ctrl+S during a save, as of a large file or while Ruff formats, could also save what you typed after it. Each save now writes the text as it was when you asked for it, and newer text stays unsaved. Several of them during one save become one, with the text of the last. The same goes for the text that replaces a file after a question, as when it changed on the disk.

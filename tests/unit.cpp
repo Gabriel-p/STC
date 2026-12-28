@@ -10,6 +10,7 @@
 #include "io/disk.hpp"
 #include "io/encoding.hpp"
 #include "io/journal.hpp"
+#include "io/packed.hpp"
 #include "project/fuzzy.hpp"
 #include "project/git.hpp"
 #include "project/ignore.hpp"
@@ -3125,11 +3126,33 @@ void test_remember(const fs::path &dir) {
     CHECK(again.size() == 5000 && again.suggest("command ", "/a") == "command 10000");
 }
 
+void test_selections();  // selections.cpp
+
+static void test_packed() {
+    std::string text, noise;
+    unsigned x = 7;
+    for (int i = 0; i < 40000; ++i) text += "line " + std::to_string(i) + " ñ\n";
+    for (int i = 0; i < 200000; ++i) noise += static_cast<char>((x = x * 1103515245 + 12345) >> 16);
+    const Packed kept{text}, small = Packed::smaller(kept);
+    CHECK(small.packed && small.size == text.size() && small.bytes.size() < text.size() / 3);
+    CHECK(small.text() == text && kept.text() == text);
+    CHECK(Packed::smaller(small).text() == text);
+    for (const std::string &other : {std::string(), std::string("short\n"), noise}) {  // Not worth it.
+        const Packed same = Packed::smaller(Packed{other});
+        CHECK(!same.packed && same.text() == other);
+    }
+    Packed broken = small;
+    broken.bytes.resize(broken.bytes.size() / 2);
+    CHECK(!broken.text());
+}
+
 int main() {
     char *made = g_dir_make_tmp("stc-unit-XXXXXX", nullptr);
     if (!made) return 2;
     const fs::path dir = made;
     g_free(made);
+    test_selections();
+    test_packed();
     test_csv();
     test_settings();
     test_server_settings();

@@ -565,14 +565,14 @@ void Window::replace_all() {
 // So many carets make every key slow, which nobody expects who only wanted to
 // change a word.
 bool Window::many_places(size_t places) {
-    constexpr size_t kMany = 5000, kTooMany = 50000;
+    constexpr size_t kMany = 20000, kTooMany = 50000;
     const std::string instead = "Replace All (" + keymap.label("replace") + ") changes all matches of a text at once.";
     if (places <= kMany) return true;
-    if (places > kTooMany) {  // STC would not answer for minutes, or hours.
+    if (places > kTooMany) {
         ask(grouped(places) + " places are too many to edit at once", "STC takes up to " + grouped(kTooMany) + ". " + instead, {{"_OK", 0}}, 0);
         return false;
     }
-    return ask("Edit in " + grouped(places) + " places at once?", "With so many carets each key can take a second or more. " + instead,
+    return ask("Edit in " + grouped(places) + " places at once?", "With so many carets each key takes longer. " + instead,
                {{"_Cancel", 0}, {"_Edit Anyway", 1}}, 0) == 1;
 }
 

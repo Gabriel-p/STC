@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from editor import APP, CTRL, desktop, selected, sleep, wait_for
+from editor import clock, APP, CTRL, desktop, selected, sleep, wait_for
 from project import command, latencies, p95
 from projects import focus
 from python import FAKE, python_settings
@@ -1072,10 +1072,10 @@ def counted(v, home):
 
 
 def many_carets(v, home):
-    """Thousands of carets make each key slow, so STC asks first."""
+    """STC asks before it makes more than 20,000 carets, and a key at so many is not slow."""
     configure(home)
     file = home / "many.txt"
-    file.write_text("a b c d\n" * 6000)
+    file.write_text("a b c d\n" * 21000)
     with start(v, home, [file], "many.txt", fresh=True) as app:
         app.wait("menus filled")
         v.key(CTRL, "f")
@@ -1083,12 +1083,12 @@ def many_carets(v, home):
         type_text(v, "a")
         app.wait("find 1 of ")  # On a slow computer not all are counted.
         v.key(ALT, "Return")
-        app.wait("dialog Edit in 6,000 places at once?")
+        app.wait("dialog Edit in 21,000 places at once?")
         sleep(0.2)
         v.key("Escape")
         app.wait("answer 0")
         sleep(0.2)
-        assert "message 6000 selections" not in app.text()
+        assert "message 21000 selections" not in app.text()
         v.key("Escape")
         # Alt+F3, whose first press takes the word, and Split into Lines ask
         # too, and go on when told to.
@@ -1096,21 +1096,32 @@ def many_carets(v, home):
         v.key(ALT, "F3")
         sleep(0.2)
         v.key(ALT, "F3")
-        app.wait("dialog Edit in 6,000 places at once?", count=2)
+        app.wait("dialog Edit in 21,000 places at once?", count=2)
         sleep(0.2)
         v.key("Escape")
         app.wait("answer 0", count=2)
         sleep(0.2)
         v.key(CTRL, "a")
         v.key(CTRL, SHIFT, "l")
-        app.wait("dialog Edit in 6,000 places at once?", count=3)
+        app.wait("dialog Edit in 21,000 places at once?", count=3)
         sleep(0.2)
         v.key(ALT, "e")
         sleep(1.5)
-        v.key("x")
-        sleep(3)
+        def key(*keys):
+            before = app.text().count("edit us=")
+            begin = clock()
+            v.key(*keys)
+            wait_for(lambda: app.text().count("edit us=") > before, "no edit", 30)
+            return clock() - begin
+
+        taken = [key("x"), key("y"), key("BackSpace")]
+        assert max(taken) < (12 if "asan" in str(APP) else 2), taken  # It was 2 to 5 s.
         app.save()
-        assert file.read_text().count("x") == 6000, file.read_text().count("x")
+        assert file.read_text() == "x\n" * 21000, file.read_text()[-40:]
+        for _ in range(4):
+            v.key(CTRL, "z")
+        app.save()
+        assert file.read_text() == "a b c d\n" * 21000, file.read_text()[-40:]
     print("many_carets: STC asks before it makes thousands")
 
 

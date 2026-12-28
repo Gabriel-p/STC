@@ -331,6 +331,46 @@ def as_opened(v, home):
         type_text(v, "z")
         app.save()
         becomes(app, "opened added=0 modified=1 removed=0")
+        # What another program writes while the text has changes is not what was opened.
+        for how in ("overwrite", "cancel", "unsaved", "delete"):
+            v.key(CTRL, "w")
+            sleep(0.3)
+            f.write_text(OLD)
+            sp.run([app.process.args[0], f], env=v.env, cwd=home, timeout=10, check=True)
+            becomes(app, "disk added=0 modified=0 removed=0")
+            v.key("x")
+            wait_for(lambda: last(app).endswith(" added=0 modified=1 removed=0"), lambda: last(app))
+            f.unlink()
+            if how != "delete":
+                f.write_text(OLD.replace("one", "other"))
+            asked = app.text().count("dialog “plain.txt” changed on disk")
+            if how in ("overwrite", "cancel"):
+                v.key(CTRL, "s")
+                app.wait("dialog “plain.txt” changed on disk", count=asked + 1)
+                sleep(0.3)
+                v.key(*((ALT, "o") if how == "overwrite" else ("Escape",)))
+                sleep(0.6)
+            elif how == "delete":
+                app.save()
+            if how in ("overwrite", "delete"):
+                becomes(app, "opened added=0 modified=1 removed=0")
+                assert f.read_text() == "x" + OLD
+            done = app.text().count("message The change was undone")
+            command(v, "changes revert")
+            app.wait("message The change was undone", count=done + 1)
+            assert app.clipboard().decode() == OLD, how
+            app.save() if how in ("overwrite", "delete") else None
+            if how not in ("overwrite", "delete"):
+                command(v, "file revert")  # Asks nothing where Undo-like steps left no change.
+                sleep(0.5)
+                if "dialog Discard" in app.text().split("message The change was undone")[-1]:
+                    v.key(ALT, "d")
+                    sleep(0.5)
+        v.key(CTRL, "w")
+        sleep(0.3)
+        f.write_text("z" + OLD)
+        sp.run([app.process.args[0], f], env=v.env, cwd=home, timeout=10, check=True)
+        becomes(app, "disk added=0 modified=0 removed=0")
         # Closed and opened again.
         v.key(CTRL, "w")
         sleep(0.3)

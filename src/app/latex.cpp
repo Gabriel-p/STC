@@ -6,12 +6,14 @@
 #include "editor/highlight.hpp"
 
 #include <SciLexer.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
+#include <csignal>
 #include <cstring>
 #include <fstream>
 
@@ -22,6 +24,18 @@ constexpr int kBuildServer = 2;       // Diagnostic::server for build problems.
 constexpr size_t kOutputLimit = 8 << 20;
 constexpr size_t kReadLimit = 16 << 20;
 constexpr gint64 kStatusDelayMs = 200;   // After the first frame.
+
+// Whether no program has the file open to write to it. The system grants a lease
+// for reading only then. False also where it does not tell.
+bool no_writer(const fs::path &p) {
+    const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    ::fcntl(fd, F_SETSIG, SIGURG);  // One that opens it now would send SIGIO, which ends a program.
+    const bool alone = ::fcntl(fd, F_SETLEASE, F_RDLCK) == 0;
+    if (alone) ::fcntl(fd, F_SETLEASE, F_UNLCK);
+    ::close(fd);
+    return alone;
+}
 
 std::optional<std::string> read_disk(const fs::path &p) {
     struct stat st {};
@@ -1568,17 +1582,17 @@ void Window::inverse_requests() {
     const fs::path taken = path.string() + ".reading-" + std::to_string(getpid()) + "-" + std::to_string(inverse_count++);
     std::error_code ec;
     fs::rename(path, taken, ec);
-    if (!ec) inverse_reads.push_back({taken, {}, 0});
+    if (!ec) inverse_reads.push_back({taken, 0});
     // The viewer may have opened the file and not written yet: its text comes
     // into the file that was taken, so that one stays until a line is complete,
-    // or nothing more was added to it, or for two seconds.
+    // or its writer has closed it, or for two seconds.
     std::vector<std::string> complete;
     std::erase_if(inverse_reads, [&](InverseRead &read) {
+        const bool written = no_writer(read.file);  // Before it is read: then nothing more can come.
         auto text = read_disk(read.file);
-        const bool whole = !text || text->ends_with('\n') || (!text->empty() && *text == read.seen) || ++read.looks > 50;
+        const bool whole = !text || text->ends_with('\n') || written || ++read.looks > 50;
         if (whole) fs::remove(read.file, ec);
         if (whole && text) complete.push_back(std::move(*text));
-        else if (text) read.seen = std::move(*text);
         return whole;
     });
     if (!inverse_reads.empty() && !inverse_timer) wait_for_inverse();

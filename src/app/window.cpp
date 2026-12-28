@@ -281,6 +281,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     g_signal_connect(util.widget, SCINTILLA_NOTIFY, callback([](GtkWidget *, gint, SCNotification *n, Window *w) {
         if (w->util_buffer && n->nmhdr.code == SCN_MODIFIED &&
             (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT))) {
+            w->keep_opened(w->util_buffer, w->util, n);
             ++w->util_buffer->revision;
             w->note_step(w->util_buffer, w->util, n->modificationType);
             w->schedule_spell(400);
@@ -616,7 +617,7 @@ void Window::stop_timers() {
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
-                          &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer, &after_saving_timer})
+                          &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer, &wish_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
         if (g->map)
@@ -1412,8 +1413,8 @@ bool Window::close_tab(Group &g, int index) {
         for (auto &t : other->tabs) views += t.buf == b;
     // First what was asked for before: the tab would take the text with it, and
     // whether the save works decides if there is anything to ask.
-    if (views == 1 && (b->saving || b->queued_as)) {
-        b->close_after = true;
+    if (views == 1 && (b->saving || wished(Wish::SaveAs, b.get()))) {
+        wish(Wish::Close, b);
         message(b->name() + " closes once it is saved.");
         return true;
     }
@@ -1423,7 +1424,7 @@ bool Window::close_tab(Group &g, int index) {
             message("Review the recovered text in " + b->name() + " before closing it.");
             return false;
         }
-        if (!confirm_close(b)) return false;
+        if (!confirm_close(b)) return wished(Wish::Close, b.get());  // With what is being saved, or not at all.
     }
     if (views == 1 && !b->path.empty() && b->label.empty()) {
         std::erase(closed_files, b->path);
@@ -1719,6 +1720,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (hover_card) hide_hover();
             Buffer *b = g.shown;
             if (!b || group_showing(b) != &g) break;  // Record each change once.
+            keep_opened(b, view.edit, n);
             ++b->revision;
             ++revision;
             note_step(b, view.edit, n->modificationType);

@@ -1,0 +1,575 @@
+--- a/gtk/ScintillaGTKAccessible.cxx	2026-12-24 14:50:54.516425339 -0300
++++ b/gtk/ScintillaGTKAccessible.cxx	2026-12-27 20:02:34.461524713 -0300
+@@ -834,7 +834,7 @@
+ 
+ // Callbacks
+ 
+-void ScintillaGTKAccessible::UpdateCursor() {
++void ScintillaGTKAccessible::UpdateCursor(bool edited) {
+ 	Sci::Position pos = sci->WndProc(Message::GetCurrentPos, 0, 0);
+ 	if (old_pos != pos) {
+ 		int charPosition = CharacterOffsetFromByteOffset(pos);
+@@ -843,6 +843,13 @@
+ 	}
+ 
+ 	size_t n_selections = sci->sel.Count();
++	// STC patch: an edit at each of many selections compared all of them each
++	// time. Once is enough, before the window is drawn.
++	if (edited && n_selections >= 64) {
++		sels_waiting = true;
++		return;
++	}
++	sels_waiting = false;
+ 	size_t prev_n_selections = old_sels.size();
+ 	bool selection_changed = n_selections != prev_n_selections;
+ 
+@@ -919,7 +926,7 @@
+ 				int startChar = CharacterOffsetFromByteOffset(nt->position);
+ 				int lengthChar = CharacterCount(sci->pdoc, nt->position, nt->position + nt->length);
+ 				g_signal_emit_by_name(accessible, "text-changed::insert", startChar, lengthChar);
+-				UpdateCursor();
++				UpdateCursor(true);
+ 			}
+ 			if (FlagSet(nt->modificationType, ModificationFlags::BeforeDelete)) {
+ 				int startChar = CharacterOffsetFromByteOffset(nt->position);
+@@ -927,14 +934,14 @@
+ 				g_signal_emit_by_name(accessible, "text-changed::delete", startChar, lengthChar);
+ 			}
+ 			if (FlagSet(nt->modificationType, ModificationFlags::DeleteText)) {
+-				UpdateCursor();
++				UpdateCursor(true);
+ 			}
+ 			if (FlagSet(nt->modificationType, ModificationFlags::ChangeStyle)) {
+ 				g_signal_emit_by_name(accessible, "text-attributes-changed");
+ 			}
+ 		} break;
+ 		case Notification::UpdateUI: {
+-			if (FlagSet(nt->updated, Update::Selection)) {
++			if (FlagSet(nt->updated, Update::Selection) || sels_waiting) {
+ 				UpdateCursor();
+ 			}
+ 		} break;
+--- a/gtk/ScintillaGTKAccessible.h	2026-09-27 19:55:56.000000000 -0300
++++ b/gtk/ScintillaGTKAccessible.h	2026-12-27 20:02:13.840990435 -0300
+@@ -21,9 +21,10 @@
+ 	// local state for comparing
+ 	Sci::Position old_pos;
+ 	std::vector<SelectionRange> old_sels;
++	bool sels_waiting = false;	// STC patch: to be compared after the edit.
+ 
+ 	bool Enabled() const;
+-	void UpdateCursor();
++	void UpdateCursor(bool edited = false);
+ 	void Notify(GtkWidget *widget, gint code, Scintilla::NotificationData *nt);
+ 	static void SciNotify(GtkWidget *widget, gint code, Scintilla::NotificationData *nt, gpointer data) {
+ 		try {
+--- a/src/Editor.cxx	2026-12-24 14:50:54.526085489 -0300
++++ b/src/Editor.cxx	2026-12-27 20:02:13.838922634 -0300
+@@ -2110,19 +2110,24 @@
+ 	{
+ 		UndoGroup ug(pdoc, (sel.Count() > 1) || !sel.Empty() || inOverstrike);
+ 
+-		// Vector elements point into selection in order to change selection.
+-		std::vector<SelectionRange *> selPtrs;
+-		for (size_t r = 0; r < sel.Count(); r++) {
+-			selPtrs.push_back(&sel.Range(r));
++		// STC patch: indices in place of pointers, as each range is brought up to
++		// date only when it is asked for.
++		std::vector<size_t> order(sel.Count());
++		for (size_t r = 0; r < order.size(); r++) {
++			order[r] = r;
+ 		}
+ 		// Order selections by position in document.
+-		std::ranges::sort(selPtrs,
+-			[](const SelectionRange *a, const SelectionRange *b) noexcept {return *a < *b;});
++		const std::vector<SelectionRange> before = sel.RangesCopy();
++		std::ranges::sort(order,
++			[&before](size_t a, size_t b) noexcept {return before[a] < before[b];});
+ 
+ 		// Loop in reverse to avoid disturbing positions of selections yet to be processed.
+-		for (std::vector<SelectionRange *>::reverse_iterator rit = selPtrs.rbegin();
+-			rit != selPtrs.rend(); ++rit) {
+-			SelectionRange *currentSel = *rit;
++		for (std::vector<size_t>::reverse_iterator rit = order.rbegin();
++			rit != order.rend(); ++rit) {
++			const size_t current = *rit;
++			if (current >= sel.Count())
++				continue;
++			SelectionRange *currentSel = &sel.Range(current);
+ 			if (!RangeContainsProtected(*currentSel)) {
+ 				if (!currentSel->Empty()) {
+ 					ClearSelectionRange(*currentSel);
+@@ -2135,8 +2140,9 @@
+ 						}
+ 					}
+ 				}
+-				const SelectionPosition selInsert = RealizeVirtualSpace(currentSel->Start());
++				const SelectionPosition selInsert = RealizeVirtualSpace(sel.Range(current).Start());
+ 				const Sci::Position lengthInserted = pdoc->InsertString(selInsert.Position(), sv);
++				currentSel = &sel.Range(current);
+ 				if (lengthInserted > 0) {
+ 					*currentSel = SelectionRange(selInsert.Position() + lengthInserted);
+ 				}
+--- a/src/Selection.cxx	2026-12-03 19:49:22.000000000 -0300
++++ b/src/Selection.cxx	2026-12-27 20:12:14.109480481 -0300
+@@ -324,11 +324,11 @@
+ }
+ 
+ Sci::Position Selection::MainCaret() const noexcept {
+-	return ranges[mainRange].caret.Position();
++	return ranges[mainRange].caret.Position() + (lag.on ? Moved(lag.rank[mainRange]) : 0);
+ }
+ 
+ Sci::Position Selection::MainAnchor() const noexcept {
+-	return ranges[mainRange].anchor.Position();
++	return ranges[mainRange].anchor.Position() + (lag.on ? Moved(lag.rank[mainRange]) : 0);
+ }
+ 
+ SelectionRange &Selection::Rectangular() noexcept {
+@@ -340,6 +340,7 @@
+ }
+ 
+ SelectionSegment Selection::Limits() const noexcept {
++	Settle();
+ 	PLATFORM_ASSERT(!ranges.empty());
+ 	SelectionSegment sr = ranges[0].AsSegment();
+ 	for (size_t i=1; i<ranges.size(); i++) {
+@@ -350,6 +351,7 @@
+ }
+ 
+ SelectionSegment Selection::LimitsForRectangularElseMain() const noexcept {
++	Settle();
+ 	if (IsRectangular()) {
+ 		return Limits();
+ 	}
+@@ -370,18 +372,22 @@
+ }
+ 
+ SelectionRange &Selection::Range(size_t r) noexcept {
++	Settle(r);
+ 	return ranges[r];
+ }
+ 
+ const SelectionRange &Selection::Range(size_t r) const noexcept {
++	Settle();
+ 	return ranges[r];
+ }
+ 
+ SelectionRange &Selection::RangeMain() noexcept {
++	Settle(mainRange);
+ 	return ranges[mainRange];
+ }
+ 
+ const SelectionRange &Selection::RangeMain() const noexcept {
++	Settle();
+ 	return ranges[mainRange];
+ }
+ 
+@@ -389,6 +395,7 @@
+ 	if (IsRectangular()) {
+ 		return rangeRectangular.Start();
+ 	}
++	Settle();
+ 	return ranges[mainRange].Start();
+ }
+ 
+@@ -401,6 +408,7 @@
+ }
+ 
+ bool Selection::Empty() const noexcept {
++	Settle();
+ 	for (const SelectionRange &range : ranges) {
+ 		if (!range.Empty())
+ 			return false;
+@@ -409,6 +417,7 @@
+ }
+ 
+ SelectionPosition Selection::Last() const noexcept {
++	Settle();
+ 	SelectionPosition lastPosition;
+ 	for (const SelectionRange &range : ranges) {
+ 		if (lastPosition < range.caret)
+@@ -420,6 +429,7 @@
+ }
+ 
+ Sci::Position Selection::Length() const noexcept {
++	Settle();
+ 	Sci::Position len = 0;
+ 	for (const SelectionRange &range : ranges) {
+ 		len += range.Length();
+@@ -427,16 +437,167 @@
+ 	return len;
+ }
+ 
+-void Selection::MovePositions(bool insertion, Sci::Position startChange, Sci::Position length) noexcept {
+-	for (SelectionRange &range : ranges) {
+-		range.MoveForInsertDelete(insertion, startChange, length);
++// STC patch, see Selection.h.
++
++Sci::Position Selection::Moved(size_t k) const noexcept {
++	Sci::Position sum = 0;
++	for (k++; k; k &= k - 1)
++		sum += lag.tree[k];
++	return sum;
++}
++
++// Moves the ranges at k and after it in document order.
++void Selection::MoveFrom(size_t k, Sci::Position delta) noexcept {
++	for (k++; k < lag.tree.size(); k += k & (~k + 1))
++		lag.tree[k] += delta;
++}
++
++Sci::Position Selection::StartOf(size_t k) const noexcept {
++	return ranges[lag.order[k]].Start().Position() + Moved(k);
++}
++
++Sci::Position Selection::EndOf(size_t k) const noexcept {
++	return ranges[lag.order[k]].End().Position() + Moved(k);
++}
++
++// The tree serves ranges that do not overlap. False if it cannot be used.
++bool Selection::StartLag() noexcept {
++	if (lag.wait) {
++		lag.wait--;
++		return false;
++	}
++	const size_t count = ranges.size();
++	try {
++		lag.order.resize(count);
++		lag.rank.resize(count);
++		lag.tree.assign(count + 1, 0);
++	} catch (...) {
++		lag.wait = 1000;
++		return false;
++	}
++	for (size_t i = 0; i < count; i++)
++		lag.order[i] = i;
++	const auto before = [this](size_t a, size_t b) noexcept {
++		const Sci::Position startA = ranges[a].Start().Position();
++		const Sci::Position startB = ranges[b].Start().Position();
++		return (startA != startB) ? startA < startB : ranges[a].End().Position() < ranges[b].End().Position();
++	};
++	if (!std::is_sorted(lag.order.begin(), lag.order.end(), before))
++		std::sort(lag.order.begin(), lag.order.end(), before);
++	for (size_t k = 0; k < count; k++) {
++		if (k && ranges[lag.order[k - 1]].End().Position() > ranges[lag.order[k]].Start().Position()) {
++			lag.wait = 1000;
++			return false;
++		}
++		lag.rank[lag.order[k]] = k;
+ 	}
++	lag.on = true;
++	lag.touches = 0;
++	lag.moves = 0;
++	return true;
++}
++
++// Whether the ranges handed out are still between their neighbours.
++bool Selection::InOrder() const noexcept {
++	for (size_t i = 0; i < lag.touches; i++) {
++		const size_t k = lag.rank[lag.touched[i]];
++		if ((k && EndOf(k - 1) > StartOf(k)) || (k + 1 < ranges.size() && EndOf(k) > StartOf(k + 1)))
++			return false;
++	}
++	return true;
++}
++
++// Brings one range up to date, which may be changed then.
++void Selection::Settle(size_t r) noexcept {
++	ascending = 0;
++	if (!lag.on)
++		return;
++	if (r >= ranges.size() || lag.touches == lag.touched.size()) {
++		SettleAll();	// Somebody goes through them.
++		return;
++	}
++	const size_t k = lag.rank[r];
++	if (const Sci::Position moved = Moved(k)) {
++		ranges[r].caret.Add(moved);
++		ranges[r].anchor.Add(moved);
++		MoveFrom(k, -moved);
++		MoveFrom(k + 1, moved);
++	}
++	if (!lag.touches || lag.touched[lag.touches - 1] != r)
++		lag.touched[lag.touches++] = r;
++}
++
++void Selection::SettleAll() noexcept {
++	if (!lag.on)
++		return;
++	lag.on = false;
++	// The tree becomes the list of its sums, in one pass.
++	for (size_t k = 0; k < ranges.size(); k++) {
++		const Sci::Position moved = lag.tree[k + 1] += lag.tree[(k + 1) & k];
++		ranges[lag.order[k]].caret.Add(moved);
++		ranges[lag.order[k]].anchor.Add(moved);
++	}
++	if (lag.moves < 16)
++		lag.wait = 64;
++}
++
++void Selection::Settle() const noexcept {
++	if (lag.on)
++		const_cast<Selection *>(this)->SettleAll();
++}
++
++void Selection::MovePositions(bool insertion, Sci::Position startChange, Sci::Position length) noexcept {
++	constexpr size_t fewRanges = 64;
++	ascending = 0;
+ 	if (selType == SelTypes::rectangle) {
+ 		rangeRectangular.MoveForInsertDelete(insertion, startChange, length);
+ 	}
++	if (lag.on && !InOrder())
++		SettleAll();
++	if (!lag.on && (ranges.size() < fewRanges || !StartLag())) {
++		for (SelectionRange &range : ranges) {
++			range.MoveForInsertDelete(insertion, startChange, length);
++		}
++		return;
++	}
++	lag.touches = 0;
++	lag.moves++;
++	// The first range that does not end before the change.
++	size_t k = 0;
++	for (size_t end = ranges.size(); k < end;) {
++		const size_t middle = k + (end - k) / 2;
++		if (EndOf(middle) < startChange)
++			k = middle + 1;
++		else
++			end = middle;
++	}
++	// Those that touch it move by the rules, and those after it with the text.
++	const Sci::Position endChange = insertion ? startChange : startChange + length;
++	const size_t first = k ? k - 1 : 0;
++	bool virtualSpace = false;
++	for (; k < ranges.size() && StartOf(k) <= endChange; k++) {
++		SelectionRange &range = ranges[lag.order[k]];
++		const Sci::Position moved = Moved(k);
++		range.caret.Add(moved);
++		range.anchor.Add(moved);
++		virtualSpace = virtualSpace || range.caret.VirtualSpace() || range.anchor.VirtualSpace();
++		range.MoveForInsertDelete(insertion, startChange, length);
++		range.caret.Add(-moved);
++		range.anchor.Add(-moved);
++	}
++	MoveFrom(k, insertion ? length : -length);
++	// One in virtual space may have moved past others at the same place.
++	for (size_t i = first; virtualSpace && i < k && i + 1 < ranges.size(); i++) {
++		if (EndOf(i) > StartOf(i + 1)) {
++			SettleAll();
++			break;
++		}
++	}
+ }
+ 
+ void Selection::TrimSelection(SelectionRange range) noexcept {
++	ascending = 0;
++	Settle();
+ 	for (size_t i=0; i<ranges.size();) {
+ 		if ((i != mainRange) && (ranges[i].Trim(range))) {
+ 			// Trimmed to empty so remove
+@@ -453,6 +614,8 @@
+ }
+ 
+ void Selection::TrimOtherSelections(size_t r, SelectionRange range) noexcept {
++	ascending = 0;
++	Settle();
+ 	for (size_t i = 0; i<ranges.size(); ++i) {
+ 		if (i != r) {
+ 			ranges[i].Trim(range);
+@@ -461,6 +624,8 @@
+ }
+ 
+ void Selection::SetSelection(SelectionRange range) noexcept {
++	ascending = 0;
++	Settle();
+ 	if (ranges.size() > 1) {
+ 		ranges.erase(ranges.begin() + 1, ranges.end());
+ 	}
+@@ -469,17 +634,27 @@
+ }
+ 
+ void Selection::AddSelection(SelectionRange range) {
+-	TrimSelection(range);
++	Settle();
++	// STC patch: going through all of them for each new one is felt with
++	// thousands, and those added in order have nothing to trim.
++	const bool after = !ranges.empty() && (ranges.size() == 1 || ascending == ranges.size()) && ranges.back().End() < range.Start();
++	if (!after)
++		TrimSelection(range);
+ 	ranges.push_back(range);
++	ascending = after ? ranges.size() : 0;
+ 	mainRange = ranges.size() - 1;
+ }
+ 
+ void Selection::AddSelectionWithoutTrim(SelectionRange range) {
++	ascending = 0;
++	Settle();
+ 	ranges.push_back(range);
+ 	mainRange = ranges.size() - 1;
+ }
+ 
+ void Selection::DropSelection(size_t r) noexcept {
++	ascending = 0;
++	Settle();
+ 	if ((ranges.size() > 1) && (r < ranges.size())) {
+ 		size_t mainNew = mainRange;
+ 		if (mainNew >= r) {
+@@ -499,6 +674,8 @@
+ }
+ 
+ void Selection::TentativeSelection(SelectionRange range) {
++	ascending = 0;
++	Settle();
+ 	if (!tentativeMain) {
+ 		rangesSaved = ranges;
+ 	}
+@@ -518,6 +695,7 @@
+ }
+ 
+ InSelection Selection::CharacterInSelection(Sci::Position posCharacter) const noexcept {
++	Settle();
+ 	for (size_t i=0; i<ranges.size(); i++) {
+ 		if (ranges[i].ContainsCharacter(posCharacter))
+ 			return RangeType(i);
+@@ -526,6 +704,7 @@
+ }
+ 
+ InSelection Selection::InSelectionForEOL(Sci::Position pos) const noexcept {
++	Settle();
+ 	for (size_t i=0; i<ranges.size(); i++) {
+ 		if (!ranges[i].Empty() && (pos > ranges[i].Start().Position()) && (pos <= ranges[i].End().Position()))
+ 			return RangeType(i);
+@@ -534,6 +713,7 @@
+ }
+ 
+ Sci::Position Selection::VirtualSpaceFor(Sci::Position pos) const noexcept {
++	Settle();
+ 	Sci::Position virtualSpace = 0;
+ 	for (const SelectionRange &range : ranges) {
+ 		if ((range.caret.Position() == pos) && (virtualSpace < range.caret.VirtualSpace()))
+@@ -545,6 +725,8 @@
+ }
+ 
+ void Selection::Clear() noexcept {
++	ascending = 0;
++	Settle();
+ 	if (ranges.size() > 1) {
+ 		ranges.erase(ranges.begin() + 1, ranges.end());
+ 	}
+@@ -558,6 +740,41 @@
+ }
+ 
+ void Selection::RemoveDuplicates() noexcept {
++	ascending = 0;
++	Settle();
++	// STC patch: each empty range was compared with all others. Most often they
++	// are in order, and then none is there twice.
++	constexpr size_t fewRanges = 64;
++	if (ranges.size() >= fewRanges) {
++		const auto before = [](const SelectionRange &a, const SelectionRange &b) noexcept { return a < b; };
++		if (std::adjacent_find(ranges.begin(), ranges.end(),
++			[&](const SelectionRange &a, const SelectionRange &b) noexcept { return !before(a, b); }) == ranges.end())
++			return;
++		try {
++			std::vector<size_t> order(ranges.size());
++			for (size_t i = 0; i < order.size(); i++)
++				order[i] = i;
++			std::sort(order.begin(), order.end(), [&](size_t a, size_t b) noexcept {
++				return (ranges[a] == ranges[b]) ? a < b : before(ranges[a], ranges[b]);
++			});
++			std::vector<char> twice(ranges.size());
++			for (size_t i = 1; i < order.size(); i++)
++				twice[order[i]] = ranges[order[i]].Empty() && ranges[order[i]] == ranges[order[i - 1]];
++			size_t kept = 0;
++			size_t mainNew = mainRange;
++			for (size_t i = 0; i < ranges.size(); i++) {
++				if (!twice[i])
++					ranges[kept++] = ranges[i];
++				else if (i <= mainRange)
++					mainNew--;
++			}
++			ranges.resize(kept);
++			mainRange = mainNew;
++			return;
++		} catch (...) {
++			// Without memory, one by one.
++		}
++	}
+ 	for (size_t i=0; i<ranges.size()-1; i++) {
+ 		if (ranges[i].Empty()) {
+ 			size_t j=i+1;
+@@ -579,10 +796,14 @@
+ }
+ 
+ void Selection::SetRanges(const Ranges &rangesToSet) {
++	ascending = 0;
++	Settle();
+ 	ranges = rangesToSet;
+ }
+ 
+ void Selection::Truncate(Sci::Position length) noexcept {
++	ascending = 0;
++	Settle();
+ 	// This may be needed when applying a persisted selection onto a document that has been shortened.
+ 	for (SelectionRange &range : ranges) {
+ 		range.Truncate(length);
+@@ -593,6 +814,7 @@
+ }
+ 
+ std::string Selection::ToString() const {
++	Settle();
+ 	std::string result;
+ 	switch (selType) {
+ 	case SelTypes::rectangle:
+--- a/src/Selection.h	2026-12-03 19:49:22.000000000 -0300
++++ b/src/Selection.h	2026-12-27 20:12:14.108934036 -0300
+@@ -8,6 +8,9 @@
+ #ifndef SELECTION_H
+ #define SELECTION_H
+ 
++#include <array>
++#include <vector>
++
+ namespace Scintilla::Internal {
+ 
+ class SelectionPosition {
+@@ -162,6 +165,30 @@
+ 	size_t mainRange;
+ 	bool moveExtends;
+ 	bool tentativeMain;
++	// STC patch: with many ranges, an edit at each of them moved all of them each
++	// time. While `lag.on`, a range is where it was plus what has moved it since,
++	// which a Fenwick tree over the ranges in document order tells.
++	struct Lag {
++		bool on = false;
++		std::vector<size_t> order;	// Ranges by position.
++		std::vector<size_t> rank;	// And where each is in that order.
++		std::vector<Sci::Position> tree;
++		std::array<size_t, 16> touched{};	// Handed out since the last move, so perhaps changed.
++		size_t touches = 0;
++		size_t moves = 0;
++		size_t wait = 0;	// Moves left to make one by one, after this did not pay.
++	};
++	Lag lag;
++	size_t ascending = 0;	// Ranges known to be each before the next, if it is their count.
++	[[nodiscard]] Sci::Position Moved(size_t k) const noexcept;
++	void MoveFrom(size_t k, Sci::Position delta) noexcept;
++	[[nodiscard]] Sci::Position StartOf(size_t k) const noexcept;
++	[[nodiscard]] Sci::Position EndOf(size_t k) const noexcept;
++	bool StartLag() noexcept;
++	bool InOrder() const noexcept;
++	void Settle(size_t r) noexcept;
++	void SettleAll() noexcept;
++	void Settle() const noexcept;
+ public:
+ 	enum class SelTypes { none, stream, rectangle, lines, thin };
+ 	SelTypes selType;
+@@ -211,6 +238,7 @@
+ 	void RotateMain() noexcept;
+ 	[[nodiscard]] bool Tentative() const noexcept { return tentativeMain; }
+ 	[[nodiscard]] Ranges RangesCopy() const {
++		Settle();
+ 		return ranges;
+ 	}
+ 	void SetRanges(const Ranges &rangesToSet);

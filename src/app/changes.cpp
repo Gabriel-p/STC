@@ -37,21 +37,21 @@ std::vector<std::pair<sptr_t, int>> marks_for(const std::vector<Hunk> &hunks, si
 }
 }  // namespace
 
-std::shared_ptr<const std::string> read_opened(const fs::path &path) {
+std::optional<std::string> read_opened(const fs::path &path) {
     std::error_code ec;
     std::ifstream in(path, std::ios::binary);
-    if (!in || fs::file_size(path, ec) > kMostBytes || ec) return nullptr;
+    if (!in || fs::file_size(path, ec) > kMostBytes || ec) return std::nullopt;
     std::string text(std::istreambuf_iterator<char>(in), {});
-    if (!to_utf8(text)) return nullptr;
+    if (!to_utf8(text)) return std::nullopt;
     if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
-    return std::make_shared<const std::string>(std::move(text));
+    return text;
 }
 
-ChangeBase read_change_base(const fs::path &path, const std::shared_ptr<const std::string> &opened) {
+ChangeBase read_change_base(const fs::path &path, const std::shared_ptr<const Packed> &opened) {
     ChangeBase base;
     std::error_code ec;
-    const fs::path file = fs::canonical(path, ec);  // git keeps a link as its target's name.
-    if (ec) return base;
+    fs::path file = fs::canonical(path, ec);  // git keeps a link as its target's name.
+    if (ec) file = path;  // Deleted, but it may still be known what it was.
     std::string text;
     if (!git::top_of(file.parent_path()).empty()) {
         // Reads one object: no hooks, filters or background programs.
@@ -60,11 +60,11 @@ ChangeBase read_change_base(const fs::path &path, const std::shared_ptr<const st
         base.git = base.found = error.empty() && !text.starts_with("version https://git-lfs");
     }
     if (!base.found) {
-        const auto before = opened ? opened : read_opened(file);
+        auto before = opened ? opened->text() : read_opened(file);
         if (!before) return base;
         base.found = true;
         base.opened = opened != nullptr;
-        base.text = *before;
+        base.text = std::move(*before);
         base.lines = line_hashes(base.text);
         return base;
     }
@@ -75,6 +75,53 @@ ChangeBase read_change_base(const fs::path &path, const std::shared_ptr<const st
     base.lines = line_hashes(shown);
     base.text = shown;
     return base;
+}
+
+// The text as it was opened is kept from its first change on, when it still is
+// in the editor: the file may be another by the time it is asked for.
+void Window::keep_opened(Buffer *b, Editor &e, const SCNotification *n) {
+    if (!std::exchange(b->as_opened, false) || b->opened || b->base_git || b->path.empty() || b->reduced || b->preview || b->results || b->repl) return;
+    try {
+        std::string text = e.text();
+        const auto at = static_cast<size_t>(n->position), size = static_cast<size_t>(n->length);
+        if (n->modificationType & SC_MOD_INSERTTEXT) text.erase(at, size);
+        else if (n->text) text.insert(at, n->text, size);
+        else return;
+        set_opened(b, std::move(text));
+    } catch (const std::bad_alloc &) {
+    }  // Then it is compared with the file.
+}
+
+void Window::set_opened(Buffer *b, std::string text) {
+    const auto plain = std::make_shared<const Packed>(std::move(text));
+    b->opened = plain;
+    auto small = std::make_shared<std::shared_ptr<const Packed>>();
+    background([plain, small] {
+        try {
+            *small = std::make_shared<const Packed>(Packed::smaller(*plain));
+        } catch (const std::bad_alloc &) {
+        }
+    }, [this, plain, small, serial = b->serial] {
+        if (closed || !*small || !(*small)->packed) return;
+        for (auto &b : buffers)
+            if (b->serial == serial && b->opened == plain) b->opened = *small;
+    });
+}
+
+// For a text that differs from the file from the start: what is on the disk now.
+void Window::read_opened_soon(Buffer *b) {
+    if (b->path.empty() || b->reduced || b->preview) return;
+    auto text = std::make_shared<std::optional<std::string>>();
+    background([text, path = b->path] {
+        try {
+            *text = read_opened(path);
+        } catch (const std::bad_alloc &) {
+        }
+    }, [this, text, serial = b->serial, path = b->path] {
+        if (closed || !*text) return;
+        for (auto &b : buffers)
+            if (b->serial == serial && b->path == path && !b->opened) set_opened(b.get(), std::move(**text));
+    });
 }
 
 bool Window::shows_changes(const Buffer *b) const {

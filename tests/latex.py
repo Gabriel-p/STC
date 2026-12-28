@@ -229,14 +229,16 @@ def latex_scenario(v, home):
             app.wait(f"latex inverse {proj / 'main.tex'}:5")
             # Opened, and written to a while later or in two parts.
             request = Path(shlex.split(okular)[2].split(">> ")[1].strip("'\""))
-            for line, parts, gap in ((6, [f"{proj}/main.tex:6\n"], 0.3), (7, [f"{proj}/main.tex:7\n"], 0.06), (8, [f"{proj}/main.tex:8"], 0.1)):
+            for line, parts, gap in ((6, [f"{proj}/main.tex:6\n"], 0.3), (7, [f"{proj}/main.tex:7\n"], 0.06), (8, [f"{proj}/main.tex:8"], 0.1),
+                                     (9, [f"{proj}/main.tex", ":9\n"], 0.22), (12, [f"{proj}/main.tex:1", "2\n"], 0.22)):
                 with request.open("a") as f:
-                    sleep(gap)
                     for part in parts:
+                        sleep(gap)
                         f.write(part)
                         f.flush()
                 app.wait(f"latex inverse {proj / 'main.tex'}:{line}")
             wait_for(lambda: not list(request.parent.glob("inverse-search*")), "requests stay behind", 3)
+            assert f"latex inverse {proj / 'main.tex'}:1\n" not in app.text(), "it jumped to a part of the number"
             # Typing makes the PDF stale.
             type_tex(v, "%")
             wait_for(

@@ -7,6 +7,7 @@
 #include "app/settings.hpp"
 #include "editor/count.hpp"
 #include "editor/editor.hpp"
+#include "io/packed.hpp"
 #include "io/disk.hpp"
 #include "io/journal.hpp"
 #include "project/projectfile.hpp"
@@ -68,7 +69,7 @@ struct Buffer {
     size_t measured = SIZE_MAX;
     sptr_t widest_line = 0, widest_columns = 0;
     int widest_px = 1;  // As last measured in a view.
-    bool crashed = false, close_when_saved = false;
+    bool crashed = false;
     bool bom = false, reduced = false, preview = false, wrap = false;
     bool minimap = true;
     bool hard_wrap = false;  // Break its long lines at the ruler while typing.
@@ -94,8 +95,6 @@ struct Buffer {
     };
     size_t saving_revision = 0;   // Of the text that the running save writes.
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
-    bool queued_as = false;       // And Save As.
-    bool close_after = false;     // Close Tab during a save: asked again when it has ended.
     bool reloading = false;    // Its text is being read again from the disk.
     bool highlighted = false;  // The find bar has marked matches in it.
     size_t revision = 0;
@@ -106,9 +105,10 @@ struct Buffer {
     std::shared_ptr<const std::vector<uint64_t>> base;
     bool base_stale = true, diff_busy = false;
     bool base_git = false;  // They are from git's index.
-    // For a file git does not know, its text before the first save since it was
-    // opened, so that saving leaves the marks. Null while the disk has it.
-    std::shared_ptr<const std::string> opened;
+    // Its text as it was opened, for the marks of a file git does not know. Null
+    // until the text is changed, and as_opened tells that it is still the same.
+    std::shared_ptr<const Packed> opened;
+    bool as_opened = false;
     gint64 changes_after = 0;  // When a large text just shown may be compared.
     size_t diffed = SIZE_MAX;  // The revision marked.
     // Changes whose old text is shown between the lines, by their first line in
@@ -340,6 +340,7 @@ struct Window {
     uint64_t view_clock = 0;  // Orders views by last use.
     std::deque<fs::path> recent_files, closed_files;
     guint journal_timer = 0, retry_timer = 0, session_timer = 0;
+    bool terminals_left = false;  // It was asked whether to stop their programs.
     bool quitting = false, quit_requested = false, quit_signal = false, closed = false;
     bool session_enabled = true, dialog_open = false;
     bool force_plain = false, force_wrap = false;  // STC_PLAIN / STC_WRAP benchmark modes.
@@ -513,6 +514,9 @@ struct Window {
     guint changes_timer = 0;
     bool shows_changes(const Buffer *b) const;
     void schedule_changes(bool stale);
+    void keep_opened(Buffer *b, Editor &e, const SCNotification *n);
+    void set_opened(Buffer *b, std::string text);
+    void read_opened_soon(Buffer *b);
     void update_changes(Buffer *b);
     bool draw_changes(Buffer *b, const std::vector<std::pair<sptr_t, int>> &marks);  // Lines and marker bits.
 
@@ -572,10 +576,24 @@ struct Window {
     void run_save(const std::shared_ptr<SaveRun> &run);
     void save_finished(const std::shared_ptr<SaveRun> &run);
     void save_queued(const BufferPtr &b);
-    void after_saving(const BufferPtr &b);  // What waited for it: Save As, Close Tab, and Quit.
-    guint after_saving_timer = 0;           // For what waits until a dialog is closed.
+    // What was asked for and waits for a save, or until a dialog is closed. Each
+    // is done alone, in this order: the first ones need the text and the tab that
+    // the last ones take away. Quitting comes after all of them.
+    struct Wish {
+        enum What { Save, SaveAs, Revert, Close } what;
+        std::weak_ptr<Buffer> of;
+    };
+    std::vector<Wish> wishes;
+    std::vector<std::shared_ptr<SaveRun>> unsettled;  // Ended with a question, during another one.
+    guint wish_timer = 0;
+    bool wished(Wish::What what, const Buffer *b) const;
+    void wish(Wish::What what, const BufferPtr &b);
+    void next_wish();
+    void wish_later();
+    void give_up(const Buffer *b);  // After Cancel, or a save that failed.
+    void cancel_quit();
     void save_all();
-    void revert(const BufferPtr &b);
+    void revert(const BufferPtr &b, bool asked = true);
     void compare_with_disk(const BufferPtr &b);
     void check_disk();
     bool confirm_close(const BufferPtr &b);
@@ -1287,7 +1305,6 @@ struct Window {
     GFileMonitor *inverse_monitor = nullptr;
     struct InverseRead {
         fs::path file;
-        std::string seen;
         int looks = 0;
     };
     std::vector<InverseRead> inverse_reads;  // Taken, and perhaps not written to the end.

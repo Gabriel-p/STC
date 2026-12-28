@@ -1,4 +1,5 @@
 #include "app/changes.hpp"
+#include "app/process.hpp"
 #include "app/window.hpp"
 #include "io/history.hpp"
 #include "io/encoding.hpp"
@@ -202,6 +203,7 @@ void Window::load(const BufferPtr &b) {
             if (!b->path.empty()) {
                 now = Stamp::of(b->path);
                 b->conflict = b->disk.exists ? !now.same(b->disk) : now.exists;
+                if (now.exists) read_opened_soon(b.get());
             }
             loaded(b);
             auto report_lost = [this, lost = got.lost](const BufferPtr &b) {
@@ -289,6 +291,7 @@ void Window::load(const BufferPtr &b) {
         b->preview = job->preview || !b->label.empty() || b->path == defaults_path();
         b->indent = job->indent;
         b->disk = job->stamp;
+        b->as_opened = true;
         loaded(b);
         if (active_buffer() == b.get() && std::exchange(startup_text, "").empty()) {
             if (b->path == defaults_path()) message("The defaults, for reference. Your own values go in settings-user.ini.");
@@ -359,7 +362,7 @@ std::optional<fs::path> Window::choose_path(bool saving, const Buffer *b) {
     }
     gtk_widget_destroy(picker);
     dialog_open = false;
-    gtk_widget_grab_focus(current().view->edit.widget);
+    if (!closed) gtk_widget_grab_focus(current().view->edit.widget);
     return result;
 }
 
@@ -387,14 +390,15 @@ bool Window::confirm_close(const BufferPtr &b) {
                            "Your changes will be lost if you don't save them.",
                            {{"_Don't Save", 1}, {"_Cancel", 0}, {"_Save", 2}}, 0);
     if (answer == 2) {
-        b->close_when_saved = true;
         save(b);
+        if (b->saving) wish(Wish::Close, b);
         return false;
     }
     if (answer == 1) {
         journal_clean(b.get());
         return true;
     }
+    cancel_quit();  // As when it waits for a save.
     return false;
 }
 
@@ -413,7 +417,7 @@ void Window::save(const BufferPtr &b, bool as) {
     }
     if (b->saving) {
         if (as) {
-            b->queued_as = true;
+            wish(Wish::SaveAs, b);
             message("Save As opens once " + b->name() + " is saved.");
             return;
         }
@@ -438,8 +442,9 @@ void Window::save(const BufferPtr &b, bool as) {
     bool overwrite = false;
     if (as || target.empty()) {
         auto chosen = choose_path(true, b.get());
+        if (closed) return;
         if (!chosen) {
-            b->close_when_saved = quit_requested = false;
+            give_up(b.get());
             return abandon();
         }
         target = normalize(*chosen);
@@ -448,7 +453,7 @@ void Window::save(const BufferPtr &b, bool as) {
         overwrite = fs::exists(target, ec);
     }
     if (target == settings_path() && !settings_accepted(b)) {
-        b->close_when_saved = quit_requested = false;
+        give_up(b.get());
         return abandon();
     }
     // Format on save goes through Ruff first, for Python files it tracks.
@@ -468,8 +473,6 @@ struct Window::SaveRun {
     SaveJob job;
     std::string charset;  // Asked for.
     std::shared_ptr<const std::string> kept;  // For the local history.
-    bool keep_opened = false;
-    std::shared_ptr<const std::string> opened;  // What the file had before, for the change marks.
     int first_kept = 0;  // Why the text before the first save could not be kept, as errno.
 };
 
@@ -511,7 +514,6 @@ void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, Buf
     job->charset = run->charset = b->charset;
     job->expected = target == b->path ? b->disk : Stamp{};
     job->overwrite = overwrite;
-    run->keep_opened = target == b->path && !b->opened && !b->base_git && !b->reduced;
     run_save(run);
 }
 
@@ -523,12 +525,6 @@ void Window::run_save(const std::shared_ptr<SaveRun> &run) {
         background([run, root] {
             if (!run->job.error.empty()) return;
             if (run->kept && !history::keep_first(root, run->job.target)) run->first_kept = errno ? errno : EIO;
-            if (run->keep_opened) {
-                try {
-                    run->opened = read_opened(run->job.target);
-                } catch (const std::bad_alloc &) {
-                }  // The marks go with the save, then.
-            }
             run->job.run();
         }, [this, run] { save_finished(run); });
     };
@@ -559,8 +555,12 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         else job->overwrite = true;
         run_save(run);
     };
-    b->saving = false;
     if (closed) return;
+    if (job->status != SaveJob::Ok && dialog_open && !quit_signal) {  // One question at a time.
+        unsettled.push_back(run);
+        return wish_later();
+    }
+    b->saving = false;
     if (trace) std::fprintf(stderr, "save %s bytes=%zu\n", trace_status(job->status), job->bytes.size());
     bool keep_quitting = false, retried = false;
     if (job->status != SaveJob::Ok) end_save_mark(b.get(), false);  // Before any question.
@@ -568,7 +568,6 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
     case SaveJob::Ok: {
         const bool moved = b->path != target;
         if (moved) b->opened.reset();
-        else if (run->opened) b->opened = run->opened;
         b->path = target;
         b->label.clear();
         b->disk = job->result;
@@ -593,6 +592,10 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
             python_track(b.get());
         }
         end_save_mark(b.get(), true);
+        if (!b->opened) {  // A new file, or another one, is as good as opened now.
+            b->as_opened = !b->dirty;
+            if (b->dirty) read_opened_soon(b.get());
+        }
         if (b->dirty) {  // Typed on, or undone, meanwhile.
             b->need_base = true;  // Journal metadata must name the new path and what is on the disk.
             schedule_flush();
@@ -617,12 +620,6 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         b->user_settings = target == settings_path();
         if (b->user_settings) apply_new_settings();
         keep_quitting = true;
-        if (!b->queued && std::exchange(b->close_when_saved, false) && !b->dirty) {
-            for (auto &g : groups)
-                for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
-                    if (g->tabs[i].buf == b) drop_tab(*g, i);
-            forget(b.get());
-        }
         break;
     }
     case SaveJob::Conflict: {
@@ -664,50 +661,110 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         break;
     }
     if (retried) return;
-    if (!keep_quitting) quit_requested = b->close_when_saved = b->close_after = false;
+    if (!keep_quitting) give_up(b.get());
     if (!b->queued)  // A queued save reports instead.
         for (auto &fn : std::exchange(b->after_save, {})) fn(job->status == SaveJob::Ok);
     if (b->queued) save_queued(b);
-    else after_saving(b);
+    next_wish();
 }
 
-void Window::after_saving(const BufferPtr &b) {
-    if (closed || b->saving) return;
-    const bool ending = quit_requested && quit_signal;  // Nobody may be there to answer.
-    const bool open = std::find(buffers.begin(), buffers.end(), b) != buffers.end();
-    if (!ending && open && (b->queued_as || b->close_after)) {
-        if (dialog_open) {  // Not over another question.
-            if (!after_saving_timer)
-                after_saving_timer = g_timeout_add(100, [](gpointer data) -> gboolean {
-                    auto *w = static_cast<Window *>(data);
-                    if (w->dialog_open) return G_SOURCE_CONTINUE;
-                    w->after_saving_timer = 0;
-                    for (const auto &b : std::vector<BufferPtr>(w->buffers))
-                        if (b->queued_as || b->close_after) w->after_saving(b);
-                    return G_SOURCE_REMOVE;
-                }, this);
+bool Window::wished(Wish::What what, const Buffer *b) const {
+    return std::any_of(wishes.begin(), wishes.end(), [&](const Wish &w) { return w.what == what && w.of.lock().get() == b; });
+}
+
+void Window::wish(Wish::What what, const BufferPtr &b) {
+    if (!wished(what, b.get())) wishes.push_back({what, b});
+}
+
+void Window::wish_later() {
+    if (wish_timer) return;
+    wish_timer = g_timeout_add(100, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        if (w->dialog_open) return G_SOURCE_CONTINUE;
+        w->wish_timer = 0;
+        w->next_wish();
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
+void Window::cancel_quit() {
+    quit_requested = terminals_left = project_closing = false;
+    process::cancel_restart();
+}
+
+// What would take the text away does not go on, and neither do the saves that
+// Quit asked for.
+void Window::give_up(const Buffer *b) {
+    std::erase_if(wishes, [&](const Wish &w) {
+        const auto of = w.of.lock();
+        return !of || w.what == Wish::Save || (w.what == Wish::Close && of.get() == b);
+    });
+    cancel_quit();
+}
+
+// Every save that ends comes here, and so does the end of a dialog that
+// something waits for. Any step may end in a dialog or a save, so what is left
+// is looked at anew after each.
+void Window::next_wish() {
+    while (!closed && !quitting) {
+        if (quit_requested && quit_signal) {  // Nobody may be there to answer.
+            wishes.clear();
+            return request_quit(true);
+        }
+        if (dialog_open) {
+            if (!wishes.empty() || !unsettled.empty() || quit_requested) wish_later();
             return;
         }
-        if (b->queued_as) {
-            const bool quits = quit_requested;
+        if (!unsettled.empty()) {
+            const auto run = unsettled.front();
+            unsettled.erase(unsettled.begin());
+            save_finished(run);
+            continue;
+        }
+        const auto open = [&](const BufferPtr &b) { return b && std::find(buffers.begin(), buffers.end(), b) != buffers.end(); };
+        std::erase_if(wishes, [&](const Wish &w) { return !open(w.of.lock()); });
+        const bool any_saving = std::any_of(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->saving; });
+        // The first kind first, and of that what was asked for first.
+        auto next = wishes.end();
+        for (auto it = wishes.begin(); it != wishes.end(); ++it) {
+            const auto b = it->of.lock();
+            // For Quit one file after the other, as each may end in a question.
+            if (it->what == Wish::Save ? any_saving : b->saving || b->queued) continue;
+            if (next == wishes.end() || it->what < next->what) next = it;
+        }
+        if (next == wishes.end()) {
+            if (quit_requested && wishes.empty() && !any_saving) request_quit(false);
+            return;
+        }
+        const Wish w = *next;
+        const BufferPtr b = w.of.lock();
+        wishes.erase(next);
+        switch (w.what) {
+        case Wish::Save:
+            if (b->dirty) save(b);
+            break;
+        case Wish::SaveAs: {
+            const bool closes = wished(Wish::Close, b.get()), quits = quit_requested;
             save(b, true);
-            b->queued_as = false;
-            if (b->saving) return;  // Which comes back here.
+            if (b->saving || closed) break;
             // Without the copy nothing goes that you may still want to copy.
-            if (quits || b->close_after) message("Save As was cancelled, so " + (quits ? std::string("STC") : b->name()) + " stays open.");
-            quit_requested = b->close_after = false;
-            return;
+            std::erase_if(wishes, [&](const Wish &w) { return w.of.lock() == b; });
+            if (quits || closes) message("Save As was cancelled, so " + (quits ? std::string("STC") : b->name()) + " stays open.");
+            break;
         }
-        b->close_after = false;
-        for (auto &g : groups)
-            for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
-                if (g->tabs[i].buf == b) {
-                    close_tab(*g, i);
-                    if (quit_requested) request_quit(quit_signal);
-                    return;
-                }
+        case Wish::Revert:
+            revert(b);
+            break;
+        case Wish::Close:
+            for (auto &g : groups) {
+                const auto tab = std::find_if(g->tabs.begin(), g->tabs.end(), [&](const Tab &t) { return t.buf == b; });
+                if (tab == g->tabs.end()) continue;
+                close_tab(*g, static_cast<int>(tab - g->tabs.begin()));
+                break;
+            }
+            break;
+        }
     }
-    if (quit_requested) request_quit(quit_signal);
 }
 
 void Window::save_queued(const BufferPtr &b) {
@@ -715,7 +772,8 @@ void Window::save_queued(const BufferPtr &b) {
     b->queued.reset();
     if (b->revision == from.revision || b->path.empty()) return save(b);
     if (b->path == settings_path() && !settings_accepted(b)) {
-        b->close_when_saved = b->close_after = b->queued_as = quit_requested = false;
+        std::erase_if(wishes, [&](const Wish &w) { return w.of.lock() == b; });
+        give_up(b.get());
         for (auto &fn : std::exchange(b->after_save, {})) fn(false);
         return;
     }
@@ -728,18 +786,23 @@ void Window::save_all() {
         if (b->dirty && b->ready && !b->preview) save(b);
 }
 
-void Window::revert(const BufferPtr &b) {
+void Window::revert(const BufferPtr &b, bool asked) {
     if (b->path.empty() || !b->ready) return;
+    if (b->saving) {  // Neither the text of before nor that of after is on the disk for sure.
+        wish(Wish::Revert, b);
+        return message(b->name() + " can be reverted once it is saved.");
+    }
     if (b->dirty && ask("Discard unsaved changes to “" + b->name() + "”?", "The file reloads from disk.",
                         {{"_Cancel", 0}, {"_Discard", 1}}, 0) != 1)
-        return;
+        return cancel_quit();
+    if (closed) return;
     auto job = std::make_shared<LoadJob>();
     job->file = b->path;
     job->loader = make_loader(Stamp::of(b->path).size);
     if (!job->loader) return message("The editor could not allocate a document.");
     b->reloading = true;
     std::weak_ptr<Buffer> weak = b;
-    background([job] { job->run(); }, [this, job, weak, was = b->disk, revision = b->revision] {
+    background([job] { job->run(); }, [this, job, weak, asked, was = b->disk, revision = b->revision] {
         auto b = weak.lock();
         if (!b || closed) return;
         b->reloading = false;
@@ -747,7 +810,10 @@ void Window::revert(const BufferPtr &b) {
             message(b->name() + ": " + job->error);
             return;
         }
-        if (b->saving || !b->disk.same(was)) return;  // Saved meanwhile.
+        if (b->saving || !b->disk.same(was)) {
+            if (asked) message(b->name() + " was saved meanwhile, so it was not reverted.");
+            return;
+        }
         if (b->revision != revision) {
             b->conflict = true;
             message(b->name() + " was edited while it reloaded. Your edits are kept; saving will ask first.");
@@ -768,6 +834,7 @@ void Window::revert(const BufferPtr &b) {
         b->setup_done = false;
         b->measured = SIZE_MAX;
         b->opened.reset();
+        b->as_opened = b->disk.exists;
         b->base_stale = true;
         b->diffed = SIZE_MAX;
         clear_words();
@@ -816,7 +883,7 @@ void Window::check_disk() {
             if (!b->conflict) message(b->name() + " was deleted or moved on disk. Save to recreate it.");
             b->conflict = true;
         } else if (!b->dirty && !b->preview) {
-            revert(b);
+            revert(b, false);
         } else if (!b->conflict) {
             b->conflict = true;
             message(b->name() + " changed on disk. Your unsaved edits are kept; saving will ask first.");
@@ -825,19 +892,14 @@ void Window::check_disk() {
 }
 
 void Window::request_quit(bool signal) {
-    const bool again = quit_requested;  // From a save that had to finish first.
     quit_signal = quit_signal || signal;
     quit_requested = true;
     if (quitting) return;
-    if (!again && !quit_signal && !leave_terminals()) {
-        quit_requested = false;
-        return;
-    }
-    for (auto &b : buffers)
-        if (b->saving || (b->queued_as && !quit_signal)) {
-            message("Waiting for saves to finish…");
-            return;
-        }
+    if (dialog_open && !quit_signal) return next_wish();  // After its answer.
+    if (!quit_signal && !std::exchange(terminals_left, true) && !leave_terminals()) return cancel_quit();
+    // Asked before the saves that it waits for.
+    if (std::any_of(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->saving; }) || (!quit_signal && !wishes.empty()))
+        return message("Waiting for saves to finish…");
     // The settings are not kept unsaved: their window has no session.
     // Without the journal unsaved text cannot be kept either.
     if (!quit_signal && (!settings.hot_exit || kind == WindowKind::Settings || !journal_works())) {
@@ -850,20 +912,15 @@ void Window::request_quit(bool signal) {
             const int answer = ask("Save changes to " + std::to_string(dirty.size()) + " file"
                                        + (dirty.size() > 1 ? "s" : "") + " before closing?",
                                    names, {{"_Don't Save", 1}, {"_Cancel", 0}, {"_Save", 2}}, 0);
-            if (answer == 0) {
-                quit_requested = false;
-                return;
-            }
+            if (answer == 0) return cancel_quit();
             if (answer == 2) {
-                for (auto &b : dirty) {
+                for (auto &b : dirty)
                     if (!b->ready) {
                         message("Open " + b->name() + " to review its recovered text before saving.");
-                        quit_requested = false;
-                        return;
+                        return cancel_quit();
                     }
-                    save(b);
-                }
-                return;  // Each completed save calls request_quit again.
+                for (auto &b : dirty) wish(Wish::Save, b);
+                return next_wish();  // Which comes back here after the last one.
             }
             for (auto &b : dirty) {
                 journal_clean(b.get());
@@ -889,7 +946,7 @@ void Window::request_quit(bool signal) {
                                        ". Quitting now loses those changes. Save them elsewhere with Save As first.",
                                    {{"_Cancel", 0}, {"_Quit Anyway", 1}}, 0);
             if (answer != 1) {
-                quit_requested = false;
+                cancel_quit();
                 for (auto &b : buffers)
                     if (b->dirty) b->need_base = true;
                 schedule_flush();  // Tries again, and marks what it cannot keep.
