@@ -1003,3 +1003,21 @@ The review found four faults, all reproduced on 0.9.7 `e22862d652c4`. Save As ov
 The build is `c07016ae72fa`. Of the 28 suites 26 passed at the first try, as did the Wayland tests and the unit checks. `python` and `latex` each missed a limit of time while other programs were busy, and passed in full when repeated. Of 76 tests with AddressSanitizer 74 passed at the first try. `one_text` typed before the window had the focus back from a dialog; the test is corrected and passed six times since. `latex_scenario` missed the limit for typing that is meant for the ordinary build, also in one of three repeats. There was no report from AddressSanitizer, and 2,979 frames of the minimap were right.
 
 Speed against 0.9.7, in alternating runs. The first frame came 2.6, 2.8 and 0.6 ms later in the median of 20, 30 and 30 pairs, and in 60 more starts of each the median was 129.4 ms against 131.2. Typing had 95th percentiles of 18.7 and 18.7 ms in Python against 18.6 and 18.7, and of 18.4 and 18.3 ms in LaTeX against 18.6 and 18.7. Switching tabs had medians of 14.8 and 14.4 ms against 15.9 and 14.6.
+
+## 0.9.9 A tenth outside review
+
+The review found six faults, all reproduced on 0.9.8 `c07016ae72fa`. Three came with 0.9.8. Ctrl+S in a tab whose file Save As was replacing froze STC in 3 of 7 runs; the text was whole after a restart. Ctrl+B built the document of the tab gone to while files were read again. A long history of projects delayed typing after a return to the window. The others are older. F5 during Save As ran the old name, and so did Ctrl+B. F5 could run text that its tab did not show. Save As through a link with another name did not know the open file.
+
+Milliseconds from a key to the text, 350 ms after a return to the window, in the median of five:
+
+| Projects | 0.9.7 | 0.9.8 | 0.9.9 |
+| ---: | ---: | ---: | ---: |
+| 5 | 5 | 5 | 5 |
+| 1,000 | 5 | 26 | 5 |
+| 4,000 | 5 | 651 | 5 |
+
+`replaced_while_saved` and `through_links` in `tests/safety.py`, `run_what_was_asked` in `tests/repl.py`, `build_what_was_asked` in `tests/latex.py` and `long_history` in `tests/projects.py` fail with 0.9.8 and pass now. The folding test missed a copy in 5 of 22 runs on one busy core, as `xclip` returned before the clipboard was its own. The tests wait for that now.
+
+The build is `cc8ad544d81e`. All 28 suites, the Wayland tests and the unit checks passed at the first try. Of 81 tests with AddressSanitizer 80 passed at the first try. `latex_scenario` missed the limit for typing that is meant for the ordinary build. It has a longer one there now and passed three times. There was no report from AddressSanitizer, and 3,200 frames of the minimap were right.
+
+Speed against 0.9.8, in alternating runs. The first frame came 0.6 ms earlier in the median of 20 pairs, and in 60 more starts of each the median was 138.0 ms against 137.2. Typing had 95th percentiles of 18.0 and 18.1 ms in Python against 18.0 and 18.1, and of 17.9 and 17.8 ms in LaTeX against 17.9 and 17.9. Switching tabs had medians of 14.9 and 15.0 ms against 14.8 and 14.9.

@@ -1308,6 +1308,132 @@ def one_text(v, home):
     print("one_text: in one pane and in two, with changes, and typed during the save")
 
 
+def replaced_while_saved(v, home):
+    """Ctrl+S in the tab whose file Save As from another one is replacing: one of the saves waits."""
+    configure(home)
+    small, large, folder = home / "in/small.txt", home / "large.txt", home / "in"
+    folder.mkdir()
+    old = "small 1\n" * 131072
+    big = "one two three\n" * (6 << 20)
+    large.write_text(big)
+
+    def begin(app):
+        app.wait("message Large file", 20)
+        sleep(0.6)
+        save_over(v, small)
+        app.wait("message Saving large.txt", 10)
+        focus(v, "large.txt")
+        v.key(ALT, "1")
+        v.key("x")
+        v.key(CTRL, "s")
+
+    small.write_text(old)
+    with start(v, home, [small, large], "large.txt", fresh=True) as app:
+        begin(app)
+        try:
+            app.wait("message small.txt is being replaced from another tab", 10)
+            app.wait("message Saved small.txt · what you typed in its other tab is in untitled and not saved", 60)
+            assert app.clipboard().decode() == "x" + old  # And STC still answers.
+            type_text(v, "end")
+            v.key(CTRL, "q")
+            assert app.process.wait(timeout=20) == 0
+        except BaseException:
+            app.process.kill()
+            raise
+        assert app.saves() == 1 and "untitled 2" not in app.text(), app.text()[-3000:]
+        assert small.read_text() == big
+    with start(v, home, [], "STC") as app:
+        app.wait("recovered untitled conflict=0", 20)
+        focus(v, "* untitled")
+        sleep(0.5)
+        assert app.clipboard().decode() == "x" + old + "end"
+        v.key(ALT, "2")
+        focus(v, "small.txt")
+        assert not dirty(v, "small.txt"), titles(v)
+        app.process.kill()
+
+    # If Save As fails, the save that waited goes on.
+    small.write_text(old)
+    with start(v, home, [small, large], "large.txt", fresh=True) as app:
+        begin(app)
+        app.wait("message small.txt is being replaced from another tab", 10)
+        folder.chmod(0o500)
+        try:
+            app.wait("dialog Could not save “large.txt”", 60)
+        finally:
+            folder.chmod(0o700)
+        sleep(0.3)
+        v.key("Return")
+        wait_for(lambda: app.saves() == 1, lambda: app.text()[-2000:], 20)
+        assert small.read_text() == "x" + old and large.read_text() == big
+        focus(v, "small.txt")
+        sleep(0.3)
+        assert not dirty(v, "small.txt"), titles(v)
+        app.process.kill()
+
+    # The other way round Save As waits for you.
+    code, other = home / "code.py", home / "other.txt"
+    code.write_text("v = 1\n")
+    other.write_text("other\n")
+    v.env["FAKE_LSP_DELAY_MS"] = "7000"
+    try:
+        python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", format_timeout_ms="20000")
+        with start(v, home, [code, other], "other.txt", fresh=True) as app:
+            v.key(ALT, "1")
+            focus(v, "code.py")
+            app.wait("lsp Ruff ready", 30)
+            type_text(v, "x")
+            v.key(CTRL, "s")
+            app.wait("message Formatting code.py")
+            v.key(ALT, "2")
+            focus(v, "other.txt")
+            save_over(v, code)
+            app.wait("message code.py is being read or saved in another tab. Nothing was saved", 5)
+            wait_for(lambda: app.saves() == 1, lambda: app.text()[-2000:], 20)
+            assert code.read_text() == "xv = 1\n" and other.read_text() == "other\n"
+            app.process.kill()
+    finally:
+        del v.env["FAKE_LSP_DELAY_MS"]
+    print("replaced_while_saved: what was typed is kept, and saved if Save As fails")
+
+
+def through_links(v, home):
+    """Save As through a symbolic link of any name knows the tab with its file. The link stays."""
+    configure(home)
+    folder = home / "links"
+    folder.mkdir()
+    real, link, second = folder / "notes.txt", folder / "shortcut.txt", folder / "second.txt"
+    link.symlink_to(real)
+    for first, target in ((real, link), (link, real)):
+        for changed in (True, False):
+            real.write_text("original\n")
+            second.write_text("replacement\n")
+            with start(v, home, [first, second], "second.txt", fresh=True) as app:
+                app.wait("menus filled")
+                v.key(ALT, "1")
+                focus(v, first.name)
+                if changed:
+                    v.key("x")
+                    wait_for(lambda: dirty(v, first.name), "not changed")
+                v.key(ALT, "2")
+                focus(v, "second.txt")
+                save_over(v, target)
+                if changed:
+                    app.wait(f"dialog “{target.name}” has unsaved changes in another tab", 10)
+                    sleep(0.3)
+                    v.key("Return")
+                    focus(v, first.name)
+                    assert app.clipboard() == b"xoriginal\n" and real.read_text() == "original\n", real.read_text()
+                else:
+                    app.wait(f"message Saved {target.name} · the tab with its old text is closed", 10)
+                    sleep(0.4)
+                    assert re.findall(r"^open files (.*)", app.text(), re.M)[-1] == f"1:{target.name}<", app.text()[-1500:]
+                    assert app.clipboard() == b"replacement\n" and real.read_text() == "replacement\n"
+                assert link.is_symlink() and not real.is_symlink()
+                app.process.kill()
+    print("through_links: both ways, with changes and without")
+
+
 def lookalikes(v, home):
     configure(home)
     path = home / "draft.txt"
@@ -1326,7 +1452,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, one_text, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, one_text, replaced_while_saved, through_links, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

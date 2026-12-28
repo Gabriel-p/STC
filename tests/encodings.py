@@ -8,6 +8,7 @@ import signal
 import subprocess as sp
 import sys
 
+from editor import put
 from latex import command
 from python import dirty
 from workflow import ALT, CTRL, SHIFT, configure, desktop, journals, sleep, start, type_text, wait_for
@@ -63,7 +64,7 @@ def convert(v, home):
         type_text(v, "x")
         app.save()
         assert f.read_bytes() == "źdźbło\nx".encode("iso8859-2")
-        sp.run(["xclip", "-selection", "clipboard"], input="λ".encode(), env=v.env, check=True)
+        put(v, "λ")
         v.key(CTRL, "v")
         sleep(0.2)
         app.save()
@@ -256,7 +257,7 @@ def project(v, home):
         sp.run(git + args, cwd=root, check=True, env=os.environ | {"HOME": str(home)})
     with start(v, home, [root, root / "latin.txt"], "latin.txt", fresh=True) as app:
         app.wait("changes latin.txt against=git added=0 modified=0 removed=0")
-        sp.run(["xclip", "-selection", "clipboard"], input="café".encode(), env=v.env, check=True)
+        put(v, "café")
         v.key(CTRL, SHIFT, "f")
         sleep(0.3)
         type_text(v, "caf")
@@ -310,7 +311,7 @@ def large(v, home):
             sleep(0.2)
             v.key(CTRL, "c")
             wait_for(lambda: copied(v) == b"needle", lambda: copied(v), 20)
-            sp.run(["xclip", "-selection", "clipboard"], input=b"", env=v.env, check=True)
+            put(v, b"")
     print("large: 165 MiB opened, edited, searched and saved")
 
 

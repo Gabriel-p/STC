@@ -1418,7 +1418,7 @@ bool Window::close_tab(Group &g, int index) {
     // First what was asked for before: the tab would take the text with it, and
     // whether the save works decides if there is anything to ask.
     const bool reads = b->reloading && b->dirty;  // Its text was discarded.
-    if (views == 1 && (b->saving || reads || wished(Wish::SaveAs, b.get()) || wished(Wish::Revert, b.get()))) {
+    if (views == 1 && (b->saving || b->held || reads || wished(Wish::SaveAs, b.get()) || wished(Wish::Revert, b.get()))) {
         wish(Wish::Close, b);
         message(b->name() + (reads ? " closes once it is read from the disk." : " closes once it is saved."));
         return true;

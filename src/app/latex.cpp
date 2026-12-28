@@ -517,10 +517,12 @@ std::vector<fs::path> Window::latex_participants(const LatexRoot &r, tex::FileFa
 // ── Builds ──────────────────────────────────────────────────────────────
 
 void Window::latex_build() {
-    when_read([this] {
-        Buffer *b = current().shown;
-        const uint64_t from = b ? b->serial : 0;
-        latex_with_root(b, true, [this, from](LatexRoot &r) {
+    BufferPtr shown;
+    for (auto &open : buffers)
+        if (open.get() == current().shown) shown = open;
+    if (!shown) return latex_with_root(nullptr, true, {});
+    when_named(shown, "Not building: ", [this](const BufferPtr &b) {
+        latex_with_root(b.get(), true, [this, from = b->serial](LatexRoot &r) {
             r.view_from = from;
             latex_request_build(r);
         });
@@ -561,7 +563,9 @@ void Window::latex_request_build(LatexRoot &r) {
                 schedule_python_status();
             } else if (!(root->process && root->process->running())) {
                 root->again = false;
-                latex_start(*root);
+                when_read([this, root] {  // Another build that began meanwhile has the same texts.
+                    if (!(root->process && root->process->running())) latex_start(*root);
+                });
             }  // Otherwise the running build starts the next one when it ends.
         });
         save(b);

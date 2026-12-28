@@ -292,7 +292,7 @@ void Window::choose_project() {
     auto *picker = gtk_file_chooser_dialog_new("Open Project", GTK_WINDOW(window), GTK_FILE_CHOOSER_ACTION_OPEN,
                                                "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, nullptr);
     name_filter(GTK_FILE_CHOOSER(picker));
-    const auto known = project_file::recent(state_dir);
+    const auto known = project_file::recent(state_dir, 1);
     const fs::path from = !project_file.empty() ? project_file.parent_path()
                           : !known.empty() ? known.front().parent_path()
                           : !project_root.empty() ? project_root : fs::path(g_get_home_dir());
@@ -311,11 +311,8 @@ void Window::choose_project() {
 
 void Window::recent_projects() {
     palette_items.clear();
-    for (const auto &file : project_file::recent(state_dir)) {
-        if (file == project_file) continue;
+    for (const auto &file : project_file::recent(state_dir, 50, project_file))
         palette_items.push_back({project_file::title(file), home_path(file.parent_path()), [this, file] { open_path(file); }});
-        if (palette_items.size() == 50) break;
-    }
     if (palette_items.empty())
         return message("No other projects yet. Project: Save Project As makes one of this window.");
     show_items("Open a recent project");

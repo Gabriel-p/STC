@@ -15,8 +15,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
-from blocks import goto, put_clipboard
-from editor import CTRL, clock, desktop, sleep, wait_for
+from blocks import goto
+from editor import CTRL, clock, desktop, put, sleep, wait_for
 from project import command
 from workflow import configure, start, type_text
 
@@ -95,7 +95,7 @@ def citations(v, home):
     s = server(v)
     with start(v, home, [tex], "paper.tex", fresh=True) as app:
         sleep(0.4)
-        put_clipboard(v, "https://doi.org/10.1051/0004-6361/201424946")
+        put(v, "https://doi.org/10.1051/0004-6361/201424946")
         goto(v, 5)
         ask(v, app)  # The clipboard has it.
         app.wait("citation added Perren_2015", timeout=15)
@@ -113,7 +113,7 @@ def citations(v, home):
         app.save()
         assert "\\citep{old,Perren_2015} and" in tex.read_text(), tex.read_text()
         assert len(Papers.asked) == count and bib.read_text() == text
-        put_clipboard(v, "")
+        put(v, "")
         goto(v, 5)
         v.key("End")
         ask(v, app, "arXiv:1408.4803")
@@ -122,7 +122,7 @@ def citations(v, home):
         app.wait("message Could not add 10.1234/none: there is no entry for it", timeout=15)
         ask(v, app, "words")
         app.wait("message That is no DOI")
-        put_clipboard(v, "2015A&A...576A...6P")
+        put(v, "2015A&A...576A...6P")
         ask(v, app)
         app.wait("message ADS asks for a token")
         assert all("perren" not in str(h).lower() and h.get("User-Agent") == "bibtex-client/1.0" for _, h in Papers.asked), Papers.asked
@@ -139,7 +139,7 @@ def citations(v, home):
         sleep(0.3)
         goto(v, 1)
         v.key("End")
-        put_clipboard(v, "https://ui.adsabs.harvard.edu/abs/2015A%26A...576A...6P/abstract")
+        put(v, "https://ui.adsabs.harvard.edu/abs/2015A%26A...576A...6P/abstract")
         ask(v, app)
         app.wait("citation added", timeout=15)
         sleep(0.3)

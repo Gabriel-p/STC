@@ -392,9 +392,7 @@ void Window::build_sidebar_frame() {
 }
 
 Window::Recents Window::recents() const {
-    Recents r{project_file::recent(state_dir), {recent_folders.begin(), recent_folders.end()}};
-    std::erase(r.projects, project_file);
-    if (r.projects.size() > 5) r.projects.resize(5);
+    Recents r{project_file::recent(state_dir, 5, project_file), {recent_folders.begin(), recent_folders.end()}};
     if (r.folders.size() > 8) r.folders.resize(8);
     return r;
 }

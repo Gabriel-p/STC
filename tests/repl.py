@@ -6,11 +6,10 @@ home and reads a REPL tab by selecting all of it and copying.
 
 import re
 import shutil
-import subprocess as sp
 import sys
 from pathlib import Path
 
-from editor import CTRL, desktop, selected, sleep, wait_for
+from editor import CTRL, desktop, put, selected, sleep, wait_for
 from project import command
 from workflow import ALT, SHIFT, configure, start, type_text
 
@@ -39,7 +38,7 @@ def make_env(folder):
 
 def screen(v):
     """The text of the tab in front. Leaves the caret at its end."""
-    sp.run(["xclip", "-selection", "clipboard"], input=b"", env=v.env, check=True)
+    put(v, b"")
     v.key(CTRL, "a")
     v.key(CTRL, "Insert")  # Ctrl+C would interrupt when there is no text yet.
     sleep(0.1)
@@ -147,6 +146,107 @@ def changed_outside(v, home):
         app.wait("message Run cancelled: main.py was not saved.")
         assert main.read_text() == "print('third')\n" and app.text().count("repl started pid=") == 1
     print("changed_outside: the tab is read again before it runs")
+
+
+def run_what_was_asked(v, home):
+    """F5 runs the document that was in front, under its last name, with the text that its tab shows."""
+    # They import this file.
+    from projects import focus
+    from python import FAKE, dirty, python_settings
+    from safety import save_over
+
+    script = "from pathlib import Path\nPath(__file__).with_name('result.txt').write_text('%s')\n"
+    proj = home / "asked"
+    main, other, result = proj / "main.py", proj / "other.py", proj / "result.txt"
+
+    def fresh(text=script % "FIRST"):
+        shutil.rmtree(proj, ignore_errors=True)
+        proj.mkdir()
+        other.write_text("v = 1\n")
+        if text:
+            main.write_text(text)
+
+    def replace(text):
+        (proj / "new").write_text(text)
+        (proj / "new").rename(main)
+
+    def shown(app):
+        """What ran, and the text of the tab."""
+        wait_for(result.exists, lambda: app.text()[-2500:], 15)
+        display.wait_window(v, "Python")
+        sleep(0.3)
+        v.key(CTRL, "w")
+        focus(v, ".py")
+        sleep(0.3)
+        return result.read_text(), app.clipboard().decode()
+
+    # Made after its tab was opened, and a preview, which is no text with changes.
+    settings(home)
+    for text in ("", "#" + "a" * 270_000 + "\n" + script % "FIRST"):
+        fresh(text)
+        with start(v, home, [main], "main.py", fresh=True) as app:
+            app.wait("menus filled")
+            sleep(0.5)
+            replace(script % "SECOND")
+            v.key("F5")
+            app.wait("message Reloaded main.py from disk.")
+            assert shown(app) == ("SECOND", script % "SECOND"), app.text()[-2000:]
+            assert "unsaved edits" not in app.text()
+            type_text(v, "#")  # And the text can be edited.
+            wait_for(lambda: dirty(v, "main.py"), "read-only")
+            app.process.kill()
+
+    v.env["FAKE_LSP_DELAY_MS"] = "2000"
+    try:
+        python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", format_timeout_ms="9000")
+
+        def formatting(app, tab):
+            """The tab is changed, and F5 in the other one waits for its save."""
+            app.wait("lsp Ruff ready", 20)
+            v.key(ALT, tab)
+            focus(v, "other.py")
+            type_text(v, "x")
+            wait_for(lambda: dirty(v, "other.py"), "not changed")
+            v.key(ALT, "2")
+            focus(v, "main.py")
+            v.key("F5")
+            app.wait("message Formatting other.py")
+
+        # Changed while another file is saved.
+        fresh()
+        with start(v, home, [other, main], "main.py", fresh=True) as app:
+            formatting(app, "1")
+            replace(script % "SECOND")
+            assert shown(app) == ("SECOND", script % "SECOND"), app.text()[-2000:]
+            app.process.kill()
+
+        # Closed meanwhile.
+        fresh()
+        with start(v, home, [other, main], "main.py", fresh=True) as app:
+            formatting(app, "1")
+            v.key(CTRL, "w")
+            app.wait("message Not run: main.py was closed.", 10)
+            sleep(0.5)
+            assert "repl opened" not in app.text() and not result.exists()
+            app.process.kill()
+
+        # Save As gives it another name.
+        fresh()
+        with start(v, home, [main], "main.py", fresh=True) as app:
+            app.wait("lsp Ruff ready", 20)
+            v.key(CTRL, "End")
+            type_text(v, "x = 1")
+            save_over(v, proj / "copy.py")
+            app.wait("message Formatting main.py")
+            focus(v, "main.py")
+            v.key("F5")
+            assert "saved bytes" not in app.text()  # Not yet.
+            wait_for(result.exists, lambda: app.text()[-2500:], 15)
+            assert re.findall(r"repl started .* args=(.*)", app.text()) == [str(proj / "copy.py")], app.text()[-2000:]
+            app.process.kill()
+    finally:
+        del v.env["FAKE_LSP_DELAY_MS"]
+    print("run_what_was_asked: made later, a preview, changed or closed meanwhile, and with a new name")
 
 
 def prompt(v, home):
@@ -471,7 +571,7 @@ def cells(v, home):
         assert f.read_text().endswith("c = b / 0\n")
 
 
-TESTS = [run_file, changed_outside, prompt, discovery, panes, options, output, cells]
+TESTS = [run_file, changed_outside, run_what_was_asked, prompt, discovery, panes, options, output, cells]
 
 
 def run():

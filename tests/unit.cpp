@@ -2840,7 +2840,8 @@ void test_project_file(const fs::path &root) {
     auto place = pf::find_place(state, file, id);
     CHECK(place.id == id && place.before.empty() && place.state == state / "projects" / id);
     pf::remember_place(place, file);
-    CHECK(pf::recent(state) == std::vector<fs::path>{file});
+    CHECK(pf::recent(state, 5) == std::vector<fs::path>{file});
+    CHECK(pf::recent(state, 0).empty() && pf::recent(state, 5, file).empty());
     // A symbolic link is the same project.
     fs::create_symlink(file, base / "link.project.stc");
     CHECK(pf::app_id(base / "link.project.stc") == pf::app_id(file) && pf::app_id(file) != pf::app_id(other));

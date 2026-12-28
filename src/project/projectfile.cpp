@@ -218,18 +218,20 @@ std::optional<fs::path> owner_of(const fs::path &state_dir, const fs::path &file
     return best;
 }
 
-std::vector<fs::path> recent(const fs::path &state_dir) {
+std::vector<fs::path> recent(const fs::path &state_dir, size_t most, const fs::path &without) {
     std::vector<std::pair<int64_t, fs::path>> found;
-    std::error_code ec;
-    for (const auto &place : places(state_dir)) {
-        const Stamp stamp = Stamp::of(place / "path");
-        const fs::path file = stamp.exists ? read(place / "path") : "";
-        if (!file.empty() && fs::is_regular_file(file, ec)) found.emplace_back(-stamp.mtime_ns, file);
-    }
+    for (const auto &place : places(state_dir))
+        if (const Stamp stamp = Stamp::of(place / "path"); stamp.exists) found.emplace_back(-stamp.mtime_ns, place / "path");
     std::sort(found.begin(), found.end());
+    // Only as many as are wanted are read and looked for on the disk.
     std::vector<fs::path> out;
-    for (const auto &[when, file] : found)
-        if (std::find(out.begin(), out.end(), file) == out.end()) out.push_back(file);
+    std::error_code ec;
+    for (const auto &[when, place] : found) {
+        if (out.size() == most) break;
+        const fs::path file = read(place);
+        if (!file.empty() && file != without && std::find(out.begin(), out.end(), file) == out.end() && fs::is_regular_file(file, ec))
+            out.push_back(file);
+    }
     return out;
 }
 

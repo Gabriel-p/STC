@@ -28,6 +28,18 @@ def selected(v, selection):
     )
 
 
+def put(v, text, selection="clipboard"):
+    """Sets the clipboard. xclip can end before it is its own, and would then take it after a copy of STC."""
+    text = text.encode() if isinstance(text, str) else text
+    sp.run(["xclip", "-selection", selection], input=text, env=v.env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True, timeout=5)
+
+    def there():
+        out = sp.run(["xclip", "-o", "-selection", selection], env=v.env, capture_output=True, timeout=5)
+        return out.returncode == 0 and out.stdout == text
+
+    wait_for(there, "the clipboard was not set", 10)
+
+
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")

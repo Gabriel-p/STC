@@ -105,6 +105,8 @@ struct Buffer {
     fs::path saving_to;           // Its file, which is not path yet in Save As.
     bool formatting = false;      // That save waits for Ruff, and has written nothing yet.
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
+    bool held = false;            // To be saved, once Save As from another tab has not replaced its file.
+    std::optional<Format> held_format;
     std::optional<Saved> agreed;  // For Quit, while it waits for its turn: the text that the answer was about.
     bool reloading = false;    // Its text is being read again from the disk.
     bool discarded = false;    // And the one that is still shown was given up, so it must not be saved.
@@ -627,7 +629,11 @@ struct Window {
     bool wished(Wish::What what, const Buffer *b) const;
     void wish(Wish::What what, const BufferPtr &b);
     void next_wish();
-    std::vector<std::function<void()>> after_reads;
+    struct AfterRead {
+        std::function<void()> then;
+        bool looked;  // At the disk.
+    };
+    std::vector<AfterRead> after_reads;
     void when_read(std::function<void()> then);  // Once every tab without changes has the text on the disk.
     bool reading() const;
     void wish_later();
@@ -646,7 +652,10 @@ struct Window {
     void request_quit(bool signal);
     void finish_quit();
     void remember_recent(const fs::path &path);
-    BufferPtr other_text_of(const fs::path &path, const Buffer *b);
+    bool is_open(const BufferPtr &b) const;
+    void when_named(const BufferPtr &b, const std::string &otherwise, std::function<void(const BufferPtr &)> then);
+    std::vector<BufferPtr> other_texts_of(const fs::path &path, const Buffer *b);
+    bool being_replaced(const Buffer *b);
     bool may_replace(const fs::path &target, const Buffer *b);  // Tells if not.
     std::string take_tabs(const BufferPtr &b);
 
@@ -1662,7 +1671,7 @@ struct Window {
     // Python runs and prompts in tabs (repl.cpp).
     std::weak_ptr<Buffer> last_repl;
     void python_run(bool interactive);
-    void run_saved(bool interactive, const fs::path &file, int from);  // Saves every changed file first.
+    void save_before_run(std::function<void()> then);
     int repl_group(int from);
     void open_repl(bool interactive, const fs::path &file, int from);
     void start_repl(const BufferPtr &b, const fs::path &file, const fs::path &folder, std::vector<std::string> base);

@@ -40,14 +40,29 @@ bool has_selection(const Editor &e) { return !e.send(SCI_GETSELECTIONEMPTY); }
 // Runs the current file, or opens a prompt when it is not asked to or the tab
 // has no file. Every changed file is saved first.
 void Window::python_run(bool interactive) {
-    Buffer *b = active_buffer();
-    const fs::path file = b ? b->path : fs::path();
-    if (!interactive && !file.empty() && b->lang != Language::Python)
-        return message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
-    when_read([this, interactive, file, from = focus] { run_saved(interactive, file, from); });
+    BufferPtr b;
+    for (auto &open : buffers)
+        if (open.get() == active_buffer()) b = open;
+    const bool runs = !interactive && b && (!b->path.empty() || b->saving);
+    if (!runs) {
+        save_before_run([this, interactive, file = b ? b->path : fs::path(), from = focus] { open_repl(interactive, file, from); });
+        return;
+    }
+    when_named(b, "Not run: ", [this, from = focus](const BufferPtr &b) {
+        if (b->lang != Language::Python)
+            return message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
+        save_before_run([this, from, name = b->name(), weak = std::weak_ptr<Buffer>(b)] {
+            const BufferPtr b = weak.lock();
+            if (!is_open(b)) return message("Not run: " + name + " was closed.");
+            if (b->dirty && b->conflict)  // Typed and changed since the save.
+                return message("Not run: " + name + " changed on disk, and you have changes too. Save it first.");
+            open_repl(false, b->path, from);
+        });
+    });
 }
 
-void Window::run_saved(bool interactive, const fs::path &file, int from) {
+// The disk is looked at once more after the saves, as they can take a while.
+void Window::save_before_run(std::function<void()> then) {
     std::vector<BufferPtr> changed;
     for (auto &other : buffers)
         if (other->dirty && other->ready && !other->path.empty() && !other->preview) changed.push_back(other);
@@ -56,14 +71,13 @@ void Window::run_saved(bool interactive, const fs::path &file, int from) {
         std::string failed;
     };
     auto wait = std::make_shared<Wait>(Wait{changed.size(), {}});
-    auto go = [this, interactive, file, from] { open_repl(interactive, file, from); };
-    if (changed.empty()) return go();
+    if (changed.empty()) return then();
     for (auto &other : changed) {
-        other->after_save.push_back([this, wait, go, name = other->name()](bool ok) {
+        other->after_save.push_back([this, wait, then, name = other->name()](bool ok) {
             if (!ok && wait->failed.empty()) wait->failed = name;
             if (--wait->left || closed || quitting) return;
             if (!wait->failed.empty()) return message("Run cancelled: " + wait->failed + " was not saved.");
-            go();
+            when_read(then);
         });
     }
     for (auto &other : changed) save(other);

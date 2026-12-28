@@ -2,6 +2,15 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.9-alpha · 28 December 2026
+
+- Fixed: STC could stop responding if you saved a file in one tab while Save As was replacing it from another. This came with 0.9.8. That save waits now. If Save As succeeds, what you typed stays in an untitled tab. If it fails, your save goes on.
+- Fixed: Ctrl+B built the document of the tab you went to while changed files were being read. It builds the one that was in front when you pressed it. This came with 0.9.8.
+- Fixed: F5 and Ctrl+B during Save As used the old name of the file. They wait for the new one. If the file was closed or not saved, STC says that nothing was run or built.
+- Fixed: F5 could run text that its tab did not show, if the file was made after its tab was opened, if the tab was a read-only preview, or if the file changed while another tab was being saved. STC looks at the disk again after the saves.
+- Fixed: Save As through a symbolic link with another name did not see that the file was open in a tab.
+- Fixed: typing was late after a return to a window without a folder, if there had been a thousand projects or more. This came with 0.9.8.
+
 ## 0.9.8-alpha · 28 December 2026
 
 - Fixed: Save As over a file that is open in another tab left two tabs with different texts for that file, and F5 could run the one that was not shown. The other tab goes now, or shows the saved text if it is in another pane. If it has unsaved changes, STC saves nothing and shows you that tab.

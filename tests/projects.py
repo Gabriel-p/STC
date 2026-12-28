@@ -14,12 +14,13 @@ import subprocess as sp
 import sys
 from pathlib import Path
 
-from editor import APP, CTRL, desktop, sleep, wait_for
+from editor import APP, CTRL, clock, desktop, sleep, wait_for
 from project import command
 from python import titles
 from workflow import ALT, App, configure, journals, start, type_text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+import display  # noqa: E402
 from display import wait_window  # noqa: E402
 
 ALT = "Alt_L"
@@ -962,7 +963,41 @@ def opened_last(v, home):
     print("opened_last: after closing and a crash, not once closed or replaced, and told when it is gone")
 
 
-TESTS = [opened_last, not_found, new_project, recent_list, other_ways_in, save_and_reopen, terminals, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
+def long_history(v, home):
+    """Coming back to a window without a folder costs nothing, however many projects there were."""
+    configure(home)
+    place = make(home, "history", {"a.txt": "a\n"})
+    known = home / ".local/state/stc/projects"
+    for i in range(4000):
+        file = place / f"p{i}.project.stc"
+        file.write_text("[project]\nformat=1\n[window]\ncolumns=1\n[group 0]\ntabs=\n")
+        (known / f"{i:08x}").mkdir(parents=True)
+        (known / f"{i:08x}/path").write_text(str(file))
+        os.utime(known / f"{i:08x}/path", (1000 + i, 1000 + i))
+    for name in ("p3999", "p3997"):  # The list skips what is gone.
+        (place / f"{name}.project.stc").unlink()
+    with start(v, home, [place / "a.txt"], "a.txt") as app:
+        app.wait("menus filled")
+        sleep(0.8)
+        took = []
+        for _ in range(5):
+            display.focus(v.d, v.root, 1, 0)
+            display.sync(v.d, 0)
+            sleep(0.5)
+            display.wait_window(v, "a.txt")
+            sleep(0.35)
+            edits, begin = app.text().count("edit us="), clock()
+            v.key("x")
+            wait_for(lambda: app.text().count("edit us=") > edits, "no edit", 10)
+            took.append(1000 * (clock() - begin))
+            sleep(0.3)
+        assert sorted(took)[2] < 100, took
+        v.click(60, 206)
+        app.wait(f"project launch {place / 'p3998.project.stc'}")
+    print(f"long_history: {sorted(took)[2]:.0f} ms from a key to the text")
+
+
+TESTS = [opened_last, not_found, new_project, recent_list, long_history, other_ways_in, save_and_reopen, terminals, side_by_side, current_window, moved, outside_changes, damaged, save_as_again]
 
 
 def run():

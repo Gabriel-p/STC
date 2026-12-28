@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from editor import clock, APP, CTRL, desktop, selected, sleep, wait_for
+from editor import clock, APP, CTRL, desktop, put, selected, sleep, wait_for
 from project import command, latencies, p95
 from projects import focus
 from python import FAKE, python_settings
@@ -903,8 +903,7 @@ def regex_bar(v, home):
     file.write_text("start\n")
 
     def paste(text):
-        sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
-        wait_for(lambda: selected(v, "clipboard").decode() == text, "nothing on the clipboard")
+        put(v, text)
         v.key(CTRL, "a")
         v.key(CTRL, "v")
         sleep(0.1)
@@ -2360,7 +2359,7 @@ def copy_selections(v, home):
         assert words.read_text() == "x1 y1x1 \nx2 y2x2 \nx3 y3x3 \n\n\n\n", words.read_text()
         for text, want in (("p\nq\nr\n", "x1 y1x1 p\nx2 y2x2 q\nx3 y3x3 r\n\n\n\n"),
                            ("p\nq", "x1 y1x1 pp\nq\nx2 y2x2 qp\nq\nx3 y3x3 rp\nq\n\n\n\n")):
-            sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, check=True, timeout=5)
+            put(v, text)
             v.key(CTRL, "v")
             sleep(0.3)
             app.save()
@@ -2395,7 +2394,7 @@ def copy_selections(v, home):
                 if any(lines):
                     copied(end.join(lines))
                 else:
-                    sp.run(["xclip", "-selection", "clipboard"], input=b"kept", env=v.env, check=True, timeout=5)
+                    put(v, b"kept")
                     copied("kept")  # Only carets: as ever, there is nothing to copy.
                     continue
                 v.key(CTRL, "Page_Up")
@@ -2413,10 +2412,6 @@ def copy_selections(v, home):
                 app.save()
                 assert rows.read_text() == "1 X\n2 X\n3 X\n", rows.read_text()
     print("copy_selections: from Ctrl+D and Alt+F3, whole lines, cut, pasted in parts, empty lines, and with CRLF")
-
-
-def put(v, text):
-    sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, check=True, timeout=5)
 
 
 def touching(v, home):
@@ -2701,7 +2696,7 @@ def lost_selection(v, home):
         sleep(0.4)
         mine = back()
         assert luminance(mine) < 110, mine
-        sp.run(["xclip", "-selection", "primary"], input=b"other", env=v.env, check=True)
+        put(v, b"other", "primary")
         sleep(0.4)
         assert back() == mine, (back(), mine)
         v.key(CTRL, "f")
@@ -2710,7 +2705,7 @@ def lost_selection(v, home):
         v.key("Escape")
         sleep(0.4)
         assert back() == mine, (back(), mine)
-        sp.run(["xclip", "-selection", "primary"], input=b"again", env=v.env, check=True)
+        put(v, b"again", "primary")
         sleep(0.4)
         assert luminance(back()) < 125, back()
     print("lost_selection: the colour of the selection stays dark behind the text")

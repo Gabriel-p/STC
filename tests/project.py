@@ -12,7 +12,7 @@ import subprocess as sp
 import sys
 from pathlib import Path
 
-from editor import APP, CTRL, desktop, sleep, wait_for
+from editor import APP, CTRL, desktop, put, sleep, wait_for
 from workflow import ALT, SHIFT, configure, start, type_text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
@@ -304,7 +304,7 @@ def replace_after_change(v, home):
     names = ("a.txt", "b.txt", "c.txt", "d.txt")
 
     def field(text):
-        sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+        put(v, text)
         v.key(CTRL, "a")
         v.key(CTRL, "v")
         sleep(0.1)
@@ -352,7 +352,7 @@ def replace_as_typed(v, home):
     proj.mkdir()
 
     def field(text):
-        sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+        put(v, text)
         v.key(CTRL, "a")
         v.key(CTRL, "v")
         sleep(0.1)

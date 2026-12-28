@@ -52,25 +52,38 @@ BufferPtr Window::find_buffer(const fs::path &path) {
     return nullptr;
 }
 
-// Another text of the same file, also under another name of its folder. A hard
-// link is a file of its own, as saving takes it out.
-BufferPtr Window::other_text_of(const fs::path &path, const Buffer *b) {
+// The other texts of the same file, also through a symbolic link to it or to its
+// folder. A hard link is a file of its own, as saving takes it out.
+std::vector<BufferPtr> Window::other_texts_of(const fs::path &path, const Buffer *b) {
     std::error_code ec;
     const fs::path real = fs::weakly_canonical(path, ec);
-    const auto same = [&](const fs::path &p) { return !p.empty() && (p == path || (p.filename() == path.filename() && fs::weakly_canonical(p, ec) == real)); };
+    const auto same = [&](const fs::path &p) { return !p.empty() && (p == path || fs::weakly_canonical(p, ec) == real); };
+    std::vector<BufferPtr> out;
     for (auto &other : buffers)
-        if (other.get() != b && (same(other->path) || (other->saving && same(other->saving_to)))) return other;
-    return nullptr;
+        if (other.get() != b && (same(other->path) || (other->saving && same(other->saving_to)))) out.push_back(other);
+    return out;
+}
+
+// Whether Save As from another tab is writing the file of b now.
+bool Window::being_replaced(const Buffer *b) {
+    if (b->path.empty() || std::none_of(buffers.begin(), buffers.end(), [&](const BufferPtr &o) { return o.get() != b && o->saving && o->saving_to != o->path; }))
+        return false;
+    for (const auto &other : other_texts_of(b->path, b))
+        if (other->saving && other->saving_to != other->path) return true;
+    return false;
 }
 
 // A file has one text in a window. Save As over a file that is open in another
 // tab replaces that text too, unless it would be lost.
 bool Window::may_replace(const fs::path &target, const Buffer *b) {
-    const BufferPtr other = other_text_of(target, b);
-    if (!other) return true;
+    const auto others = other_texts_of(target, b);
+    const auto busy = [](const BufferPtr &o) { return o->saving || o->reloading; };
+    auto found = std::find_if(others.begin(), others.end(), busy);
+    if (found == others.end()) found = std::find_if(others.begin(), others.end(), [](const BufferPtr &o) { return o->dirty; });
+    if (found == others.end()) return true;
+    const BufferPtr other = *found;
     const std::string name = target.filename().string();
-    if (!other->dirty && !other->saving && !other->reloading) return true;
-    if (!other->dirty) {
+    if (busy(other)) {
         message(name + " is being read or saved in another tab. Nothing was saved; try again in a moment.");
         return false;
     }
@@ -86,8 +99,9 @@ bool Window::may_replace(const fs::path &target, const Buffer *b) {
 // or go if there is one with it in their pane. Says what became of them.
 std::string Window::take_tabs(const BufferPtr &b) {
     std::string note;
-    while (const BufferPtr other = other_text_of(b->path, b.get())) {
+    for (const BufferPtr &other : other_texts_of(b->path, b.get())) {
         if (other->dirty || other->saving) {  // Typed while the file was written.
+            const bool wanted = std::exchange(other->held, false);
             copilot_forget(other.get());
             other->path.clear();
             other->label.clear();
@@ -98,7 +112,9 @@ std::string Window::take_tabs(const BufferPtr &b) {
             other->base_stale = other->need_base = true;
             schedule_flush();
             update_tabs(other.get());
-            note = "what you typed in its other tab is in " + other->name();
+            note = "what you typed in its other tab is in " + other->name() + (wanted ? " and not saved" : "");
+            if (wanted)
+                for (auto &fn : std::exchange(other->after_save, {})) fn(false);
             continue;
         }
         for (auto &g : groups) {
@@ -460,7 +476,7 @@ bool Window::confirm_close(const BufferPtr &b) {
                            {{"_Don't Save", 1}, {"_Cancel", 0}, {"_Save", 2}}, 0);
     if (answer == 2) {
         save(b);
-        if (b->saving) wish(Wish::Close, b);
+        if (b->saving || b->held) wish(Wish::Close, b);
         return false;
     }
     if (answer == 1) {
@@ -519,6 +535,12 @@ void Window::save(const BufferPtr &b, bool as, std::optional<Buffer::Format> for
             message("There is not enough memory to save " + b->name() + " again before the running save ends.");
         }
         return;
+    }
+    // Two saves of one file at a time would leave it to chance which text it has.
+    if (!as && being_replaced(b.get())) {
+        b->held = true;
+        b->held_format = format;
+        return message(b->name() + " is being replaced from another tab, by Save As. Your text stays here.");
     }
     fs::path target = b->path;
     bool overwrite = false;
@@ -671,7 +693,7 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         }
         if (moved) {
             // The servers hear that the old text is closed before they get the new one.
-            if (const BufferPtr other = other_text_of(target, b.get())) python_untrack(other.get());
+            for (const BufferPtr &other : other_texts_of(target, b.get())) python_untrack(other.get());
             python_untrack(b.get());
             Language lang = language_for(target);
             if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;  // Its text is a table still.
@@ -761,6 +783,12 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
     if (!b->queued)  // A queued save reports instead.
         for (auto &fn : std::exchange(b->after_save, {})) fn(job->status == SaveJob::Ok);
     if (b->queued) save_queued(b);
+    // Saves that waited for a Save As that did not replace their file.
+    for (const auto &other : std::vector<BufferPtr>(buffers))
+        if (other->held && !being_replaced(other.get())) {
+            other->held = false;
+            save(other, false, std::exchange(other->held_format, std::nullopt));
+        }
     next_wish();
 }
 
@@ -818,8 +846,12 @@ void Window::next_wish() {
             if (!wishes.empty() || !unsettled.empty() || !after_reads.empty() || quit_requested) wish_later();
             return;
         }
+        if (std::any_of(after_reads.begin(), after_reads.end(), [](const AfterRead &a) { return !a.looked; })) {
+            for (auto &a : after_reads) a.looked = true;  // Once, as a log that grows would never let them go.
+            check_disk();
+        }
         if (!after_reads.empty() && !reading()) {
-            for (auto &fn : std::exchange(after_reads, {})) fn();
+            for (auto &a : std::exchange(after_reads, {})) a.then();
             continue;
         }
         if (!unsettled.empty()) {
@@ -828,15 +860,14 @@ void Window::next_wish() {
             save_finished(run);
             continue;
         }
-        const auto open = [&](const BufferPtr &b) { return b && std::find(buffers.begin(), buffers.end(), b) != buffers.end(); };
-        std::erase_if(wishes, [&](const Wish &w) { return !open(w.of.lock()); });
+        std::erase_if(wishes, [&](const Wish &w) { return !is_open(w.of.lock()); });
         const bool any_saving = std::any_of(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->saving; });
         // The first kind first, and of that what was asked for first.
         auto next = wishes.end();
         for (auto it = wishes.begin(); it != wishes.end(); ++it) {
             const auto b = it->of.lock();
             // For Quit one file after the other, as each may end in a question.
-            if (b->reloading || (it->what == Wish::Save ? any_saving : b->saving || b->queued)) continue;
+            if (b->reloading || (it->what == Wish::Save ? any_saving : b->saving || b->queued || b->held)) continue;
             if (next == wishes.end() || it->what < next->what) next = it;
         }
         if (next == wishes.end()) {
@@ -1006,17 +1037,17 @@ void Window::check_disk() {
     if (closed || dialog_open) return;
     settings_changed_outside();
     for (auto b : std::vector<BufferPtr>(buffers)) {
-        if (!b->ready || b->path.empty() || b->saving || b->reloading || !b->disk.exists) continue;
+        if (!b->ready || b->path.empty() || b->saving || b->reloading) continue;
         const Stamp now = Stamp::of(b->path);
-        if (now.same(b->disk)) continue;
+        if (now.same(b->disk) || (!now.exists && !b->disk.exists)) continue;
         if (!now.exists) {
             if (!b->conflict) message(b->name() + " was deleted or moved on disk. Save to recreate it.");
             b->conflict = true;
-        } else if (!b->dirty && !b->preview) {
+        } else if (!b->dirty) {
             revert(b, false);
         } else if (!b->conflict) {
             b->conflict = true;
-            message(b->name() + " changed on disk. Your unsaved edits are kept; saving will ask first.");
+            message(b->name() + (b->disk.exists ? " changed" : " was created") + " on disk. Your unsaved edits are kept; saving will ask first.");
         }
     }
 }
@@ -1029,9 +1060,35 @@ bool Window::reading() const {
 // What runs a file uses the one on the disk. Another program may have changed it
 // while STC kept the focus, and then the tab shows it first.
 void Window::when_read(std::function<void()> then) {
+    if (dialog_open) {
+        after_reads.push_back({std::move(then), false});
+        return wish_later();
+    }
     check_disk();
     if (!reading()) return then();
-    after_reads.push_back(std::move(then));
+    after_reads.push_back({std::move(then), true});
+}
+
+bool Window::is_open(const BufferPtr &b) const {
+    return b && std::find(buffers.begin(), buffers.end(), b) != buffers.end();
+}
+
+// For what runs a document. It is the one that was in front when it was asked
+// for, under the name that it has once a running Save As has ended.
+void Window::when_named(const BufferPtr &b, const std::string &otherwise, std::function<void(const BufferPtr &)> then) {
+    const auto go = [this, weak = std::weak_ptr<Buffer>(b), otherwise, name = b->name(), then = std::move(then)] {
+        when_read([this, weak, otherwise, name, then] {
+            const BufferPtr b = weak.lock();
+            if (!is_open(b)) return message(otherwise + name + " was closed.");
+            then(b);
+        });
+    };
+    if (!b->saving || b->saving_to == b->path) return go();
+    b->after_save.push_back([this, go, otherwise, name = b->name()](bool ok) {
+        if (closed || quitting) return;
+        if (!ok) return message(otherwise + name + " was not saved.");
+        go();
+    });
 }
 
 void Window::request_quit(bool signal) {

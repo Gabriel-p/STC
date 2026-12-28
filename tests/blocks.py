@@ -5,10 +5,9 @@ symbol is in the unit tests; these drive the window.
 """
 
 import re
-import subprocess as sp
 import sys
 
-from editor import APP, CTRL, clock, desktop, selected, sleep, wait_for
+from editor import APP, CTRL, clock, desktop, put, selected, sleep, wait_for
 from project import command
 from window import geometry
 from workflow import ALT, SHIFT, configure, start, type_text
@@ -38,12 +37,8 @@ def folds(app):
     return re.findall(r"^folds (.*)$", app.text(), re.M)[-1]
 
 
-def put_clipboard(v, text):
-    sp.run(["xclip", "-selection", "clipboard"], input=text.encode(), env=v.env, check=True)
-
-
 def copied(v):
-    put_clipboard(v, "nothing")
+    put(v, "nothing")
     v.key(CTRL, "c")
     for _ in range(40):  # On a busy computer the copy takes its time.
         sleep(0.05)
@@ -194,8 +189,7 @@ def at_many_places(v, home):
         app.wait("| 8000 selections")
 
         def copies(want):
-            put_clipboard(v, "nothing")
-            wait_for(lambda: selected(v, "clipboard") == b"nothing", "the clipboard was not set")  # xclip ends before that.
+            put(v, "nothing")
             v.key(CTRL, "c")
             whole = "\n".join([want] * 8000)
             wait_for(lambda: selected(v, "clipboard").decode() == whole, lambda: f"not {want}: {selected(v, 'clipboard')[:80]}", 20)
@@ -219,7 +213,7 @@ def at_many_places(v, home):
         v.key(ALT, SHIFT, "Down")
         for _ in range(4):
             v.key(CTRL, SHIFT, "a")
-        put_clipboard(v, "nothing")
+        put(v, "nothing")
         wait_for(lambda: selected(v, "clipboard") == b"nothing", "the clipboard was not set")
         v.key(CTRL, "c")
         wait_for(lambda: selected(v, "clipboard").count(b"Xyz") in (2, 8000), lambda: str(selected(v, "clipboard")[:200]), 20)
@@ -238,7 +232,7 @@ def pasting(v, home):
             app.save()
             assert f.read_text() == want, f.read_text()
 
-        put_clipboard(v, "            for i in z:\n                print(i)\n")
+        put(v, "            for i in z:\n                print(i)\n")
         goto(v, 7)
         v.key(CTRL, SHIFT, "v")
         app.wait("pasted indented")
@@ -349,7 +343,7 @@ def indented_at_many_places(v, home):
         v.key(ALT, "Return")
         app.wait(f"| {count} selections", 20)
         sleep(0.5)
-        put_clipboard(v, "abc")
+        put(v, "abc")
         sleep(0.2)
         begin = clock()
         v.key(CTRL, SHIFT, "v")
@@ -369,7 +363,7 @@ def indented_at_many_places(v, home):
         v.key(SHIFT, "Right")
         v.key(ALT, "F3")
         sleep(0.2)
-        put_clipboard(v, "abc")
+        put(v, "abc")
         v.key(CTRL, SHIFT, "v")
         app.wait("pasted indented")
         v.key("Escape")
@@ -399,7 +393,7 @@ def indented_on_blank_lines(v, home):
                 v.key(CTRL, SHIFT, "l")
             app.wait(" selections", 20)
             sleep(0.6)
-            put_clipboard(v, "abc")
+            put(v, "abc")
             sleep(0.2)
             begin = clock()
             v.key(CTRL, SHIFT, "v")
@@ -422,7 +416,7 @@ def indented_on_blank_lines(v, home):
             v.key(ALT, SHIFT, "Down")
             sleep(0.05)
         app.wait("| 6 selections")
-        put_clipboard(v, "y()")
+        put(v, "y()")
         sleep(0.2)
         v.key(CTRL, SHIFT, "v")
         app.wait("pasted indented")

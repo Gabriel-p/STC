@@ -12,14 +12,14 @@ scenario: missing latexmk, engines and Biber, documents that share a chapter,
 !TEX root cycles, and a bibliography pass that fails after a good build.
 """
 
-import os
 import re
 import shlex
+import shutil
 import subprocess as sp
 import sys
 from pathlib import Path
 
-from editor import CTRL, desktop, sleep, wait_for
+from editor import APP, CTRL, desktop, sleep, wait_for
 from workflow import SHIFT, configure, start
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
@@ -261,7 +261,7 @@ def latex_scenario(v, home):
             wait_for(lambda: not Path(f"/proc/{pid}").exists(), "the build kept running", 3)
             (home / "slow").unlink()
             print(f"latex typing p95={p95(typed):.1f} ms max={max(typed):.1f} ms n={len(typed)}", flush=True)
-            assert p95(typed) < 20, typed
+            assert p95(typed) < (60 if "asan" in str(APP) else 20), typed
             v.key(CTRL, "q")
             assert app.process.wait(timeout=10) == 0
     finally:
@@ -495,6 +495,57 @@ def built_from_disk(v, home):
         v.key(CTRL, "q")
 
 
+def build_what_was_asked(v, home):
+    """Ctrl+B builds the document that was in front, whatever is by the time that files are read or saved."""
+    from projects import focus
+    from safety import save_over
+
+    proj = home / "asked"
+    log, one, two = proj / "output.txt", proj / "first.tex", proj / "second.tex"
+    text = "\\documentclass{article}\n\\begin{document}\n%s\n\\end{document}\n"
+    latex_settings(home, "view_after_build=false\nbuild_panel=never\n")
+    proj.mkdir()
+    for close in (False, True):
+        log.write_text("short\n")
+        one.write_text(text % "One.")
+        two.write_text(text % "Two.")
+        with start(v, home, [log, two, one], "first.tex", fresh=True) as app:
+            app.wait("menus filled")
+            sleep(0.8)
+            log.write_text("one two three\n" * (64 << 16))  # 56 MiB take a while to read.
+            v.key(CTRL, "b")
+            sleep(0.05)
+            v.key(*((CTRL, "w") if close else (ALT, "2")))
+            if close:
+                app.wait("message Not building: first.tex was closed.", 20)
+                sleep(0.5)
+                assert "latex build start" not in app.text(), app.text()[-2000:]
+            else:
+                app.wait("latex build done", 60)
+                said = app.text()
+                assert said.index("message Reloaded output.txt") < said.index("latex build start"), said[-2000:]
+                assert [p.name for p in proj.glob("*.pdf")] == ["first.pdf"], said[-2000:]
+            app.process.kill()
+
+    # Save As gives it another name. A large text takes a while to be written.
+    shutil.rmtree(proj)
+    proj.mkdir()
+    one.write_text(text % "One." + "% one two three\n" * (3 << 20))
+    with start(v, home, [one], "first.tex", fresh=True) as app:
+        app.wait("menus filled", 20)
+        sleep(1)
+        save_over(v, proj / "copy.tex")
+        app.wait("message Saving first.tex", 10)
+        focus(v, ".tex")
+        v.key(CTRL, "b")
+        app.wait("latex build start", 30)
+        assert re.findall(r"latex build start root=(\S+)", app.text()) == [str(proj / "copy.tex")], app.text()[-2000:]
+        app.wait("latex build done", 60)
+        assert [p.name for p in proj.glob("*.pdf")] == ["copy.pdf"]
+        app.process.kill()
+    print("build_what_was_asked: after a change of tab, closed, and with a new name")
+
+
 def queued_build(v, home):
     """Ctrl+B during a build saves then; the rerun builds that text, not later typing."""
     proj = home / "queued"
@@ -538,7 +589,7 @@ def run():
             failed_bibliography,
             problems_without_panel,
             snippets_and_navigation,
-            built_from_disk, queued_build,
+            built_from_disk, build_what_was_asked, queued_build,
         ]
         only = sys.argv[1:]
         for test in tests:
