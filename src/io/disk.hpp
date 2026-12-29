@@ -11,11 +11,13 @@ namespace stc {
 namespace fs = std::filesystem;
 
 // Identity of an on-disk version. Two stamps match when the inode, size and
-// modification time agree.
+// modification time agree. That does not prove that it is the same file: a new
+// one can have all three of a deleted one. holds() looks at the bytes too.
 struct Stamp {
     bool exists = false;
     uint64_t dev = 0, ino = 0, size = 0;
     int64_t mtime_ns = 0;
+    uint64_t content = 0;  // content_hash of its bytes, or 0 if they were not read.
 
     static Stamp of(const fs::path &path);
     static Stamp of(const struct stat &st);
@@ -28,6 +30,10 @@ struct Stamp {
 // as saving parts them. A number that a deleted file had says nothing.
 bool same_file(const fs::path &a, const fs::path &b);
 
+// Whether that file is this version, with the same bytes.
+bool holds(const fs::path &path, const Stamp &version);
+
+uint64_t content_hash(std::string_view data);  // Fast, and never 0.
 uint64_t fnv1a(std::string_view data, uint64_t hash = 1469598103934665603ull);
 bool write_all(int fd, std::string_view data);
 

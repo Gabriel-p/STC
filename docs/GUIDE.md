@@ -145,7 +145,7 @@ In a git repository, the bottom of the window shows the branch of the file being
 
 ## Local history
 
-STC keeps a copy of each file at every save, and one of how it was before the first. "File: Local History…" lists them, the newest first, with how many lines changed since (in files of up to 2 MiB). Choose one, then "Open Beside" to read it and copy from it, or "Restore" to put its text into the tab, which Undo takes back.
+STC keeps a copy of each file at every save, and one of what the save replaced if STC had not written that: how the file was before the first save, or what another program changed since. "File: Local History…" lists them, the newest first, with how many lines changed since (in files of up to 2 MiB). Choose one, then "Open Beside" to read it and copy from it, or "Restore" to put its text into the tab, which Undo takes back.
 
 The copies are compressed files in `~/.local/state/stc/history`, which only you can read. They are deleted 30 days after they were made (`local_history_days`), and the oldest go sooner if a file has more than 200 or all of them take more than 500 MB. Files over 10 MiB are not kept, nor are STC's settings. If a copy cannot be written, as on a full disk, STC says so once. "File: Delete Local History of This File" removes those of one file, and `local_history=false` under `[files]` stops keeping them.
 

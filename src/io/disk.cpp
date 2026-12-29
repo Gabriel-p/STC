@@ -168,6 +168,23 @@ uint64_t fnv1a(std::string_view data, uint64_t hash) {
     return hash;
 }
 
+uint64_t content_hash(std::string_view data) {
+    uint64_t hash = 0x9e3779b97f4a7c15ull ^ data.size();
+    const auto mix = [&](uint64_t word) {
+        hash = (hash ^ word) * 0xff51afd7ed558ccdull;
+        hash ^= hash >> 32;
+    };
+    uint64_t word = 0;
+    for (; data.size() >= sizeof word; data.remove_prefix(sizeof word)) {
+        std::memcpy(&word, data.data(), sizeof word);
+        mix(word);
+    }
+    word = 0;
+    std::memcpy(&word, data.data(), data.size());
+    mix(word);
+    return hash ? hash : 1;
+}
+
 Stamp Stamp::of(const struct stat &st) {
     Stamp s;
     s.exists = true;
@@ -194,6 +211,26 @@ bool same_file(const fs::path &a, const fs::path &b) {
     return !ec && real == fs::canonical(b, ec) && !ec;
 }
 
+bool holds(const fs::path &path, const Stamp &version) {
+    if (!version.exists || !version.content) return false;
+    try {
+        const Descriptor fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+        struct stat st;
+        if (fd < 0 || ::fstat(fd, &st) || !S_ISREG(st.st_mode) || !Stamp::of(st).same(version)) return false;
+        std::string data(static_cast<size_t>(st.st_size), '\0');
+        size_t done = 0;
+        while (done < data.size()) {
+            const auto count = ::read(fd, data.data() + done, data.size() - done);
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) return false;
+            done += count;
+        }
+        return content_hash(data) == version.content;
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
+}
+
 bool Stamp::same(const Stamp &o) const {
     if (exists != o.exists) return false;
     return !exists || (dev == o.dev && ino == o.ino && size == o.size && mtime_ns == o.mtime_ns);
@@ -202,16 +239,16 @@ bool Stamp::same(const Stamp &o) const {
 std::string Stamp::encode() const {
     if (!exists) return "none";
     char text[128];
-    std::snprintf(text, sizeof text, "%" PRIu64 ":%" PRIu64 ":%" PRIu64 ":%" PRId64,
-                  dev, ino, size, mtime_ns);
+    std::snprintf(text, sizeof text, "%" PRIu64 ":%" PRIu64 ":%" PRIu64 ":%" PRId64 ":%" PRIu64,
+                  dev, ino, size, mtime_ns, content);
     return text;
 }
 
 Stamp Stamp::decode(std::string_view text) {
     Stamp s;
     std::string copy(text);
-    if (std::sscanf(copy.c_str(), "%" SCNu64 ":%" SCNu64 ":%" SCNu64 ":%" SCNd64,
-                    &s.dev, &s.ino, &s.size, &s.mtime_ns) == 4)
+    if (std::sscanf(copy.c_str(), "%" SCNu64 ":%" SCNu64 ":%" SCNu64 ":%" SCNd64 ":%" SCNu64,
+                    &s.dev, &s.ino, &s.size, &s.mtime_ns, &s.content) >= 4)  // Before 0.9.11 without the last.
         s.exists = true;
     return s;
 }
@@ -322,6 +359,7 @@ void LoadJob::load() {
     }
     data.resize(done);
     stamp = Stamp::of(after);
+    stamp.content = content_hash(data);
     auto found = to_utf8(data);
     if (!found) {
         error = "This is a binary file, not text.";
@@ -467,6 +505,7 @@ void SaveJob::write() {
     }
     status = Ok;
     result = Stamp::of(real);
+    result.content = content_hash(bytes);
     const int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dfd >= 0) {
         ::fsync(dfd);

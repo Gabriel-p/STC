@@ -393,7 +393,7 @@ void Window::build_sidebar_frame() {
 
 // A little later, as the click that brings the window to the front may be on one of them.
 void Window::recents_soon() {
-    if (recents_timer || !project_root.empty() || !gtk_widget_get_visible(sidebar)) return;
+    if (recents_timer || !project_root.empty()) return;
     recents_timer = g_timeout_add(300, [](gpointer data) -> gboolean {
         auto *w = static_cast<Window *>(data);
         GdkModifierType keys{};
@@ -401,6 +401,7 @@ void Window::recents_soon() {
                                        nullptr, nullptr, &keys);
         if (keys & GDK_BUTTON1_MASK) return G_SOURCE_CONTINUE;
         w->recents_timer = 0;
+        if (!w->project_root.empty() || !gtk_widget_get_visible(w->sidebar)) return G_SOURCE_REMOVE;
         if (std::exchange(w->recents_reading, true)) {
             w->recents_again = true;
             return G_SOURCE_REMOVE;
@@ -430,10 +431,15 @@ Window::Recents Window::recents_now(std::vector<fs::path> projects) const {
 }
 
 // The first list looks at the latest projects only, and a full one follows if
-// too many of those are gone.
+// too many of those are gone. Until then the projects of the last one stay.
 void Window::fill_sidebar_empty(std::optional<std::vector<fs::path>> projects) {
     bool more = false;
     if (!projects) projects = project_file::recent(state_dir, 5, project_file, 50, &more);
+    std::error_code ec;
+    if (more)
+        for (const fs::path &p : recents_shown.projects)
+            if (projects->size() < 5 && p != project_file && std::find(projects->begin(), projects->end(), p) == projects->end() && fs::is_regular_file(p, ec))
+                projects->push_back(p);
     GList *old = gtk_container_get_children(GTK_CONTAINER(sidebar_empty));
     for (GList *item = old; item; item = item->next) gtk_widget_destroy(GTK_WIDGET(item->data));
     g_list_free(old);
@@ -1204,7 +1210,7 @@ void Window::preview_file(const fs::path &where) {
     const fs::path path = normalize(where);
     Group &g = current();
     if (trace) std::fprintf(stderr, "preview %s\n", path.filename().c_str());
-    if (BufferPtr b = text_to_open(path)) {
+    if (BufferPtr b = text_of(path)) {
         for (auto *grp : shown_groups(&g)) {
             for (size_t i = 0; i < grp->tabs.size(); ++i)
                 if (grp->tabs[i].buf == b) {
@@ -1261,15 +1267,18 @@ void Window::close_preview(Group &g, Buffer *b) {
     }
 }
 
-BufferPtr Window::open_hidden(const fs::path &where) {
+// A tab with changes stays with its name here, as nobody asks for each file.
+BufferPtr Window::open_hidden(const fs::path &where, Group &g) {
     const fs::path path = normalize(where);
-    if (BufferPtr b = text_to_open(path)) return b;
+    if (BufferPtr b = text_of(path)) return b;
+    if (BufferPtr moved = moved_to(path); moved && !moved->dirty) return take_along(moved, path), moved;
     auto b = make_buffer();
     b->path = path;
+    if (opening && !opening->stale) opening->add(b);
     b->lang = language_for(path);
     b->wrap = settings.get(b->lang).wrap || force_wrap;
     b->minimap = settings.get(b->lang).minimap;
-    add_tab(current(), b);
+    add_tab(g, b);
     load(b);
     return b;
 }
@@ -1498,6 +1507,7 @@ void Window::moved_on_disk(const fs::path &from, const fs::path &to) {
         }
         python_untrack(b.get());
         b->path = now;
+        b->kept_as = {};  // That name may have a history of its own.
         b->label.clear();
         Language lang = language_for(now);
         if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;

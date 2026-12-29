@@ -113,14 +113,14 @@ bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int
     return true;
 }
 
-bool keep_first(const fs::path &root, const fs::path &path, const Limits &limits) {
+bool keep_present(const fs::path &root, const fs::path &path, const Limits &limits) {
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
     if (ec) {
         errno = ec.value();
         return errno == ENOENT;  // A new file.
     }
-    if (size > limits.file_bytes || any(root, path)) return true;
+    if (size > limits.file_bytes) return true;
     std::string text;
     errno = 0;
     if (!slurp(path, text)) {

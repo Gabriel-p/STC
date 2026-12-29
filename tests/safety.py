@@ -1358,7 +1358,7 @@ def replaced_while_saved(v, home):
     v.env["FAKE_LSP_DELAY_MS"] = "6000" if "asan" in str(APP) else "2500"
     try:
         python_settings(home, type_checker="none", ruff_command=FAKE, format_on_save="true", format_timeout_ms="20000")
-        for more in ("", "y", "undo"):
+        for more in ("", "y", "undo", "undone"):
             taken.write_text("v = 1\n")
             source.write_text("v = 2\n")
             with start(v, home, [taken, source], "source.py", fresh=True) as app:
@@ -1374,6 +1374,9 @@ def replaced_while_saved(v, home):
                 if more:
                     v.key(CTRL, "z") if more == "undo" else v.key("y")
                     sleep(0.2)
+                if more == "undone":
+                    v.key(CTRL, "z")
+                    sleep(0.2)
                 folder.chmod(0o500)
                 try:
                     app.wait("dialog Could not save “source.py”", 60)
@@ -1385,9 +1388,12 @@ def replaced_while_saved(v, home):
                 assert taken.read_text() == "xv = 1\n" and source.read_text() == "v = 2\n", taken.read_text()
                 focus(v, "taken.py")
                 sleep(0.3)
-                assert dirty(v, "taken.py") == bool(more), (more, titles(v))
-                assert app.clipboard().decode() == {"": "x", "y": "xy", "undo": ""}[more] + "v = 1\n"
-                if more:  # Back to what is on the disk.
+                changed = more in ("y", "undo")
+                assert dirty(v, "taken.py") == changed, (more, titles(v))
+                # The message tells of newer text only if there is one.
+                assert (", and the newer text is not saved" in app.text()) == changed, (more, app.text()[-1500:])
+                assert app.clipboard().decode() == {"": "x", "y": "xy", "undo": "", "undone": "x"}[more] + "v = 1\n"
+                if changed:  # Back to what is on the disk.
                     v.key(CTRL, "y" if more == "undo" else "z")
                     wait_for(lambda: not dirty(v, "taken.py"), lambda: str(titles(v)))
                     assert app.clipboard() == b"xv = 1\n"

@@ -2,6 +2,15 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.11-alpha · 29 December 2026
+
+- Fixed: a preview in Go to File or in the side bar could give a file the tab of another one that was gone, also if you left it with Escape. "Save All" could then write your unsaved changes over the wrong file. This came with 0.9.10. A preview changes no tab now, and a tab goes along with a moved file only if the file still has the same text. If the tab has unsaved changes, STC asks first.
+- Fixed: the local history did not keep what another program had written to a file since STC last saved it, when you then saved the file, chose "Overwrite", or replaced it with Save As.
+- Fixed: "Replace" in Find in Files froze the window while it opened hundreds of files, longer since 0.9.10. The window answers meanwhile now.
+- Fixed: opening hundreds of files at once took longer since 0.9.10.
+- Fixed: the recent projects could vanish when the side bar was hidden and shown again, if many projects were gone. This came with 0.9.10.
+- Fixed: the message after a save said that newer text was not saved, also if you had undone it.
+
 ## 0.9.10-alpha · 28 December 2026
 
 - Fixed: STC could show another file than the one you opened. After `git checkout` or another program had deleted an open file and made a new one, the new one could open as the old one, with the old text, and what you typed was saved under the old name.

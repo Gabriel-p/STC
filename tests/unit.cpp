@@ -181,6 +181,19 @@ void test_stamp(const fs::path &dir) {
     const Stamp s = Stamp::of(file);
     CHECK(s.exists && s.size == 3);
     CHECK(Stamp::decode(s.encode()).same(s));
+    // A version is known by its bytes too, also after a restart, but not one whose bytes were not read.
+    Stamp read = s;
+    read.content = content_hash("abc");
+    CHECK(!holds(file, s) && holds(file, read) && holds(file, Stamp::decode(read.encode())));
+    CHECK(Stamp::decode("1:2:3:-4").exists && Stamp::decode("1:2:3:-4").mtime_ns == -4 && !Stamp::decode("1:2:3:-4").content);
+    read.content = content_hash("abd");
+    CHECK(!holds(file, read) && !holds(dir / "missing", read));
+    const std::string words(40, 'w');
+    for (size_t i = 0; i < words.size(); ++i) {
+        std::string other = words;
+        other[i] = 'v';
+        CHECK(content_hash(other) != content_hash(words) && content_hash(std::string_view(words).substr(0, i)) != content_hash(words));
+    }
     CHECK(!Stamp::of(dir / "missing").exists);
 }
 
@@ -990,16 +1003,20 @@ void test_history(const fs::path &dir) {
     ::chmod(closed.c_str(), 0500);
     if (::access(closed.c_str(), W_OK)) {
         CHECK(!history::add(closed, saved, "text", now) && errno == EACCES);
-        CHECK(!history::keep_first(closed, saved) && errno == EACCES);
+        CHECK(!history::keep_present(closed, saved) && errno == EACCES);
     }
     ::chmod(closed.c_str(), 0700);
-    CHECK(history::keep_first(closed, saved) && history::keep_first(closed, saved) && history::keep_first(closed, dir / "none.txt"));
+    CHECK(history::keep_present(closed, saved) && history::keep_present(closed, saved) && history::keep_present(closed, dir / "none.txt"));
     CHECK(history::list(closed, saved).size() == 1);
+    // What another program wrote since the last version is one of its own.
+    std::ofstream(saved) << "more";
+    CHECK(history::keep_present(closed, saved) && history::keep_present(closed, saved));
+    CHECK(history::list(closed, saved).size() == 2 && history::read(history::list(closed, saved)[0], text) && text == "more");
     // Nor is one that is there and cannot be read taken for a new one.
     const fs::path unread = dir / "unread.txt";
     std::ofstream(unread) << "text";
     ::chmod(unread.c_str(), 0200);
-    if (::access(unread.c_str(), R_OK)) CHECK(!history::keep_first(closed, unread) && errno == EACCES);
+    if (::access(unread.c_str(), R_OK)) CHECK(!history::keep_present(closed, unread) && errno == EACCES);
     ::chmod(unread.c_str(), 0600);
 }
 

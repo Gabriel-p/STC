@@ -13,7 +13,7 @@ import subprocess as sp
 import sys
 from pathlib import Path
 
-from editor import APP, CTRL, desktop, put, sleep, wait_for
+from editor import APP, CTRL, clock, desktop, put, sleep, wait_for
 from workflow import ALT, SHIFT, configure, start, type_text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
@@ -389,6 +389,7 @@ def right_file(v, home):
         command(v, "save all")
 
     moved = "message archive.txt was moved, and its tab is active.txt now."
+    question = "dialog Was “archive.txt” moved to “active.txt”?"
     # Moved into the folder or within it, by another program, while it is open.
     for way, old in (("open", base / "archive.txt"), ("changed", work / "archive.txt"), ("replace", base / "archive.txt")):
         fresh()
@@ -413,7 +414,24 @@ def right_file(v, home):
                 wait_for(lambda: files() == {"work/active.txt": "bar\n", "work/other.txt": "nothing\n"}, lambda: str(files()))
             else:
                 sleep(1.5)
-                choose(app, "active")
+                if way == "changed":  # STC asks before the changes go along.
+                    v.key(CTRL, "p")
+                    sleep(0.4)
+                    type_text(v, "active")
+                    sleep(0.5)
+                    v.key("Return")
+                    app.wait(question)
+                    sleep(0.3)
+                    v.key(ALT, "m")
+                    wait_window(v, "active.txt (work) - STC")
+                    sleep(0.4)
+                    v.key(CTRL, "n")
+                    app.wait("tabs=3\n")  # With this one, as the preview is gone.
+                    v.key(CTRL, "w")
+                    wait_window(v, "active.txt (work) - STC")
+                else:
+                    choose(app, "active")
+                    assert question not in app.text()
                 app.wait(moved)
                 assert dirty(v, "active.txt") == (way == "changed")
                 v.key("x")
@@ -450,11 +468,9 @@ def right_file(v, home):
                 app.wait("edit us=")
                 v.key(ALT, "2")
                 wait_window(v, "other.txt")
-            number = old.stat().st_ino
-            old.unlink()
+            old.rename(new)  # Written anew it is as if the disk had used the number again.
+            sleep(0.02)
             new.write_text("NEW\n")
-            if new.stat().st_ino != number:
-                print("right_file: this disk does not use a number again at once, so that case is not tested")
             app.wait("message old.txt was deleted or moved on disk", 10)
             sleep(2)
             choose(app, "new")
@@ -468,6 +484,129 @@ def right_file(v, home):
             assert app.clipboard() == (b"xOLD\n" if changed else b"OLD\n")
             app.process.kill()
     print("right_file: after a move, with hard links, and with the number of a deleted file")
+
+
+def looked_at(v, home):
+    """A preview changes no tab, and another file with the number, size and date of a deleted one stays another one."""
+    configure(home)
+    work = home / "look"
+    old, new = work / "archive.txt", work / "active.txt"
+    history = home / ".local/state/stc/history"
+    question = "dialog Was “archive.txt” moved to “active.txt”?"
+
+    def files():
+        return {p.name: p.read_text() for p in sorted(work.glob("*.txt")) if p.name != "other.txt"}
+
+    def another(text):
+        """The new file has the number and the date of the old one, as if the disk had used the number again."""
+        was = old.stat()
+        old.rename(new)
+        new.write_text(text)
+        os.utime(new, ns=(was.st_mtime_ns, was.st_mtime_ns))
+        assert (new.stat().st_ino, new.stat().st_size) == (was.st_ino, was.st_size)
+
+    for case in ("other, escape", "other, enter", "other, replace", "link, escape", "move, escape", "move, enter"):
+        what, way = case.split(", ")
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(history, ignore_errors=True)
+        work.mkdir()
+        (work / "other.txt").write_text("nothing\n")
+        old.write_text("OLD\n")
+        os.utime(old, (1735689600, 1735689600))
+        if what == "link":
+            os.link(old, new)
+        with start(v, home, [work, old, work / "other.txt"], "other.txt", fresh=True) as app:
+            app.wait("menus filled")
+            v.key(ALT, "1")
+            wait_window(v, "archive.txt")
+            v.key("x")
+            app.wait("edit us=")
+            v.key(ALT, "2")
+            wait_window(v, "other.txt")
+            text = {"other": "foo\n" if way == "replace" else "NEW\n"}.get(what, "OLD\n")
+            if what == "other":
+                another(text)
+            elif what == "link":
+                old.unlink()
+            else:
+                old.rename(new)
+            app.wait("message archive.txt was deleted or moved on disk", 10)
+            sleep(1.5)
+            if way == "replace":
+                v.key(CTRL, SHIFT, "f")
+                sleep(0.4)
+                for word in ("foo", "bar"):
+                    put(v, word)
+                    v.key(CTRL, "a")
+                    v.key(CTRL, "v")
+                    sleep(0.15)
+                    if word == "foo":
+                        v.key("Tab")
+                        v.key("Tab")
+                v.key("Return")
+                app.wait("dialog Replace 1 match in 1 file?")
+                sleep(0.3)
+                v.key(ALT, "r")
+                app.wait("replaced 1 skipped=0")
+                text = "bar\n"
+            else:
+                v.key(CTRL, "p")
+                sleep(0.4)
+                type_text(v, "active")
+                wait_window(v, "active.txt (look) - STC")
+                sleep(0.4)
+                v.key("Return" if way == "enter" else "Escape")
+                if what == "move" and way == "enter":  # The default leaves the changes where they are.
+                    app.wait(question)
+                    sleep(0.3)
+                    v.key("Return")
+                    app.wait("answer 0")
+                sleep(0.5)
+                wait_window(v, "active.txt" if way == "enter" else "other.txt")
+            command(v, "save all")
+            wait_for(lambda: files() == {"active.txt": text, "archive.txt": "xOLD\n"}, lambda: f"{case}: {files()}")
+            assert "was moved, and its tab" not in app.text() and (question in app.text()) == (case == "move, enter"), case
+            app.process.kill()
+    print("looked_at: previews, another file with everything of a deleted one, a second link, and a move")
+
+
+def replace_in_many(v, home):
+    """Keys go on while a replacement opens hundreds of files."""
+    configure(home)
+    work = home / "many"
+    work.mkdir()
+    for i in range(800):
+        (work / f"f{i:03}.txt").write_text(f"foo {i}\n")
+    (home / "small.txt").write_text("nothing\n")
+    slow = 8 if "asan" in str(APP) else 1
+    with start(v, home, [work, home / "small.txt"], "small.txt", fresh=True) as app:
+        app.wait("index files=800 ")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.4)
+        for word in ("foo", "bar"):
+            put(v, word)
+            v.key(CTRL, "a")
+            v.key(CTRL, "v")
+            sleep(0.15)
+            if word == "foo":
+                v.key("Tab")
+                v.key("Tab")
+        v.key("Return")
+        app.wait("dialog Replace 800 matches in 800 files?", 20)
+        sleep(0.3)
+        v.key(ALT, "r")
+        sleep(0.5)  # GTK shows the button pressed for 0.25 s.
+        begin = clock()
+        v.key(CTRL, "n")
+        wait_for(lambda: "new file" in app.text(), "no new tab", 30)
+        took = 1000 * (clock() - begin)
+        assert "replaced " not in app.text() and took < 250 * slow, took
+        command(v, "close folder")  # The files that are left open all the same.
+        app.wait("replaced 800 skipped=0", 60)
+        command(v, "save all")
+        wait_for(lambda: all((work / f"f{i:03}.txt").read_text() == f"bar {i}\n" for i in range(800)), "not all saved", 120)
+        app.process.kill()
+    print(f"replace_in_many: a new tab {took:.0f} ms after the key")
 
 
 def replace_as_typed(v, home):
@@ -615,7 +754,7 @@ def quit_while_streaming(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, right_file, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
+        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, right_file, looked_at, replace_in_many, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
                  quit_while_streaming)
         for test in tests:
             if not sys.argv[1:] or test.__name__ in sys.argv[1:]:

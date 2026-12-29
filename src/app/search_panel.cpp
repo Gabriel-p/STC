@@ -656,6 +656,7 @@ void Window::replace_in_files() {
         message("Wait for the search to finish, or stop it.");
         return;
     }
+    if (replace_some) return message("Wait until the files of the last replacement are open.");
     const std::string replacement = gtk_entry_get_text(GTK_ENTRY(search_replace));
     const bool current = search_done && search_options.replace && search_options.replacement == replacement
         && search_options.pattern == gtk_entry_get_text(GTK_ENTRY(search_entry))
@@ -726,23 +727,44 @@ void Window::replace_in_files() {
         }
         delete p;
     });
-    auto found = std::make_shared<std::vector<SearchFile>>(std::move(search_found));
+    if (search_found.size() > 100) message("Opening " + plural(search_found.size(), "file") + "…");
+    // Some files at a time, so that keys and drawing go on meanwhile.
+    replace_some = [this, found = std::make_shared<std::vector<SearchFile>>(std::move(search_found)), progress, options = search_options,
+                    root = project_root, pane = this->current().index, next = size_t(0)]() mutable {
+        OpeningMany many(this);
+        for (const gint64 until = g_get_monotonic_time() + 30000; next < found->size() && g_get_monotonic_time() < until; ++next) {
+            const std::string &where = (*found)[next].path;
+            const BufferPtr b = open_hidden(where.starts_with("/") ? fs::path(where) : root / where, pane < columns ? ensure_group(pane) : this->current());
+            auto apply = [this, weak = std::weak_ptr<Buffer>(b), found, i = next, progress, options] {
+                const auto buf = weak.lock();
+                if (!buf) return;
+                ++progress->files;
+                apply_replacements(buf, (*found)[i], options, progress->done, progress->skipped);
+            };
+            if (b->ready) apply();
+            else b->when_ready.push_back(apply);
+        }
+        return next < found->size();
+    };
+    progress.reset();
     search_found.clear();
     search_done = false;
-    for (size_t i = 0; i < found->size(); ++i) {
-        const std::string &where = (*found)[i].path;
-        const fs::path path = where.starts_with("/") ? fs::path(where) : project_root / where;
-        BufferPtr b = open_hidden(path);
-        std::weak_ptr<Buffer> weak = b;
-        auto apply = [this, weak, found, i, progress, options = search_options] {
-            const auto buf = weak.lock();
-            if (!buf) return;
-            ++progress->files;
-            apply_replacements(buf, (*found)[i], options, progress->done, progress->skipped);
-        };
-        if (b->ready) apply();
-        else b->when_ready.push_back(apply);
-    }
+    replace_soon(0);
+}
+
+void Window::replace_soon(guint delay) {
+    replace_idle = g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, delay, [](gpointer data) -> gboolean {
+        auto *w = static_cast<Window *>(data);
+        w->replace_idle = 0;
+        if (w->dialog_open || w->quit_requested) {  // It may be about the files that are open.
+            w->replace_soon(100);
+        } else if (w->replace_some()) {
+            w->replace_soon(0);
+        } else {
+            w->replace_some = nullptr;  // The last file to let go of what it holds reports.
+        }
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
 }
 
 void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, const SearchOptions &options, int &done, int &skipped) {

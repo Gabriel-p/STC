@@ -1042,3 +1042,25 @@ Milliseconds from a key to the text, 300 ms after a return to the window, in the
 The build is `64e2d03c2ad7`. Of the 28 suites 27 passed at the first try, as did the Wayland tests and the unit checks. `latex` missed the limit for typing by 0.3 ms and passed in full when repeated. Of 85 tests with AddressSanitizer 84 passed at the first try. In `replaced_while_saved` Save As had ended before the test could make it fail; the test is corrected and passed three times since. There was no report from AddressSanitizer, and 3,362 frames of the minimap were right.
 
 Speed against 0.9.9, in alternating runs. The first frame came 1.0 ms later in the median of 20 pairs, and 0.0 and 0.7 ms later in two times 40 more. In 60 more starts of each the median was 137.3 ms against 134.9. Typing had 95th percentiles of 18.0 and 18.0 ms in Python against 18.1 and 18.1, and of 17.9 and 18.0 ms in LaTeX against 17.8 and 18.0. Switching tabs had medians of 14.6 and 15.0 ms against 14.9 and 14.4.
+
+## 0.9.11 A twelfth outside review
+
+The review found five faults, all reproduced on 0.9.10 `64e2d03c2ad7`. A preview gave a file the tab of a deleted one if number, size and date were equal, and Save All then wrote over it. Save As over a file that another program had changed did not keep that text. Replace in Files froze the window, longer than in 0.9.9. The recent projects vanished when the side bar was hidden and shown. A message told of unsaved text that had been undone. All but the second came with 0.9.10.
+
+The second went further than the review said: an ordinary save, and "Overwrite", lost the text of the other program too.
+
+`looked_at` and `replace_in_many` in `tests/project.py`, `history_outside` in `tests/changes.py`, `replaced_while_saved` in `tests/safety.py` and `long_history` in `tests/projects.py` fail with 0.9.10 and pass now.
+
+Replacing one match in each of many small files, in milliseconds. The first rows are until all files are open, with 600 files the median of four for 0.9.9 and 0.9.11, else single runs.
+
+| | 0.9.9 | 0.9.10 | 0.9.11 |
+| --- | ---: | ---: | ---: |
+| 600 files | 819 | 2,422 | 1,170 |
+| Ctrl+N during 800 files | 767 | 3,377 | 22 to 37 |
+| STC started with 600 files | 1,591 | 3,199 | 1,691 |
+
+Of the 28 suites 27 passed at the first try, as did the Wayland tests and the unit checks. In `project` Go to File had no rows yet 0.4 s after a start; the suite passed in full when repeated, and that test 12 of 12 times on each version. Of 89 tests with AddressSanitizer 87 passed at the first try. `replaced_while_saved` has one case more and took longer than its limit; with more time it passed. In `queued_saves` GTK complained about a tree that STC has not made there, which leaves its file dialog; it did not come back in 6 more runs, nor in 90 dialogs on each version. There was no report from AddressSanitizer, and 3,398 frames of the minimap were right.
+
+Speed against 0.9.10, in alternating runs. The first frame came 1.4 ms earlier in the median of 20 pairs, and 2.1 ms later and 0.9 ms earlier in two times 40 more, in opposite orders. In 60 more starts of each the median was 134.6 ms against 130.9. Typing had 95th percentiles of 18.7 and 18.6 ms in Python against 18.7 and 18.6, and of 18.8 and 18.8 ms in LaTeX against 18.6 and 18.9. Switching tabs had medians from 10.8 to 14.5 ms against 9.6 to 13.1, with 95th percentiles from 16.5 to 18.1 against 16.7 to 19.2.
+
+The build is `f511055191e8`.

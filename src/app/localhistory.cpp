@@ -61,7 +61,7 @@ void Window::keep_version(const fs::path &path, std::shared_ptr<const std::strin
         if (prune) history::prune(root, now, limits);
     }, [this, path, reason, trouble] {
         if (closed) return;
-        // Only the first save of a file has that.
+        // That was there before the first save, or came from another program.
         if (trouble && !*reason)
             message(path.filename().string() + " is saved, but the local history lacks the text from before: " + describe_errno(trouble) + ".");
         if (!*reason) {
@@ -196,11 +196,12 @@ void Window::show_version(uint64_t serial, const fs::path &version, const std::s
 }
 
 void Window::forget_local_history() {
-    const Buffer *b = current().shown;
+    Buffer *b = current().shown;
     if (!b || b->path.empty()) return message("This tab has no file.");
     if (!confirm("Delete the local history of “" + b->name() + "”?", "Its earlier versions cannot be brought back. The file stays as it is.", "_Delete")) return;
     if (!keeper) keeper = std::make_unique<Serial>();
     keeper->post([root = history_folder(), path = b->path] { history::forget(root, path); });
+    b->kept_as = {};
     message("The local history of " + b->name() + " was deleted.");
 }
 

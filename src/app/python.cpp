@@ -1698,7 +1698,7 @@ void Window::save_with_format(const BufferPtr &b, fs::path target, bool overwrit
         // Typing continued: save the requested text, which leaves the newer text unsaved.
         if (late) b->save_note = "not formatted: Ruff did not answer in time";
         else if (b->save_note.empty()) b->save_note = "not formatted: you typed on";
-        b->save_note += ", and the newer text is not saved";
+        b->save_behind = true;
         snapshot->at = b->save_mark ? b->save_mark->at : -1;  // Gone if it was undone, and typed over.
         start_save(b, target, overwrite, snapshot.get());
     };

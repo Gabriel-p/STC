@@ -86,6 +86,7 @@ struct Buffer {
     Indentation indent;
     Language lang = Language::Plain;
     Stamp disk;           // Disk version the text is based on.
+    Stamp kept_as;        // The one that a save made and gave to the local history.
     bool dirty = false, saving = false, conflict = false;
     struct Format {
         std::string charset;
@@ -134,6 +135,7 @@ struct Buffer {
     std::vector<std::function<void()>> when_ready;  // Run once the text is loaded.
     std::vector<std::function<void(bool ok)>> after_save;  // Run once the next save ends, or a reload that leaves nothing to save.
     std::string save_note;  // Added to the message of the next save.
+    bool save_behind = false;  // It writes the text of a moment that has passed.
     bool results = false;  // The Find Results buffer.
     bool user_settings = false;  // settings-user.ini, checked while it is typed in.
     // Python language services (python.cpp).
@@ -659,7 +661,27 @@ struct Window {
     void when_named(const BufferPtr &b, const std::string &otherwise, std::function<void(const BufferPtr &)> then);
     std::vector<BufferPtr> other_texts_of(const fs::path &path, const Buffer *b);
     bool being_replaced(const Buffer *b);
-    BufferPtr text_to_open(const fs::path &path);
+    BufferPtr text_of(const fs::path &path);
+    BufferPtr moved_to(const fs::path &path);
+    void take_along(const BufferPtr &b, const fs::path &path);
+    bool only_previewed(const Buffer *b) const;
+    // The open files by name and by number on the disk, for one loop that opens
+    // many: looking at every open file for each would take the square of them.
+    struct OpenFiles {
+        std::unordered_map<std::string, BufferPtr> by_path;
+        std::unordered_multimap<uint64_t, std::pair<fs::path, BufferPtr>> by_number;
+        bool stale = true;
+        void add(const BufferPtr &b);
+    };
+    OpenFiles *opening = nullptr;
+    struct OpeningMany {
+        explicit OpeningMany(Window *w) : window(w), before(std::exchange(w->opening, &files)) {}
+        ~OpeningMany() { window->opening = before; }
+        OpeningMany(const OpeningMany &) = delete;
+        Window *window;
+        OpenFiles files;
+        OpenFiles *before;
+    };
     bool may_replace(const fs::path &target, const Buffer *b);  // Tells if not.
     std::string take_tabs(const BufferPtr &b);
 
@@ -1077,7 +1099,7 @@ struct Window {
     void preview_file(const fs::path &path);
     void keep_tab(Buffer *b);  // Ends the transient state of b's tabs.
     void close_preview(Group &g, Buffer *b);
-    BufferPtr open_hidden(const fs::path &path);  // Loads without showing.
+    BufferPtr open_hidden(const fs::path &path, Group &g);  // Loads without showing.
 
     // Find in Files (search_panel.cpp).
     GtkWidget *search_bar = nullptr, *search_entry = nullptr, *where_entry = nullptr, *search_go = nullptr,
@@ -1104,6 +1126,10 @@ struct Window {
     // Results are written a few hundred files at a time, so typing and
     // painting continue while they stream in; this continues a large batch.
     guint search_idle = 0;
+    // Opens the files of a replacement, some at a time, and tells if there are more.
+    std::function<bool()> replace_some;
+    void replace_soon(guint delay);
+    guint replace_idle = 0;
     gint64 search_started = 0;
     size_t search_files = 0, search_matches = 0;
     bool search_waiting = false, search_replace_after = false, search_done = false;

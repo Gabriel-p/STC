@@ -992,6 +992,11 @@ def long_history(v, home):
             took.append(1000 * (clock() - begin))
             sleep(0.3)
         assert sorted(took)[2] < 60, took
+        for _ in range(2):  # Hidden and shown again it has the same list.
+            v.key(CTRL, "k")
+            v.key(CTRL, "b")
+            sleep(0.5)
+        sleep(1.5)
         v.click(60, 206)
         app.wait(f"project launch {place / 'p99.project.stc'}")
     print(f"long_history: {sorted(took)[2]:.0f} ms from a key to the text")
@@ -1012,7 +1017,14 @@ def run():
                 test(v, home)
             finally:
                 # Windows other tests' launches opened must not outlive them.
-                sp.run(["pkill", "-f", "--", f"^{APP}.*{home}"], check=False)
+                # They may run under another name than APP, which can be a script.
+                for process in Path("/proc").glob("[0-9]*"):
+                    try:
+                        of_test = f"HOME={home}".encode() in (process / "environ").read_bytes().split(b"\0")
+                        if of_test and Path(os.readlink(process / "exe")).name.startswith("stc"):
+                            os.kill(int(process.name), signal.SIGKILL)
+                    except OSError:
+                        pass
     print("Project file tests passed")
 
 

@@ -497,7 +497,102 @@ def history_old(v, home):
     print("history_old: after Ctrl+S, Save As, and a long time without a save")
 
 
-TESTS = [as_opened, beyond_git, inline, reverting, blaming, history, history_old, history_full, history_labels]
+def history_outside(v, home):
+    """What another program wrote since the last save is kept too when a save replaces it."""
+    import gzip
+    import shutil
+
+    import display
+    from display import wait_window
+    from safety import save_over
+
+    configure(home)
+    old, draft = home / "old.txt", home / "draft.txt"
+    folder = home / ".local/state/stc/history"
+    past = time.time() - 400 * 24 * 3600
+
+    def kept():
+        """The oldest first."""
+        return [gzip.open(p).read() for p in sorted(folder.rglob("*.gz"), key=lambda p: int(p.name.split("-")[0]))]
+
+    def first(encoding="utf-8"):
+        shutil.rmtree(folder, ignore_errors=True)
+        old.write_bytes("año\n".encode(encoding))
+        draft.write_text("replacement\n")
+        with start(v, home, [old], "old.txt", fresh=True) as app:
+            app.wait("menus filled")
+            v.key("x")
+            app.save()
+            app.wait("history kept old.txt")
+            app.process.kill()
+        bom = b"\xef\xbb\xbf" if encoding == "utf-8-sig" else b""
+        assert kept() == [bom + "año\n".encode(), bom + "xaño\n".encode()], kept()
+        return kept()
+
+    for way in ("saved", "over", "aged"):
+        had = first()
+        old.write_text("external\n")
+        if way == "aged":
+            for copy in folder.rglob("*.gz"):
+                os.utime(copy, (past, past))
+        # The history is still there, so this is not a fresh start.
+        with start(v, home, [old if way == "saved" else draft], "old.txt" if way == "saved" else "draft.txt") as app:
+            app.wait("menus filled")
+            if way == "saved":
+                v.key("y")
+                app.save()
+            else:
+                save_over(v, old)
+            app.wait("history kept old.txt")
+            new = b"yexternal\n" if way == "saved" else b"replacement\n"
+            assert old.read_bytes() == new
+            assert kept() == (had[1:] if way == "aged" else had) + [b"external\n", new], (way, kept())
+            if way == "saved":  # A save over what STC wrote adds one copy.
+                v.key("z")
+                app.save()
+                app.wait("history kept old.txt", count=2)
+                assert len(kept()) == 5, kept()
+            app.process.kill()
+
+    # While it is open: read again, or replaced after the question.
+    for way in ("reloaded", "overwritten"):
+        first()
+        with start(v, home, [old], "old.txt") as app:
+            app.wait("menus filled")
+            if way == "overwritten":
+                v.key("m")
+                app.wait("edit us=")
+            old.write_text("external\n")
+            display.focus(v.d, v.root, 1, 0)  # Away and back, as after work in the other program.
+            display.sync(v.d, 0)
+            sleep(0.3)
+            wait_window(v, "old.txt")
+            app.wait("message Reloaded old.txt" if way == "reloaded" else "message old.txt changed on disk", 10)
+            v.key("y")
+            v.key(CTRL, "s")
+            if way == "overwritten":
+                app.wait("dialog “old.txt” changed on disk")
+                wait_window(v, "STC")
+                sleep(0.3)
+                v.key(ALT, "o")
+            app.wait("history kept old.txt")
+            assert kept()[-2:] == [b"external\n", old.read_bytes()] and len(kept()) == 4, (way, kept())
+            app.process.kill()
+
+    # A file that nobody else changed gives no copy more, whatever it is written as.
+    for encoding in ("latin-1", "utf-8-sig"):
+        first(encoding)
+        with start(v, home, [old], "old.txt") as app:
+            app.wait("menus filled")
+            v.key("y")
+            app.save()
+            app.wait("history kept old.txt")
+            assert len(kept()) == 3, (encoding, kept())
+            app.process.kill()
+    print("history_outside: after Ctrl+S, Save As, Overwrite and a reload")
+
+
+TESTS = [as_opened, beyond_git, inline, reverting, blaming, history, history_old, history_outside, history_full, history_labels]
 
 
 def run():

@@ -52,31 +52,77 @@ BufferPtr Window::find_buffer(const fs::path &path) {
     return nullptr;
 }
 
-// The tab with a file that is about to be opened. If another program moved the
-// file since its tab read it, the tab goes along, with its changes.
-BufferPtr Window::text_to_open(const fs::path &path) {
+void Window::OpenFiles::add(const BufferPtr &b) {
+    const auto name = [&](const fs::path &path) {
+        by_path.try_emplace(path.string(), b);
+        if (const Stamp s = Stamp::of(path); s.exists) by_number.emplace(s.ino, std::pair(path, b));
+    };
+    if (!b->path.empty()) name(b->path);
+    if (b->saving && b->saving_to != b->path) name(b->saving_to);
+}
+
+// The tab with a file, by whichever of its names. Looking changes nothing.
+BufferPtr Window::text_of(const fs::path &path) {
+    if (opening) {
+        if (std::exchange(opening->stale, false)) {
+            opening->by_path.clear();
+            opening->by_number.clear();
+            for (const auto &b : buffers) opening->add(b);
+        }
+        if (const auto it = opening->by_path.find(path.string()); it != opening->by_path.end()) return it->second;
+        if (const Stamp stamp = Stamp::of(path); stamp.exists) {
+            const auto [from, to] = opening->by_number.equal_range(stamp.ino);
+            for (auto it = from; it != to; ++it)
+                if (same_file(it->second.first, path)) return it->second.second;
+            return nullptr;
+        }
+    }
     if (BufferPtr b = find_buffer(path)) return b;
-    if (const auto others = other_texts_of(path, nullptr); !others.empty()) return others.front();
+    const auto others = other_texts_of(path, nullptr);
+    return others.empty() ? nullptr : others.front();
+}
+
+// The tab whose file another program moved to that path, as far as can be
+// told: its own name is gone, and the file is the version it read or saved, with
+// the same bytes. A copy, or the other name of a file with two, can be that too.
+BufferPtr Window::moved_to(const fs::path &path) {
     const Stamp stamp = Stamp::of(path);
     if (!stamp.exists) return nullptr;
-    for (const BufferPtr &b : std::vector<BufferPtr>(buffers)) {
-        if (b->path.empty() || !b->ready || b->saving || b->held || b->reloading || !b->disk.same(stamp) || Stamp::of(b->path).exists) continue;
-        const std::string old = b->name();
-        moved_on_disk(b->path, path);
-        b->conflict = false;
-        remember_recent(path);
-        message(old + " was moved, and its tab is " + display_path(path) + " now.");
-        return b;
-    }
+    for (const BufferPtr &b : buffers)
+        if (!b->path.empty() && b->disk.same(stamp) && b->ready && !b->saving && !b->held && !b->reloading && !Stamp::of(b->path).exists && holds(path, b->disk))
+            return b;
     return nullptr;
+}
+
+void Window::take_along(const BufferPtr &b, const fs::path &path) {
+    const std::string old = b->name();
+    moved_on_disk(b->path, path);
+    b->conflict = false;
+    remember_recent(path);
+    message(old + " was moved, and its tab is " + display_path(path) + " now.");
+    if (opening) opening->stale = true;
+}
+
+bool Window::only_previewed(const Buffer *b) const {
+    if (b->dirty) return false;
+    for (const auto &g : groups)
+        for (const auto &t : g->tabs)
+            if (t.buf.get() == b && !t.transient) return false;
+    return true;
 }
 
 // The other texts of the same file, also through a symbolic link to it or to its
 // folder. A hard link is a file of its own, as saving takes it out.
 std::vector<BufferPtr> Window::other_texts_of(const fs::path &path, const Buffer *b) {
     std::error_code ec;
-    const fs::path real = fs::weakly_canonical(path, ec);
-    const auto same = [&](const fs::path &p) { return !p.empty() && (p == path || fs::weakly_canonical(p, ec) == real || same_file(p, path)); };
+    const Stamp stamp = Stamp::of(path);
+    const fs::path real = stamp.exists ? fs::path() : fs::weakly_canonical(path, ec);
+    const auto same = [&](const fs::path &p) {
+        if (p.empty() || p == path) return !p.empty();
+        const Stamp s = Stamp::of(p);
+        if (s.exists != stamp.exists) return false;
+        return s.exists ? s.dev == stamp.dev && s.ino == stamp.ino && same_file(p, path) : fs::weakly_canonical(p, ec) == real;
+    };
     std::vector<BufferPtr> out;
     for (auto &other : buffers)
         if (other.get() != b && (same(other->path) || (other->saving && same(other->saving_to)))) out.push_back(other);
@@ -170,9 +216,27 @@ void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
     // A place in it asks for its text, as a search result does.
     std::error_code ec;
     if (line <= 0 && project_file::named(path) && (fs::is_regular_file(path, ec) || !fs::exists(path, ec)) && open_project(path)) return;
+    BufferPtr b = text_of(path), glanced;
+    if (!b || only_previewed(b.get())) {
+        BufferPtr moved = moved_to(path);
+        // Its changes were made to the file of that name, and only you know if this is it.
+        if (moved && moved->dirty) {
+            const bool take = !dialog_open && ask("Was “" + moved->name() + "” moved to “" + display_path(path) + "”?",
+                "The old file is gone, and the new one has the text it had. Move its unsaved changes to the new file, "
+                "or open that on its own and keep the changes in the old tab.", {{"Open on Its _Own", 0}, {"_Move Changes", 1}}, 0) == 1;
+            if (closed) return;
+            if (opening) opening->stale = true;
+            b = text_of(path);  // The windows of a dialog's time are long.
+            if (!take || moved_to(path) != moved) moved.reset();
+        }
+        if (moved) {
+            take_along(moved, path);
+            glanced = std::exchange(b, moved);
+        }
+    }
     if (group >= columns) group = -1;
     Group &g = group >= 0 ? ensure_group(group) : current();
-    if (BufferPtr b = text_to_open(path)) {
+    if (b) {
         Group *where = nullptr;
         int index = -1;
         for (auto *candidate : shown_groups(&g)) {
@@ -191,10 +255,13 @@ void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
         keep_tab(b.get());  // Opening a previewed file keeps it.
         select(*where, index);
         if (line > 0 && b->ready && where->shown == b.get()) restore_state(*where, where->tabs[index]);
+        if (glanced)  // The preview of the same file.
+            for (auto &each : groups) close_preview(*each, glanced.get());
         return;
     }
-    auto b = make_buffer();
+    b = make_buffer();
     b->path = path;
+    if (opening && !opening->stale) opening->add(b);
     b->lang = language_for(path);
     b->wrap = settings.get(b->lang).wrap || force_wrap;
     b->minimap = settings.get(b->lang).minimap;
@@ -344,7 +411,7 @@ void Window::load(const BufferPtr &b) {
                 std::ifstream in(file, std::ios::binary);
                 std::string data(text->size(), '\0');
                 *same = in.read(data.data(), data.size()) && in.peek() == EOF && data == *text;
-            }, [this, weak, same, now, report, report_lost] {
+            }, [this, weak, text, same, now, report, report_lost] {
                 auto b = weak.lock();
                 if (!b || closed) return;
                 if (!*same || !Stamp::of(b->path).same(now)) {
@@ -352,6 +419,7 @@ void Window::load(const BufferPtr &b) {
                     return;
                 }
                 b->disk = now;
+                b->disk.content = content_hash(*text);
                 b->conflict = false;
                 with_doc(b.get(), [](Editor &e) { e.send(SCI_SETSAVEPOINT); });
                 set_dirty(b.get(), false);
@@ -591,6 +659,7 @@ void Window::save(const BufferPtr &b, bool as, std::optional<Buffer::Format> for
         return abandon();
     }
     b->saving_format = format.value_or(b->format());
+    b->save_behind = false;
     // Format on save goes through Ruff first, for Python files it tracks.
     if (formats_on_save(b.get(), target)) {
         if (target == b->path) python_track_now(b.get());  // Saved before its turn.
@@ -608,7 +677,7 @@ struct Window::SaveRun {
     SaveJob job;
     Buffer::Format format;  // Asked for.
     std::shared_ptr<const std::string> kept;  // For the local history.
-    int first_kept = 0;  // Why the text before the first save could not be kept, as errno.
+    int first_kept = 0;  // Why the text that was on the disk could not be kept, as errno.
 };
 
 void Window::start_save(const BufferPtr &b, fs::path target, bool overwrite, Buffer::Saved *from) {
@@ -660,9 +729,12 @@ void Window::run_save(const std::shared_ptr<SaveRun> &run) {
     b->saving_to = run->job.target;
     message("Saving " + b->name() + "…");
     auto begin = [this, run, root = history_folder()] {
-        background([run, root] {
+        // The local history has it, or is about to, if STC wrote it.
+        const Stamp had = run->job.target == run->b->path ? run->b->kept_as : Stamp{};
+        background([run, root, had] {
             if (!run->job.error.empty()) return;
-            if (run->kept && !history::keep_first(root, run->job.target)) run->first_kept = errno ? errno : EIO;
+            if (run->kept && !(had.exists && Stamp::of(run->job.target).same(had)) && !history::keep_present(root, run->job.target))
+                run->first_kept = errno ? errno : EIO;
             run->job.run();
         }, [this, run] { save_finished(run); });
     };
@@ -741,6 +813,7 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
             b->need_base = true;  // Journal metadata must name the new path and what is on the disk.
             schedule_flush();
         }
+        b->kept_as = run->kept ? b->disk : Stamp{};
         if (run->kept) keep_version(target, run->kept, run->first_kept);
         remember_recent(target);
         note_saved(target);
@@ -757,7 +830,8 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         refresh();
         schedule_session();
         if (const std::string note = std::exchange(b->save_note, {}); !note.empty())
-            job->warning += (job->warning.empty() ? "" : " · ") + note;
+            job->warning += (job->warning.empty() ? "" : " · ") + note + (b->save_behind && b->dirty ? ", and the newer text is not saved" : "");
+        b->save_behind = false;
         message("Saved " + (job->warning.empty() ? target.string() : target.filename().string() + " · " + job->warning));
         if (trace) std::fprintf(stderr, "saved bytes=%zu\n", job->bytes.size());
         b->user_settings = target == settings_path();
@@ -963,7 +1037,8 @@ void Window::save_queued(const BufferPtr &b) {
         for (auto &fn : std::exchange(b->after_save, {})) fn(false);
         return;
     }
-    if (formats_on_save(b.get(), b->path)) b->save_note = "not formatted: you typed on, and the newer text is not saved";
+    if (formats_on_save(b.get(), b->path)) b->save_note = "not formatted: you typed on";
+    b->save_behind = true;
     b->saving_format = from.format.value_or(b->format());
     start_save(b, b->path, false, &from);
 }

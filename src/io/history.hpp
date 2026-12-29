@@ -29,9 +29,10 @@ struct Version {
 // Text equal to the newest version is not kept again. False with the reason in
 // errno if it cannot be kept.
 bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits = {});
-// What is on the disk before STC first saves a file, if nothing is kept of it.
+// What is on the disk before a save, unless it is the newest version: the text
+// from before the first save, or what another program wrote since the last one.
 // False with errno if there is such a text and it cannot be read or kept.
-bool keep_first(const fs::path &root, const fs::path &path, const Limits &limits = {});
+bool keep_present(const fs::path &root, const fs::path &path, const Limits &limits = {});
 bool any(const fs::path &root, const fs::path &path);
 std::vector<Version> list(const fs::path &root, const fs::path &path);  // The newest first.
 bool read(const Version &version, std::string &out);
