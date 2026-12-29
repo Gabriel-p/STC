@@ -15,7 +15,8 @@
 namespace stc {
 namespace {
 constexpr Language kLanguages[] = {Language::Plain, Language::Python, Language::LaTeX, Language::BibTeX,
-                                   Language::Ini, Language::Markdown, Language::Rst, Language::Csv};
+                                   Language::Ini, Language::Markdown, Language::Rst, Language::Csv,
+                                   Language::Json, Language::Yaml, Language::JavaScript, Language::TypeScript, Language::Html, Language::Css};
 constexpr const char *kOldHead = "# STC settings. Save this file to apply changes.";
 
 std::string trimmed(const std::string &s) {
@@ -230,8 +231,8 @@ std::string Settings::template_text(bool common_keys) {
 # FOR ONE KIND OF FILE ONLY: a setting under [editor] holds for every file.
 # Those from font_face to ensure_newline_at_eof_on_save can also be set for one
 # kind of file, which wins over [editor]. Write the same line under [Python],
-# [LaTeX], [BibTeX], [INI], [Markdown], [reStructuredText], [CSV] or
-# [Plain text]. For example, to wrap long lines only in LaTeX files:
+# [LaTeX], [BibTeX], [INI], [Markdown], [reStructuredText], [CSV], [JSON],
+# [YAML], [JavaScript], [TypeScript], [HTML], [CSS] or [Plain text]. For example, to wrap long lines only in LaTeX files:
 #
 #   [LaTeX]
 #   word_wrap=true
@@ -445,6 +446,16 @@ allow_newlines_in_fields=false
 show_hover=true
 # Tables have no ruler, whatever [editor] says.
 ruler=0
+
+[JSON]
+# Underline what is wrong, such as a missing comma or a repeated key. A language
+# server for these files, below, does it instead if there is one.
+check_errors=true
+
+[YAML]
+# The same: wrong indentation, quotes and brackets left open, repeated keys.
+# Templates with {{ }} or {% %} that are no YAML yet show no errors.
+check_errors=true
 
 # LANGUAGE SERVERS FOR OTHER FILES: programs that find errors, complete names
 # and go to definitions, one section for each. There are none by default, since
@@ -674,6 +685,9 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
     in.flag("LaTeX", "show_previews", latex.show_previews);
     in.text("LaTeX", "ads_token", latex.ads_token);
 
+    in.flag("JSON", "check_errors", check_json);
+    in.flag("YAML", "check_errors", check_yaml);
+
     in.flag("CSV", "autodetect", csv.autodetect);
     in.text("CSV", "comment_prefix", csv.comment_prefix);
     in.flag("CSV", "allow_newlines_in_fields", csv.allow_newlines);
@@ -717,7 +731,7 @@ std::string ServerPrefs::language_id(const std::filesystem::path &file) const {
         {".sh", "shellscript"}, {".bash", "shellscript"}, {".zsh", "shellscript"}, {".rs", "rust"}, {".go", "go"},
         {".js", "javascript"}, {".mjs", "javascript"}, {".cjs", "javascript"}, {".jsx", "javascriptreact"}, {".ts", "typescript"}, {".tsx", "typescriptreact"},
         {".md", "markdown"}, {".markdown", "markdown"}, {".rst", "restructuredtext"}, {".yml", "yaml"}, {".yaml", "yaml"}, {".json", "json"},
-        {".jsonc", "jsonc"}, {".toml", "toml"}, {".lua", "lua"}, {".r", "r"}, {".jl", "julia"}, {".html", "html"}, {".css", "css"}, {".java", "java"},
+        {".jsonc", "jsonc"}, {".toml", "toml"}, {".lua", "lua"}, {".r", "r"}, {".jl", "julia"}, {".html", "html"}, {".htm", "html"}, {".mts", "typescript"}, {".cts", "typescript"}, {".cff", "yaml"}, {".geojson", "json"}, {".ipynb", "json"}, {".css", "css"}, {".java", "java"},
         {".rb", "ruby"}, {".pl", "perl"}, {".sql", "sql"}, {".tcl", "tcl"}, {".m", "matlab"}, {".cs", "csharp"}, {".php", "php"}, {".zig", "zig"}};
     std::string ending = file.extension().string();
     std::transform(ending.begin(), ending.end(), ending.begin(), [](char c) { return g_ascii_tolower(c); });

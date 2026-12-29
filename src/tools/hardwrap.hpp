@@ -14,6 +14,7 @@ enum class Kind {
     LaTeX,     // Not verbatim text.
     BibTeX,
     Ini,       // Only comments.
+    Code,      // Only lines of comment after //.
     Markdown,  // Not code, tables or headings.
     Rst,       // reStructuredText: not literal text, tables or titles.
     Python,    // Only comments and docstrings.

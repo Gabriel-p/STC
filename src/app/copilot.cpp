@@ -350,6 +350,19 @@ void Window::Copilot::heard_line(const std::string &line) {
 
 // ── Asking ──────────────────────────────────────────────────────────────
 
+// Of a tab without an ending that would tell.
+static const char *id_of(Language lang) {
+    switch (lang) {
+    case Language::Json: return "json";
+    case Language::Yaml: return "yaml";
+    case Language::JavaScript: return "javascript";
+    case Language::TypeScript: return "typescript";
+    case Language::Html: return "html";
+    case Language::Css: return "css";
+    default: return "plaintext";
+    }
+}
+
 // What the protocol calls the kind of file it is shown as, or else as its name says.
 static std::string language_of(const Buffer *b) {
     switch (b->lang) {
@@ -360,13 +373,13 @@ static std::string language_of(const Buffer *b) {
     case Language::Rst: return "restructuredtext";
     case Language::Ini: return b->path.extension() == ".toml" ? "toml" : "ini";
     case Language::Csv: return "csv";
-    case Language::Plain: break;
+    default: break;
     }
     const std::string ending = b->path.extension().string(), name = b->path.filename().string();
     if (name == "Makefile" || name == "makefile" || name == "GNUmakefile") return "makefile";
     if (name == "Dockerfile") return "dockerfile";
     if (name == "CMakeLists.txt") return "cmake";
-    return ending.empty() || ending == ".txt" || ending == ".log" ? "plaintext" : ServerPrefs{}.language_id(b->path);
+    return ending.empty() || ending == ".txt" || ending == ".log" ? id_of(b->lang) : ServerPrefs{}.language_id(b->path);
 }
 
 int Window::Copilot::tell_text(Buffer *b, Editor &e) {
@@ -651,6 +664,10 @@ void Window::Copilot::take(size_t bytes) {
     e.send(SCI_SETTARGETRANGE, static_cast<uptr_t>(pos), pos + gone);
     e.send(SCI_REPLACETARGET, text.size(), text);
     e.send(SCI_SETEMPTYSELECTION, static_cast<uptr_t>(pos + static_cast<sptr_t>(text.size())));
+    if (whole && b->hard_wrap) {
+        b->pasted = {{pos, static_cast<sptr_t>(text.size())}};
+        win->hard_wrap_pasted(b, e);
+    }
     e.send(SCI_ENDUNDOACTION);
     e.send(SCI_CHOOSECARETX);
     e.send(SCI_SCROLLCARET);

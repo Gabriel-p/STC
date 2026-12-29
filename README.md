@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.9.11-alpha](https://img.shields.io/badge/version-0.9.11--alpha-3f9c8f)
+![Version 0.9.12-alpha](https://img.shields.io/badge/version-0.9.12--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -62,6 +62,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Spell checking in English and Spanish**, both at once, in text, LaTeX, Markdown, reStructuredText and the comments of Python. Any Hunspell dictionary can be added.
 - **Files up to 2 GiB**, in UTF-8, UTF-16, Windows-1252 and other encodings, saved back as they were.
 - **CSV and other tables** with a colour for each column, which you can line up, search for errors and query with SQL.
+- **JSON and YAML** with their errors underlined as you type, and colours for **JavaScript, TypeScript, HTML and CSS**.
 - **Markdown and text files** on a light page of their own, and **reStructuredText**, with highlighted code blocks.
 - **Sixteen themes**, among them Mariana, Catppuccin, Dracula, Gruvbox, Monokai, Nord, One Dark, Solarized and Tokyo Night, in plain files that you can change or add to. The window shows each one while you choose.
 
@@ -112,13 +113,13 @@ cd STC
 ./install.sh
 ```
 
-This downloads Scintilla and Lexilla, checks their checksums, builds STC and installs it into `~/.local` with a menu entry. No root access is needed after the first line. To try it without installing, run `./build.sh` and then `./stc`.
+This downloads Scintilla, Lexilla and libyaml, checks their checksums, builds STC and installs it into `~/.local` with a menu entry. No root access is needed after the first line. To try it without installing, run `./build.sh` and then `./stc`.
 
 ```sh
 ~/.local/lib/stc/current/install.sh --uninstall  # Remove it, keeping your settings
 ```
 
-**What comes with STC:** the editing engine (Scintilla and Lexilla), the DejaVu Sans Mono font, English and Spanish dictionaries, the file icons and the themes. It cannot run without GTK 3 and the libraries that come with it, such as PCRE2, and the first line above installs them.
+**What comes with STC:** the editing engine (Scintilla and Lexilla), libyaml, the DejaVu Sans Mono font, English and Spanish dictionaries, the file icons and the themes. It cannot run without GTK 3 and the libraries that come with it, such as PCRE2, and the first line above installs them.
 
 **What does not:** the programs and libraries below. STC works without any of them, uses those it finds, and never installs one without asking. Without one, only its feature is missing.
 
@@ -183,7 +184,7 @@ Crash reports are in `~/.local/state/stc/crashes`. They contain file paths but n
 
 ## Credits
 
-**Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/), and searches with [PCRE2](https://github.com/PCRE2Project/pcre2). It checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, shows terminals with [VTE](https://gitlab.gnome.org/GNOME/vte), likewise, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
+**Built with.** STC is made with [Scintilla and Lexilla](https://www.scintilla.org/) by Neil Hodgson and [GTK](https://www.gtk.org/). It searches with [PCRE2](https://github.com/PCRE2Project/pcre2) and checks YAML with [libyaml](https://github.com/yaml/libyaml). It also checks spelling with [Hunspell](https://hunspell.github.io/), when the system has it, shows terminals with [VTE](https://gitlab.gnome.org/GNOME/vte), likewise, and runs queries on tables with [SQLite](https://www.sqlite.org/) through Python.
 
 **Modelled on.** Much of STC does what these projects do, written anew:
 

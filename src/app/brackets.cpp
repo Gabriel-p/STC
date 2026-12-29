@@ -26,8 +26,9 @@ bool is_closer(char c) {
 bool pairs_quote(Language language, char c) {
     switch (c) {
     case '"': return language != Language::LaTeX;
-    case '\'': return language == Language::Python;
-    case '`': return language == Language::Markdown || language == Language::Rst;
+    case '\'': return language == Language::Python || language == Language::Yaml || (is_web(language) && language != Language::Json);
+    case '`':
+        return language == Language::Markdown || language == Language::Rst || language == Language::JavaScript || language == Language::TypeScript;
     case '$': return language == Language::LaTeX;
     default: return false;
     }
@@ -232,7 +233,7 @@ public:
             sptr_t q = p;
             while (at(q - 1) == '\\') --q;
             if ((p - q) % 2) return 3;
-        } else if (language != Language::Python) {
+        } else if (language != Language::Python && language != Language::Yaml && !is_web(language)) {
             return 0;
         }
         return static_cast<int>(kind_of(language, static_cast<int>(e.send(SCI_GETSTYLEINDEXAT, p))));

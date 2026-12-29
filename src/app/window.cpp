@@ -436,7 +436,8 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     gtk_widget_set_no_show_all(python_label, true);
     gtk_box_pack_start(GTK_BOX(bottom), python_label, false, false, 0);
     g_signal_connect(python_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
-        if (general(w->current().shown)) w->server_menu();
+        if (w->lints(w->current().shown)) w->show_diagnostic_list();
+        else if (general(w->current().shown)) w->server_menu();
         else w->choose_interpreter();
         return true;
     }), this);
@@ -619,7 +620,7 @@ void Window::stop_timers() {
                           &latex_settle_timer, &search_timer, &search_idle, &replace_idle, &highlight_timer, &word_idle, &occurrence_timer,
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
-                          &open_files_timer, &settings_timer, &settings_watch_timer, &editors_timer, &alert_timer,
+                          &open_files_timer, &settings_timer, &settings_watch_timer, &lint_timer, &repl_timer, &editors_timer, &alert_timer,
                           &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer, &wish_timer, &recents_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
     for (auto &g : groups)
@@ -775,8 +776,9 @@ Group &Window::ensure_group(int index) {
         g_signal_connect(g->vadj, "value-changed", callback([](GtkAdjustment *adj, Group *grp) {
             if (grp->vbar_busy) return;
             const auto line = static_cast<sptr_t>(gtk_adjustment_get_value(adj) + 0.5);
-            if (line != grp->view->edit.send(SCI_GETFIRSTVISIBLELINE))
-                grp->view->edit.send(SCI_SETFIRSTVISIBLELINE, line);
+            if (line == grp->view->edit.send(SCI_GETFIRSTVISIBLELINE)) return;
+            grp->view->moved = true;
+            grp->view->edit.send(SCI_SETFIRSTVISIBLELINE, line);
         }), g.get());
         g_signal_connect(g->stack, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Group *grp) {
             // The number of lines on screen changed: follow it once laid out.
@@ -1088,6 +1090,7 @@ View &Window::add_view(Group &g) {
         &v);
     g_signal_connect(v.edit.widget, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, View *view) -> gboolean {
         Window *w = view->group->win;
+        view->moved = true;
         if (ev->button == 1 && ev->type == GDK_BUTTON_PRESS && !(ev->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK))) {
             // The sign after a folded line opens it, in whichever pane it is.
             return w->fold_click(*view->group, ev->x, ev->y);
@@ -1100,6 +1103,11 @@ View &Window::add_view(Group &g) {
     }), &v);
     g_signal_connect(v.edit.widget, "motion-notify-event", callback([](GtkWidget *, GdkEventMotion *ev, View *view) -> gboolean {
         view->group->win->fold_pointer(*view, ev->x);
+        if (ev->state & GDK_BUTTON1_MASK) view->moved = true;  // Selecting past the edge scrolls.
+        return false;
+    }), &v);
+    g_signal_connect(v.edit.widget, "scroll-event", callback([](GtkWidget *, GdkEventScroll *, View *view) -> gboolean {
+        view->moved = true;
         return false;
     }), &v);
     g_signal_connect(v.edit.widget, "leave-notify-event", callback([](GtkWidget *, GdkEventCrossing *, View *view) -> gboolean {
@@ -1154,6 +1162,9 @@ bool Window::attach(Group &g, Buffer *b) {
         chosen->content_for = {};
         chosen->buf = target;
         chosen->doc = doc;
+        chosen->follow = true;
+        chosen->seen = {};
+        chosen->moved = false;
         const bool wide = target && target->wide;
         if (wide != chosen->hscroll) {
             chosen->hscroll = wide;
@@ -1254,6 +1265,7 @@ void Window::show(Group &g, int index) {
             if (!b->loading && !b->failed) load(b);
         } else {
             const bool fresh = attach(g, b.get());
+            if (b->repl && !b->repl->kept.empty()) fill_repl(b);
             // A cached view kept its caret, selections and scroll position.
             if (fresh || b->jump || !g.tabs[index].placed) restore_state(g, g.tabs[index]);
         }
@@ -1729,6 +1741,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             if (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) signature_soon(50);
         }
         if ((n->updated & SC_UPDATE_SELECTION) && g.shown && g.shown->repl) repl_guard(g.shown);
+        if ((n->updated & SC_UPDATE_V_SCROLL) && g.shown && g.shown->repl) repl_looked(view);
         if (copilot && g.index == focus && (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT))) copilot_sync();
         break;
     case SCN_MODIFIED:
@@ -1740,6 +1753,12 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         if (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT)) {
             if (hover_card) hide_hover();
             Buffer *b = g.shown;
+            if (b && view.pasting) {
+                const bool in = n->modificationType & SC_MOD_INSERTTEXT;
+                for (auto &piece : b->pasted)
+                    if (piece.first >= n->position) piece.first = std::max(n->position, piece.first + (in ? n->length : -n->length));
+                if (in) b->pasted.emplace_back(n->position, n->length);
+            }
             if (!b || group_showing(b) != &g) break;  // Record each change once.
             keep_opened(b, view.edit, n);
             ++b->revision;
@@ -1759,6 +1778,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             last_typed_us = g_get_monotonic_time();
             if (b->base || !b->open_hunks.empty()) schedule_changes(false);
             if (b->user_settings || (b->lang == Language::Csv && !b->diagnostics.empty())) recheck_soon();
+            lint_soon(b);
             if (b->workspace) lsp_record(b, view.edit, n);
             else if (!b->diagnostics.empty() || !b->fields.empty()) shift_positions(b, n);
             schedule_spell(400);
@@ -1791,6 +1811,14 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
     }
     case kCopied:
         note_copy({std::string(n->text, static_cast<size_t>(n->length)), *reinterpret_cast<const std::vector<std::string> *>(n->lParam)});
+        break;
+    case kPasting:
+        if (!g.shown || !g.shown->hard_wrap) break;
+        g.shown->pasted.clear();
+        view.pasting = true;
+        break;
+    case kPasted:
+        if (std::exchange(view.pasting, false) && g.shown) hard_wrap_pasted(g.shown, view.edit);
         break;
     case SCN_CHARADDED:
         if (copilot && g.index == focus) copilot_sync();  // Before the text is drawn.
@@ -1868,6 +1896,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         break;
     case SCN_PAINTED:
         painted = true;
+        if (g.shown && g.shown->repl) repl_follow(view);
         if (!first_paint) {
             first_paint = true;
             first_paint_us = g_get_monotonic_time();
@@ -1881,7 +1910,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
                 gtk_style_context_add_class(gtk_widget_get_style_context(w->sidebar), "settled");  // Bold titles.
                 for (auto &g : w->groups)
                     for (auto &v : g->views)
-                        if (v->styled && v->style_lang != Language::Plain) v->edit.italics();
+                        if (v->styled && v->style_lang != Language::Plain) v->edit.italics(v->style_lang);
                 if (w->trace) std::fprintf(stderr, "italics on\n");
                 return G_SOURCE_REMOVE;
             }, this, nullptr);
@@ -2036,6 +2065,7 @@ bool Window::key(GdkEventKey *event) {
         return true;
     }
     default:
+        if (focused == current().view->edit.widget) current().view->moved = true;
         if (focused && focused == current().view->edit.widget && !(mods & ~GDK_SHIFT_MASK)) {
             if (event->keyval == GDK_KEY_BackSpace) return !mods && erase_pair();
             if (const guint32 ch = gdk_keyval_to_unicode(event->keyval); (ch == '(' || ch == ',') && current().shown && current().shown->workspace &&

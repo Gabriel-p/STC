@@ -37,6 +37,7 @@ void Window::schedule_session() {
 
 void Window::write_session() {
     if (!session_enabled) return;
+    keep_repls(quitting);
     if (project_file.empty()) journal->write_file(own_state / "session.ini", session_data());
     else save_project(false);
 }
@@ -74,8 +75,9 @@ std::string Window::session_data(bool with_tabs) {
             const Tab &t = g.tabs[i];
             const Buffer *b = t.buf.get();
             const bool unsaved = b->dirty && b->gen > 0 && settings.hot_exit;
-            if (!b->label.empty() || b->failed) continue;
-            if (!unsaved && (b->path.empty() || !everything)) continue;
+            const bool python = b->repl && everything;
+            if ((!b->label.empty() && !python) || b->failed) continue;
+            if (!python && !unsaved && (b->path.empty() || !everything)) continue;
             if (static_cast<int>(i) == g.active) active = static_cast<int>(names.size());
             const auto [entry, first] = written.emplace(b, "buffer " + std::to_string(written.size() + 1));
             const std::string &bs = entry->second;
@@ -87,6 +89,17 @@ std::string Window::session_data(bool with_tabs) {
             for (size_t k = 0; k < t.state.folds.size() && k < 2000; ++k) all += (k ? ":" : ",") + std::to_string(t.state.folds[k]);
             states.push_back(std::move(all));
             if (!first) continue;
+            if (python) {  // Without a path, STC before 0.9.12 leaves it out.
+                const Repl &r = *b->repl;
+                g_key_file_set_string(key, bs.c_str(), "python", b->id.c_str());
+                g_key_file_set_boolean(key, bs.c_str(), "prompt", r.interactive);
+                g_key_file_set_boolean(key, bs.c_str(), "running", r.kept.empty() ? !r.ended : r.ran_on);
+                g_key_file_set_string(key, bs.c_str(), "folder", saved(r.cwd).c_str());
+                if (!r.file.empty()) g_key_file_set_string(key, bs.c_str(), "file", saved(r.file).c_str());
+                g_key_file_set_boolean(key, bs.c_str(), "wrap", b->wrap);
+                g_key_file_set_boolean(key, bs.c_str(), "minimap", b->minimap);
+                continue;
+            }
             g_key_file_set_string(key, bs.c_str(), "path", saved(b->path).c_str());
             g_key_file_set_integer(key, bs.c_str(), "untitled", b->untitled);
             g_key_file_set_boolean(key, bs.c_str(), "wrap", b->wrap);
@@ -258,10 +271,21 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                     // The session may predate the journal of a later edit, so a
                     // journal for the same path also claims the entry.
                     auto claim = by_id.find(id);
+                    std::string python[3];  // Its id, folder and file.
+                    const char *const names_of[] = {"python", "folder", "file"};
+                    for (size_t k = 0; k < 3; ++k)
+                        if (char *value = g_key_file_get_string(key, bs, names_of[k], nullptr)) {
+                            python[k] = value;
+                            g_free(value);
+                        }
                     if (claim == by_id.end() && !where.empty())
                         claim = std::find_if(by_id.begin(), by_id.end(),
                                              [&](const auto &o) { return o.second.meta.path == where; });
-                    if (claim != by_id.end()) {
+                    if (!python[0].empty()) {
+                        b = bring_repl(python[0], g_key_file_get_boolean(key, bs, "prompt", nullptr), g_key_file_get_boolean(key, bs, "running", nullptr),
+                                       resolve(python[1]), python[2].empty() ? fs::path() : resolve(python[2]));
+                        if (!b) continue;
+                    } else if (claim != by_id.end()) {
                         b = from_journal(claim->second);
                         by_id.erase(claim);
                         // The file may have moved along with its project.

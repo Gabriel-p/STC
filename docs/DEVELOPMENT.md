@@ -9,7 +9,7 @@ STC needs GCC with C++20 support, GTK 3 development headers (with them come GLib
 JOBS=4 ./build.sh    # With fewer compiler processes
 ```
 
-The first build downloads the sources of [Scintilla](https://www.scintilla.org/ScintillaDownload.html) and [Lexilla](https://www.scintilla.org/LexillaDownload.html) into `.local/`, checks them against the checksums in [build.sh](../build.sh) and applies the fixes in [patches](../patches/). Later builds reuse them. The build is optimized and keeps debug symbols.
+The first build downloads the sources of [Scintilla](https://www.scintilla.org/ScintillaDownload.html), [Lexilla](https://www.scintilla.org/LexillaDownload.html) and [libyaml](https://github.com/yaml/libyaml) into `.local/`, checks them against the checksums in [build.sh](../build.sh) and applies the fixes in [patches](../patches/). Later builds reuse them. The build is optimized and keeps debug symbols.
 
 On x86-64 systems based on Ubuntu 24.04, `./tools-local.sh` puts CMake, Ninja and the development headers into `.local/` without root access, and `build.sh` finds them there. It expects a compiler and the GTK runtime to be installed. `./tools-local.sh --wayland-test` adds Weston for the Wayland tests.
 

@@ -1515,6 +1515,7 @@ void Window::moved_on_disk(const fs::path &from, const fs::path &to) {
             b->lang = lang;
             b->setup_done = false;
             with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
+            lint_soon(b.get(), 60);
         }
         for (auto &g : groups)  // Also a .txt file has its own page.
             if (g->shown == b.get()) apply_look(*g, false);

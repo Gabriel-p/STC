@@ -397,7 +397,7 @@ def prompt(v, home):
         pid = started(app, 2)[0]
         v.key(CTRL, "w")
         wait_for(lambda: not alive(pid), "the process outlived its tab", 5)
-        # So does leaving STC, and the session does not bring the tab back.
+        # So does leaving STC. The tab comes back with a Python of its own.
         v.key(CTRL, "F4")
         pid = started(app, 3)[0]
         v.key(CTRL, "s")
@@ -406,9 +406,8 @@ def prompt(v, home):
         assert app.process.wait(timeout=10) == 0
         wait_for(lambda: not alive(pid), "the process outlived STC", 5)
         assert "dialog" not in app.text() and not list((home / ".local/state/stc").rglob("*.meta"))
-    with start(v, home, [], "a.txt") as app:
-        sleep(0.5)
-        assert "repl opened" not in app.text(), app.text()
+    with start(v, home, [], "Python >>") as app:
+        assert started(app)[0] != pid and app.text().count("repl back prompt=1 again=1") == 1, app.text()
     print("prompt: input, history, protected output, clear, interrupt, kill, close and quit")
 
 
@@ -542,6 +541,142 @@ def output(v, home):
     print(f"output: progress bar, colours, input(), flood killed after {took:.1f} s at {rss} MiB")
 
 
+def follows(v, home):
+    """The view goes along with the output until one scrolls up, also with wrapped lines and a panel."""
+    path = home / "f.py"
+    path.write_text("import random, time\nrandom.seed(3)\nfor i in range(90):\n"
+                    "    print('line', i, 'word ' * random.choice([1, 6, 80]))\n    if i % 7 == 0: print('\\n\\nblock\\n')\n"
+                    "    time.sleep(random.choice([0, 0, .03, .08]))\nprint('END')\n")
+
+    def drawn(app):
+        return re.findall(r"repl drawn follow=(\d) end=(\d)", app.text())[-1]
+
+    for wrap in ("true", "false"):
+        settings(home, word_wrap=wrap)
+        with start(v, home, [path], "f.py", name="wrap " + wrap, fresh=True) as app:
+            v.key("F5")
+            started(app)
+            sleep(0.8)
+            v.key(CTRL, "grave")  # The terminal takes some of the pane.
+            app.wait("repl ended", timeout=20)
+            wait_for(lambda: drawn(app) == ("1", "1"), lambda: (wrap, drawn(app), re.findall("repl (?:left|pushed).*", app.text())))
+            v.key(CTRL, "w")
+            sleep(0.3)
+    # Whoever scrolls up stays there while more comes, and going back to the end follows again.
+    settings(home, word_wrap="true")
+    with start(v, home, [path], "f.py", name="up", fresh=True) as app:
+        v.key("F5")
+        started(app)
+        sleep(0.8)
+        for _ in range(3):
+            v.click(400, 300, 4)
+        wait_for(lambda: drawn(app) == ("0", "0"), lambda: drawn(app))
+        sleep(0.5)
+        assert "repl ended" not in app.text() and drawn(app) == ("0", "0"), drawn(app)
+        for _ in range(40):
+            v.click(400, 300, 5)
+        wait_for(lambda: drawn(app) == ("1", "1"), lambda: drawn(app))
+        app.wait("repl ended", timeout=20)
+        sleep(0.3)
+        assert drawn(app) == ("1", "1"), drawn(app)
+    print("follows: the end of the output, with wrapped lines, beside a panel, and not once scrolled up")
+
+
+def kept(v, home):
+    """Tabs that ran a file and prompts are there after a restart. Nothing runs again."""
+    settings(home)
+    path = home / "k.py"
+    path.write_text(f"open({str(home / 'ran')!r}, 'a').write('x')\nprint('all done')\n")
+    slow = home / "slow.py"
+    slow.write_text("import time\nprint('begun')\ntime.sleep(60)\n")
+    texts = home / ".local/state/stc/python"
+
+    def quit_stc(app):
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+
+    def go(title):
+        for _ in range(8):
+            if title in " ".join(display.titles(v)):
+                return
+            v.key(CTRL, "Page_Down")
+            sleep(0.2)
+        raise AssertionError(title)
+
+    with start(v, home, [path, slow], "slow.py", fresh=True) as app:
+        v.key("F5")
+        started(app)
+        shows(v, "begun")
+        go("k.py")
+        v.key("F5")
+        started(app, 2)
+        shows(v, "all done\n\n***Python ended***")
+        v.key(CTRL, "F4")
+        started(app, 3)
+        shows(v, lambda t: t.endswith(PROMPT))
+        type_text(v, "a = 41\n")
+        type_text(v, "a + 1\n")
+        shows(v, "42\n" + PROMPT)
+        quit_stc(app)
+    assert len(list(texts.glob("*.txt"))) == 3, list(texts.iterdir())
+    with start(v, home, [], "Python >>", name="again") as app:
+        # The prompt was in front. It is a new one, below what there was.
+        started(app)
+        text = shows(v, lambda t: "42\n" in t and "This is a new Python" in t and t.endswith(PROMPT))
+        assert "a = 41" in text, text
+        type_text(v, "a\n")
+        shows(v, "NameError")
+        seen = []
+        for _ in range(4):
+            v.key(CTRL, "Page_Up")
+            sleep(0.3)
+            seen.append(shows(v, lambda t: t))
+        assert any(t.endswith("begun\n\n***Python stopped when STC was closed***\n") for t in seen), seen
+        assert any(t.endswith("all done\n\n***Python ended***\n") for t in seen), seen
+        assert (home / "ran").read_text() == "x" and app.text().count("repl started") == 1
+        go("Python >>")
+        v.key(CTRL, "w")  # A closed one is forgotten.
+        wait_for(lambda: len(list(texts.glob("*.txt"))) == 2, lambda: list(texts.iterdir()))
+        quit_stc(app)
+    # Twice closed, the notes do not add up. Without its text a tab does not come.
+    with start(v, home, [], "- STC", name="third") as app:
+        sleep(0.5)
+        for _ in range(5):
+            v.key(CTRL, "Page_Down")
+            sleep(0.2)
+            assert screen(v).count("***") <= 2
+        quit_stc(app)
+    for f in texts.glob("*.txt"):
+        f.unlink()
+    with start(v, home, [], "- STC", name="fourth") as app:
+        sleep(0.5)
+        assert "repl back" not in app.text() and not re.search("Python", " ".join(display.titles(v))), display.titles(v)
+    # In a project, and in a second one that takes the same tabs: each has its own copies.
+    from projects import focus, save_as  # Which itself imports this module.
+
+    first, second = home / "first.project.stc", home / "second.project.stc"
+    first.write_text("[project]\nformat=1\n[window]\ncolumns=1\n")
+    with start(v, home, [first, path], "k.py", name="project", fresh=True) as app:
+        v.key("F5")
+        started(app)
+        app.wait("repl ended")
+        save_as(v, app, second)
+        app.wait("project taken")
+        focus(v, "Python (second) - STC")  # The dialog had it.
+        quit_stc(app)
+    ids = [re.findall(r"^python=(.*)$", f.read_text(), re.M) for f in (first, second)]
+    assert len(ids[0]) == len(ids[1]) == 1 and ids[0] != ids[1], ids
+    for n, project in enumerate((second, first)):
+        with start(v, home, [project], "Python", name=f"project{n}") as app:
+            shows(v, "all done\n\n***Python ended***")
+            if not n:
+                v.key(CTRL, "w")
+                sleep(0.3)
+            quit_stc(app)
+    assert (home / "ran").read_text() == "xx"
+    print("kept: runs with their text, a prompt with a new Python, and none that was closed, also in projects")
+
+
 def cells(v, home):
     """F9 sends the selection, the "# %%" cell or the statement to a prompt that keeps its variables."""
     settings(home)
@@ -598,7 +733,7 @@ def cells(v, home):
         assert f.read_text().endswith("c = b / 0\n")
 
 
-TESTS = [run_file, changed_outside, run_what_was_asked, prompt, discovery, panes, options, output, cells]
+TESTS = [run_file, changed_outside, run_what_was_asked, prompt, discovery, panes, options, output, follows, kept, cells]
 
 
 def run():

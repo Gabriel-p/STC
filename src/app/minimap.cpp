@@ -70,6 +70,7 @@ void scroll_main(Group &g, double line) {
     Editor &main = g.view->edit;
     const sptr_t lines = main.send(SCI_GETLINECOUNT);
     const sptr_t target = std::clamp<sptr_t>(static_cast<sptr_t>(std::lround(line)), 0, std::max<sptr_t>(0, lines - 1));
+    g.view->moved = true;
     main.send(SCI_SETFIRSTVISIBLELINE, main.send(SCI_VISIBLEFROMDOCLINE, target));
 }
 
@@ -447,6 +448,7 @@ void Window::build_minimap(Group &g) {
         const auto lines = static_cast<sptr_t>(mm.wheel);
         if (lines) {
             mm.wheel -= double(lines);
+            gr->view->moved = true;
             main.send(SCI_LINESCROLL, 0, lines);
         }
         return true;

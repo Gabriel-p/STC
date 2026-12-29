@@ -501,6 +501,11 @@ std::vector<Break> breaks(std::string_view text, const std::vector<Range> &range
             s.plain = true;
             hang(line, s, false, false);
             break;
+        case Kind::Code:
+            if (!bare.starts_with("// ")) return;
+            s.prefix = line.substr(0, indent_of(line));
+            comment(line, indent_of(line), "/", s);
+            break;
         case Kind::Ini:
             if (bare.empty() || (bare[0] != '#' && bare[0] != ';')) return;
             [[fallthrough]];

@@ -9,7 +9,10 @@
 #include <string_view>
 #include <vector>
 #include <ILexer.h>
+#include <LexerModule.h>
 #include <SciLexer.h>
+
+extern const Lexilla::LexerModule lmCss;
 
 namespace stc {
 namespace {
@@ -584,11 +587,121 @@ void refine_ini(Span &t) {
     }
 }
 
+// ------------------------------------------ JavaScript, JSON, CSS and HTML
+
+// Brackets, and the signs between things, have colours of their own.
+void refine_signs(Span &t, int sign) {
+    for (size_t i = 0; i < t.text.size(); ++i) {
+        if (static_cast<unsigned char>(t.style[i]) != sign) continue;
+        if (std::strchr("()[]{}", t.text[i])) t.ink(i, i + 1, ink_bracket);
+        else if (std::strchr(",;:.", t.text[i])) t.ink(i, i + 1, ink_separator);
+    }
+}
+
+void refine_script(Span &t) {
+    const auto name = [&](size_t i) {
+        const auto s = static_cast<unsigned char>(t.style[i]);
+        return s == SCE_C_IDENTIFIER || s == SCE_C_WORD || s == SCE_C_WORD2 || s == SCE_C_GLOBALCLASS;
+    };
+    for (size_t i = 0; i < t.text.size(); ++i) {
+        if (!name(i)) continue;
+        size_t end = i;
+        while (end < t.text.size() && name(end)) ++end;
+        // After a dot every word is a name.
+        if (i && t.text[i - 1] == '.' && (i < 2 || t.text[i - 2] != '.')) t.ink(i, end, SCE_C_IDENTIFIER);
+        size_t next = end;
+        while (next < t.text.size() && blank(t.text[next])) ++next;
+        if (static_cast<unsigned char>(t.style[i]) == SCE_C_IDENTIFIER && next < t.text.size() && t.text[next] == '(') t.ink(i, end, ink_call);
+        i = end;
+    }
+    refine_signs(t, SCE_C_OPERATOR);
+}
+
+// The numbers of a value.
+void refine_css(Span &t) {
+    for (size_t i = 0; i < t.text.size(); ++i) {
+        if (static_cast<unsigned char>(t.style[i]) != SCE_CSS_VALUE) continue;
+        size_t end = i;
+        while (end < t.text.size() && static_cast<unsigned char>(t.style[end]) == SCE_CSS_VALUE && !blank(t.text[end]) && !std::strchr(",()/*", t.text[end])) ++end;
+        const char c = t.text[i], next = i + 1 < end ? t.text[i + 1] : ' ';
+        if (end > i && (c == '#' || digit(c) || ((c == '.' || c == '-' || c == '+') && (digit(next) || next == '.')))) t.ink(i, end, ink_number);
+        i = std::max(i, end);
+    }
+    refine_signs(t, SCE_CSS_OPERATOR);
+}
+
+// A part of a document as one of its own, for the lexer of another language.
+class Part final : public IDocument {
+public:
+    explicit Part(std::string_view text) : text_(text), style_(text.size(), '\0') {
+        for (size_t i = 0; i < text.size(); ++i)
+            if (text[i] == '\n' || (text[i] == '\r' && (i + 1 == text.size() || text[i + 1] != '\n'))) starts_.push_back(static_cast<Sci_Position>(i + 1));
+        states_.resize(starts_.size() + 1);
+    }
+    std::string &styles() { return style_; }
+
+    int SCI_METHOD Version() const override { return Scintilla::dvRelease4; }
+    void SCI_METHOD SetErrorStatus(int) override {}
+    Sci_Position SCI_METHOD Length() const override { return static_cast<Sci_Position>(text_.size()); }
+    void SCI_METHOD GetCharRange(char *b, Sci_Position p, Sci_Position n) const override { text_.copy(b, static_cast<size_t>(n), static_cast<size_t>(p)); }
+    char SCI_METHOD StyleAt(Sci_Position p) const override { return p >= 0 && p < Length() ? style_[static_cast<size_t>(p)] : '\0'; }
+    Sci_Position SCI_METHOD LineFromPosition(Sci_Position p) const override {
+        return std::upper_bound(starts_.begin(), starts_.end(), p) - starts_.begin() - 1;
+    }
+    Sci_Position SCI_METHOD LineStart(Sci_Position l) const override {
+        return l < 0 ? 0 : l < static_cast<Sci_Position>(starts_.size()) ? starts_[static_cast<size_t>(l)] : Length();
+    }
+    int SCI_METHOD GetLevel(Sci_Position) const override { return 0; }
+    int SCI_METHOD SetLevel(Sci_Position, int) override { return 0; }
+    int SCI_METHOD GetLineState(Sci_Position l) const override { return l >= 0 && static_cast<size_t>(l) < states_.size() ? states_[static_cast<size_t>(l)] : 0; }
+    int SCI_METHOD SetLineState(Sci_Position l, int s) override {
+        if (l >= 0 && static_cast<size_t>(l) < states_.size()) states_[static_cast<size_t>(l)] = s;
+        return s;
+    }
+    void SCI_METHOD StartStyling(Sci_Position p) override { at_ = static_cast<size_t>(p); }
+    bool SCI_METHOD SetStyleFor(Sci_Position n, char s) override {
+        for (; n > 0 && at_ < style_.size(); --n) style_[at_++] = s;
+        return true;
+    }
+    bool SCI_METHOD SetStyles(Sci_Position n, const char *s) override {
+        for (; n > 0 && at_ < style_.size(); --n) style_[at_++] = *s++;
+        return true;
+    }
+    void SCI_METHOD DecorationSetCurrentIndicator(int) override {}
+    void SCI_METHOD DecorationFillRange(Sci_Position, int, Sci_Position) override {}
+    void SCI_METHOD ChangeLexerState(Sci_Position, Sci_Position) override {}
+    int SCI_METHOD CodePage() const override { return SC_CP_UTF8; }
+    bool SCI_METHOD IsDBCSLeadByte(char) const override { return false; }
+    const char *SCI_METHOD BufferPointer() override { return text_.data(); }
+    int SCI_METHOD GetLineIndentation(Sci_Position) override { return 0; }
+    Sci_Position SCI_METHOD LineEnd(Sci_Position l) const override {
+        Sci_Position end = LineStart(l + 1);
+        while (end > LineStart(l) && line_end(text_[static_cast<size_t>(end - 1)])) --end;
+        return end;
+    }
+    Sci_Position SCI_METHOD GetRelativePosition(Sci_Position p, Sci_Position n) const override { return p + n; }
+    int SCI_METHOD GetCharacterAndWidth(Sci_Position p, Sci_Position *w) const override {
+        if (w) *w = 1;
+        return p >= 0 && p < Length() ? static_cast<unsigned char>(text_[static_cast<size_t>(p)]) : 0;
+    }
+
+private:
+    std::string_view text_;
+    std::string style_;
+    std::vector<Sci_Position> starts_{0};
+    std::vector<int> states_;
+    size_t at_ = 0;
+};
+
 // -------------------------------------------------------------- The lexer
 
 // Lexilla reads its own styles back when it resumes.
 int plain_style(Language language, int style) {
+    if (language == Language::Html) return style >= css_in_page ? SCE_H_DEFAULT : style;
     if (style < ink_first || style >= ink_end) return style;
+    if (is_script(language)) return style == ink_call ? SCE_C_IDENTIFIER : SCE_C_OPERATOR;
+    if (language == Language::Json) return SCE_JSON_OPERATOR;
+    if (language == Language::Css) return style == ink_number ? SCE_CSS_VALUE : SCE_CSS_OPERATOR;
     if (language == Language::Python) {
         switch (style) {
         case ink_docstring: return SCE_P_TRIPLEDOUBLE;
@@ -688,6 +801,7 @@ public:
         if (length <= 0) return;
         if (language_ == Language::Markdown || language_ == Language::Rst) return markup(static_cast<Sci_Position>(start), length, doc);
         if (language_ == Language::Csv) return table(static_cast<Sci_Position>(start), length, doc);
+        if (language_ == Language::Yaml) return lines(static_cast<Sci_Position>(start), length, doc);
         Draft draft(doc, language_);
         const int before = start ? static_cast<unsigned char>(draft.StyleAt(static_cast<Sci_Position>(start) - 1)) : 0;
         base_->Lex(start, length, before, &draft);
@@ -705,6 +819,11 @@ public:
         case Language::Python: python(t, doc->LineFromPosition(from)); break;
         case Language::LaTeX: refine_latex(t); break;
         case Language::Ini: refine_ini(t); break;
+        case Language::JavaScript:
+        case Language::TypeScript: refine_script(t); break;
+        case Language::Json: refine_signs(t, SCE_JSON_OPERATOR); break;
+        case Language::Css: refine_css(t); break;
+        case Language::Html: style_sheets(t, from, doc); break;
         default: break;
         }
         doc->StartStyling(from);
@@ -713,6 +832,7 @@ public:
     void SCI_METHOD Fold(Sci_PositionU start, Sci_Position length, int style, IDocument *doc) override {
         if (language_ == Language::Markdown || language_ == Language::Rst) return sections(static_cast<Sci_Position>(start), length, doc);
         if (language_ == Language::Csv) return;
+        if (language_ == Language::Yaml) return indented(static_cast<Sci_Position>(start), length, doc);
         Draft draft(doc, language_);
         base_->Fold(start, length, plain_style(language_, style), &draft);
     }
@@ -720,6 +840,7 @@ public:
     int SCI_METHOD Version() const override { return base_->Version(); }
     void SCI_METHOD Release() override {
         base_->Release();
+        if (css_) css_->Release();
         delete this;
     }
     const char *SCI_METHOD PropertyNames() override { return base_->PropertyNames(); }
@@ -854,6 +975,116 @@ private:
         doc->StartStyling(from);
         doc->SetStyles(static_cast<Sci_Position>(size), style.data());
     }
+    void lines(Sci_Position start, Sci_Position length, IDocument *doc) {
+        const Sci_Position line = doc->LineFromPosition(start), from = doc->LineStart(line);
+        const Sci_Position end = std::min(doc->Length(), doc->LineStart(doc->LineFromPosition(start + length - 1) + 1));
+        if (end <= from) return;
+        std::string text(static_cast<size_t>(end - from), '\0'), style(text.size(), '\0');
+        doc->GetCharRange(text.data(), from, end - from);
+        auto row = static_cast<size_t>(line);
+        if (lines_.size() < row) lines_.resize(row, 0);
+        uint32_t state = row ? lines_[row - 1] : 0;
+        for (size_t at = 0; at < text.size(); ++row) {
+            const size_t stop = after_line(text, at);
+            const std::string_view whole = std::string_view(text).substr(at, stop - at);
+            state = style_yaml(whole, state, &style[at]);
+            if (row < lines_.size()) lines_[row] = state;
+            else lines_.push_back(state);
+            at = stop;
+        }
+        doc->StartStyling(from);
+        doc->SetStyles(static_cast<Sci_Position>(style.size()), style.data());
+    }
+    // Lexilla leaves the style sheets of a page as text, so its CSS goes over
+    // them, from their start on: they are short, and may be in the middle of a rule here.
+    void style_sheets(Span &t, Sci_Position from, IDocument *doc) {
+        constexpr Sci_Position far = 256 << 10;
+        const auto first = static_cast<size_t>(doc->LineFromPosition(from));
+        if (lines_.size() < first) lines_.resize(first, 0);
+        size_t row = first;
+        while (row && lines_[row - 1] && from - doc->LineStart(static_cast<Sci_Position>(row) - 1) < far) --row;
+        const Sci_Position begin = doc->LineStart(static_cast<Sci_Position>(row));
+        const auto lead = static_cast<size_t>(from - begin);  // What was styled before.
+        std::string text(lead, '\0');
+        if (lead) doc->GetCharRange(text.data(), begin, from - begin);
+        text += t.text;
+        const auto is_tag = [&](size_t i) {
+            const auto s = static_cast<unsigned char>(i < lead ? doc->StyleAt(begin + static_cast<Sci_Position>(i)) : t.style[i - lead]);
+            return s == SCE_H_TAG || s == SCE_H_TAGUNKNOWN;
+        };
+        const auto find = [&](std::string_view element, size_t i) {
+            for (i = text.find('<', i); i != std::string::npos; i = text.find('<', i + 1))
+                if (i + element.size() <= text.size() && std::equal(element.begin(), element.end(), text.begin() + static_cast<std::ptrdiff_t>(i),
+                                                                    [](char a, char b) { return a == (letter(b) ? b | 32 : b); }) &&
+                    (i + element.size() == text.size() || !word(text[i + element.size()])))
+                    return i;
+            return text.size();
+        };
+        std::vector<std::pair<size_t, size_t>> open;  // From the tag to the end of each.
+        for (size_t at = find("<style", 0); at < text.size(); at = find("<style", at + 1)) {
+            if (!is_tag(at)) continue;
+            size_t sheet = at;
+            for (char quote = 0; sheet < text.size() && (quote || text[sheet] != '>'); ++sheet)
+                if (const char c = text[sheet]; quote ? c == quote : c == '"' || c == '\'') quote = quote ? '\0' : c;
+            sheet = std::min(text.size(), sheet + 1);
+            const size_t end = find("</style", sheet);
+            open.emplace_back(at, end);
+            if (end > std::max(sheet, lead)) {
+                Part part(std::string_view(text).substr(sheet, end - sheet));
+                css_->Lex(0, part.Length(), 0, &part);
+                Span inner;
+                inner.text = text.substr(sheet, end - sheet);
+                inner.style = part.styles();
+                refine_css(inner);
+                for (size_t i = std::max(sheet, lead); i < end; ++i) {
+                    const auto s = static_cast<unsigned char>(inner.style[i - sheet]);
+                    t.style[i - lead] = static_cast<char>(css_in_page + (s == ink_number ? 24 : s == ink_bracket ? 25 : s == ink_separator ? 26 : s));
+                }
+            }
+            at = end - (end == text.size());
+        }
+        size_t next = 0;
+        for (size_t at = lead, line = first; at < text.size(); ++line) {
+            const size_t stop = after_line(text, at);
+            while (next < open.size() && open[next].second < stop) ++next;
+            const uint32_t inside = next < open.size() && open[next].first < stop;
+            if (line < lines_.size()) lines_[line] = inside;
+            else lines_.push_back(inside);
+            at = stop;
+        }
+    }
+    // What is further to the right than a line folds under it, and so does a list level with its name.
+    void indented(Sci_Position start, Sci_Position length, IDocument *doc) const {
+        const auto depth_of = [doc](Sci_Position l) {  // -1 for a blank line.
+            Sci_Position at = doc->LineStart(l);
+            const Sci_Position end = doc->LineEnd(l);
+            int columns = 0;
+            char c = 0;
+            for (; at < end; ++at, ++columns) {
+                doc->GetCharRange(&c, at, 1);
+                if (c != ' ') break;
+            }
+            if (at >= end) return -1;
+            char next = ' ';
+            if (at + 1 < end) doc->GetCharRange(&next, at + 1, 1);
+            return std::min(columns, 1400) * 2 + (c == '-' && next == ' ');
+        };
+        Sci_Position first = doc->LineFromPosition(start), last = doc->LineFromPosition(std::min(start + length, doc->Length()));
+        while (first > 0 && depth_of(--first) < 0) {}
+        const Sci_Position count = doc->LineFromPosition(doc->Length()) + 1;
+        int below = 0;
+        for (Sci_Position l = last + 1; l < std::min(count, last + 1000); ++l)
+            if (const int d = depth_of(l); d >= 0) {
+                below = d;
+                break;
+            }
+        for (Sci_Position l = last; l >= first; --l) {
+            const int d = depth_of(l), own = d < 0 ? below : d;
+            const int level = (SC_FOLDLEVELBASE + own) | (below > own ? SC_FOLDLEVELHEADERFLAG : 0);
+            if (doc->GetLevel(l) != level) doc->SetLevel(l, level);
+            below = own;
+        }
+    }
     // Fields in the colour of their column, each line on its own unless a quote is open.
     void table(Sci_Position start, Sci_Position length, IDocument *doc) {
         const Sci_Position line = doc->LineFromPosition(start), from = doc->LineStart(line);
@@ -894,6 +1125,7 @@ private:
 
     ILexer5 *base_;
     Language language_;
+    ILexer5 *css_ = language_ == Language::Html ? lmCss.Create() : nullptr;
     std::vector<uint32_t> lines_;
     csv::Dialect dialect_;  // Of a table.
     std::vector<csv::Field> fields_;
@@ -907,6 +1139,26 @@ TextKind kind_of(Language language, int style) {
     } else if (language == Language::LaTeX) {
         if (style == SCE_L_COMMENT || style == SCE_L_COMMENT2) return TextKind::comment;
         if (style == SCE_L_VERBATIM) return TextKind::string;
+    } else if (language == Language::Yaml) {
+        if (style == ink_comment) return TextKind::comment;
+        if (style == ink_string || style == ink_escape) return TextKind::string;
+    } else if (is_script(language)) {
+        if (style >= SCE_C_COMMENT && style <= SCE_C_COMMENTDOC) return TextKind::comment;
+        if (style == SCE_C_COMMENTLINEDOC || style == SCE_C_COMMENTDOCKEYWORD || style == SCE_C_COMMENTDOCKEYWORDERROR) return TextKind::comment;
+        if (style == SCE_C_STRING || style == SCE_C_CHARACTER || style == SCE_C_STRINGEOL || style == SCE_C_STRINGRAW || style == SCE_C_REGEX ||
+            style == SCE_C_ESCAPESEQUENCE) return TextKind::string;
+    } else if (language == Language::Json) {
+        if (style == SCE_JSON_LINECOMMENT || style == SCE_JSON_BLOCKCOMMENT) return TextKind::comment;
+        if ((style >= SCE_JSON_STRING && style <= SCE_JSON_ESCAPESEQUENCE) || style == SCE_JSON_URI || style == SCE_JSON_COMPACTIRI ||
+            style == SCE_JSON_LDKEYWORD) return TextKind::string;
+    } else if (language == Language::Css || (language == Language::Html && style >= css_in_page)) {
+        const int plain = language == Language::Html ? style - css_in_page : style;
+        if (plain == SCE_CSS_COMMENT) return TextKind::comment;
+        if (plain == SCE_CSS_DOUBLESTRING || plain == SCE_CSS_SINGLESTRING) return TextKind::string;
+    } else if (language == Language::Html) {
+        if (style == SCE_H_COMMENT || (style >= SCE_HJ_COMMENT && style <= SCE_HJ_COMMENTDOC)) return TextKind::comment;
+        if (style == SCE_H_DOUBLESTRING || style == SCE_H_SINGLESTRING || style == SCE_H_VALUE || style == SCE_HJ_DOUBLESTRING ||
+            style == SCE_HJ_SINGLESTRING || (style >= SCE_HJ_STRINGEOL && style <= SCE_HJ_TEMPLATELITERAL)) return TextKind::string;
     }
     return TextKind::code;
 }
@@ -936,6 +1188,12 @@ const char *language_name(Language language) {
     case Language::Markdown: return "Markdown";
     case Language::Rst: return "reStructuredText";
     case Language::Csv: return "CSV";
+    case Language::Json: return "JSON";
+    case Language::Yaml: return "YAML";
+    case Language::JavaScript: return "JavaScript";
+    case Language::TypeScript: return "TypeScript";
+    case Language::Html: return "HTML";
+    case Language::Css: return "CSS";
     default: return "Plain text";
     }
 }

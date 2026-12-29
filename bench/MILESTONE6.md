@@ -1064,3 +1064,31 @@ Of the 28 suites 27 passed at the first try, as did the Wayland tests and the un
 Speed against 0.9.10, in alternating runs. The first frame came 1.4 ms earlier in the median of 20 pairs, and 2.1 ms later and 0.9 ms earlier in two times 40 more, in opposite orders. In 60 more starts of each the median was 134.6 ms against 130.9. Typing had 95th percentiles of 18.7 and 18.6 ms in Python against 18.7 and 18.6, and of 18.8 and 18.8 ms in LaTeX against 18.6 and 18.9. Switching tabs had medians from 10.8 to 14.5 ms against 9.6 to 13.1, with 95th percentiles from 16.5 to 18.1 against 16.7 to 19.2.
 
 The build is `f511055191e8`.
+
+## 0.9.12 JSON, YAML and web files
+
+Lexilla's lexers colour JSON, JavaScript, TypeScript, HTML and CSS, and STC's own only YAML. STC checks JSON itself, and YAML with libyaml, which is built in.
+
+`tests/lint.py` is new. The unit checks give the new highlighters and both checkers random text.
+
+Files of 1.5 to 1.7 MB, one run each: seconds from the start of STC until the file is loaded, for JSON and YAML until it is checked, and the 95th percentile of 40 keys typed in line 5, in milliseconds.
+
+| | Open | Typing |
+| --- | ---: | ---: |
+| JSON | 0.28 | 17.1 |
+| YAML | 0.28 | 19.3 |
+| HTML | 0.16 | 23.5 |
+| JavaScript | 0.16 | 18.7 |
+| Python | 0.17 | 22.8 |
+
+Three fixes came after that: Python tabs follow their output with wrapped lines too and come back in the next session, and Hard Wrap breaks pasted lines. `follows` and `kept` in `tests/repl.py` and `pasted` in `tests/hardwrap.py` are new.
+
+The whole check was run with them. Of 254 tests 247 passed at the first try, and the other 7 when repeated alone. Of 97 tests with AddressSanitizer 89 passed at the first try, and the other 8 when repeated alone. That is more repeats than usual, on a computer that a browser also used. There were no memory errors, and all 4,297 minimap frames compared were right.
+
+One of those repeats was `follows`: the view had stopped following with nobody scrolling. It did not happen again in about 125 runs. Since then a move that no input made does not count as scrolling up if lines were wrapped or the view changed its height. After this change the tests of Python tabs, Hard Wrap and the window were run again but stopped before the end, with no failure in about 70 of them, and `follows` and `kept` four times each with AddressSanitizer.
+
+Speed against 0.9.11, in alternating runs before that last change: the first frame had a median of 130.1 ms against 130.6, and typing had 95th percentiles of 18.1 ms in Python against 18.2 and 17.9 ms in LaTeX for both.
+
+Before the release the 254 tests were run once more, on the final build, and 253 passed. In `follow_file` of `tests/window.py` all checks passed, but the virtual screen did not close within 5 seconds afterwards. The 97 tests with AddressSanitizer all passed at the first try, with no memory errors and 4,115 minimap frames right. Against 0.9.11 the first frame took 129.7 ms against 130.3, and typing had 95th percentiles of 18.1 ms in Python against 18.0 and 17.9 ms in LaTeX for both.
+
+The build is `9a2ec5b93adf`.

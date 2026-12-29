@@ -21,6 +21,7 @@
 #include "tools/prose.hpp"
 #include "tools/remember.hpp"
 #include "tools/spell.hpp"
+#include "tools/lint.hpp"
 #include "theme.hpp"
 
 #include <array>
@@ -81,6 +82,7 @@ struct Buffer {
     };
     std::vector<Rest> hard_rest;
     sptr_t hard_line = -1;
+    std::vector<std::pair<sptr_t, sptr_t>> pasted;  // Where the paste under way put its text: start and length.
     std::string charset;  // What its file is written as; empty for UTF-8.
     int eol = SC_EOL_LF;
     Indentation indent;
@@ -214,6 +216,16 @@ struct View {
     bool paper = false;  // Shown on the light page of Markdown and .txt files.
     unsigned look_version = 0;
     guint tick = 0;
+    bool pasting = false;
+    // Of a tab that runs Python: whether it goes along with the output, which
+    // lasts until one scrolls up, and what was last seen: the line and its row
+    // at the top, all rows and those of the view. `moved` is set by what scrolls.
+    bool follow = true, moved = false;
+    struct Seen {
+        std::pair<sptr_t, sptr_t> top{0, 0};
+        sptr_t rows = 0, screen = 0;
+    } seen;
+    guint follow_tick = 0;
     gint64 last_edit = 0;
     uint64_t used = 0;  // Last time shown, for reuse.
     std::pair<sptr_t, sptr_t> brackets{-1, -1};  // Underlined.
@@ -870,6 +882,7 @@ struct Window {
     // Breaking lines at the ruler (hardwrap.cpp).
     void toggle_hard_wrap();
     void hard_wrap_typed(Buffer *b, Editor &e, int ch);
+    void hard_wrap_pasted(Buffer *b, Editor &e);
     bool erase_pair();
     void match_brackets(View &v);
 
@@ -1638,6 +1651,14 @@ struct Window {
     void open_git_program();
     bool run_program(const char *setting, const std::string &command, const std::vector<std::pair<std::string, std::string>> &values, const fs::path &folder);
 
+    // JSON and YAML (lint.cpp).
+    bool lints(const Buffer *b) const;
+    void lint_soon(const Buffer *b, guint delay_ms = 400);
+    void lint_now(Buffer *b);
+    void lint_mark(Buffer *b, const std::vector<lint::Problem> &problems);
+    guint lint_timer = 0;
+    std::vector<uint64_t> lint_queue;  // By serial.
+
     // Tables (csv.cpp).
     void csv_setup(Editor &e, Buffer *b);
     void csv_recognize(Buffer *b);
@@ -1706,6 +1727,8 @@ struct Window {
     void save_before_run(const BufferPtr &b, std::function<void()> then);
     int repl_group(int from);
     void open_repl(bool interactive, const fs::path &file, int from);
+    BufferPtr make_repl(const fs::path &file, const fs::path &cwd);  // Without a file, a prompt.
+    void launch_repl(const BufferPtr &b, const fs::path &file, const fs::path &folder);
     void start_repl(const BufferPtr &b, const fs::path &file, const fs::path &folder, std::vector<std::string> base);
     // Code of a file in a REPL (cells.cpp).
     void run_cell(bool advance);
@@ -1715,6 +1738,17 @@ struct Window {
     void repl_output(Buffer *b, const ReplText::Edit &edit);
     void repl_ended(Buffer *b);
     void repl_scroll(View &v);
+    void repl_looked(View &v);  // Notes whether one scrolled away from the end.
+    void repl_follow(View &v);  // Back to the end when wrapping or a new size took it away.
+    // Their text from one session to the next (replkeep.cpp).
+    fs::path repl_text_file(const std::string &id) const { return state_dir / "python" / (id + ".txt"); }
+    bool keeps_repls() const { return !project_file.empty() || (session_enabled && settings.remember_session); }
+    guint repl_timer = 0;
+    void repl_changed(Buffer *b);
+    void keep_repls(bool all);
+    void repl_new_ids();
+    BufferPtr bring_repl(const std::string &id, bool prompt, bool running, const fs::path &cwd, const fs::path &file);
+    void fill_repl(const BufferPtr &b);
     void repl_guard(Buffer *b);  // Locks the text while the caret is in the output.
     std::string repl_input(Buffer *b);
     void repl_set_input(const std::string &text);

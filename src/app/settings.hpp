@@ -128,6 +128,7 @@ struct Settings {
     PythonPrefs python;
     LatexPrefs latex;
     CsvPrefs csv;
+    bool check_json = true, check_yaml = true;
     CopilotPrefs copilot;
     std::vector<ServerPrefs> servers;  // In the order of the file.
 

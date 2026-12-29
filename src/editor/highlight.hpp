@@ -71,6 +71,14 @@ bool names_something(std::string_view word, int style);
 uint32_t style_markdown(std::string_view line, std::string_view next, bool first, uint32_t before, char *style);
 uint32_t style_rst(std::string_view line, std::string_view next, bool first, uint32_t before, char *style);
 
+uint32_t style_yaml(std::string_view line, uint32_t before, char *style);
+constexpr bool is_script(Language l) { return l == Language::JavaScript || l == Language::TypeScript; }
+// The languages of blocks between brackets or tags.
+constexpr bool is_web(Language l) { return is_script(l) || l == Language::Json || l == Language::Html || l == Language::Css; }
+// Lexilla's HTML has styles up to 127, some of the numbers above among them, and
+// it is shown with those. The style sheets in a page have Lexilla's CSS after this.
+constexpr int css_in_page = 160;
+
 // Wraps one of Lexilla's lexers and refines what it writes into the classes
 // Mariana colours. The document owns the result.
 Scintilla::ILexer5 *highlighter(Scintilla::ILexer5 *base, Language language);

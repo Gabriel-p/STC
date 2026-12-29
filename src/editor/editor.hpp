@@ -14,7 +14,7 @@ namespace stc {
 
 namespace csv { struct Dialect; }
 
-enum class Language { Plain, Python, LaTeX, BibTeX, Ini, Markdown, Rst, Csv };
+enum class Language { Plain, Python, LaTeX, BibTeX, Ini, Markdown, Rst, Csv, Json, Yaml, JavaScript, TypeScript, Html, Css };
 
 // Indicators shared by every view.
 constexpr int find_indicator = 8;     // Find bar matches.
@@ -36,6 +36,7 @@ constexpr int old_style = 200, old_part_style = 201;  // What such a line was be
 constexpr int ghost_style = 202;  // Suggested lines that are not in the file (copilot.cpp).
 // Of patches/scintilla-tell-copies.patch.
 constexpr unsigned kCopied = 2900;    // Scintilla tells what was copied, and in lParam the parts it came from.
+constexpr unsigned kPasting = 2902, kPasted = 2903;  // Before and after a paste, inside its undo step.
 constexpr unsigned kSetParts = 2901;  // The parts, in lParam, of the text in wParam, for when that is pasted.
 
 // A change of the line ends in the undo history.
@@ -90,7 +91,7 @@ struct Editor {
     void show_numbers(bool numbers, bool changes);
     void show_folds(bool room, bool arrows);  // The arrows of blocks that are open come with the pointer.
     void markdown_colors(bool slant);
-    void italics();  // Slants the styles Mariana shows in italics.
+    void italics(Language language);  // Slants the styles Mariana shows in italics.
     // Document level. Run once per document while it is attached.
     void setup_document(Language language, bool lexer, int eol, int tab, bool spaces);
     void set_dialect(const csv::Dialect &d);  // Of a table, before it is first shown.

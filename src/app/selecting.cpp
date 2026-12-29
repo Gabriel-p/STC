@@ -117,7 +117,8 @@ void Window::paste_and_indent() {
         Editor::Spans order = e.spans();
         const auto main = order[static_cast<size_t>(e.send(SCI_GETMAINSELECTION))];
         std::sort(order.rbegin(), order.rend());
-        std::vector<sptr_t> carets, grew;
+        std::vector<sptr_t> carets, grew, sizes;
+        b->pasted.clear();
         sptr_t blank = std::numeric_limits<sptr_t>::max(), level = 0;
         for (size_t i = 0; i < order.size(); ++i) {
             const auto [start, end] = order[i];
@@ -163,18 +164,21 @@ void Window::paste_and_indent() {
             e.send(SCI_REPLACETARGET, static_cast<uptr_t>(ends.size()), ends);
             carets.push_back(from + static_cast<sptr_t>(ends.size()));
             grew.push_back(static_cast<sptr_t>(ends.size()) - (to - from));
+            sizes.push_back(static_cast<sptr_t>(ends.size()));
         }
-        e.send(SCI_ENDUNDOACTION);
         // In the order of the text, each moved by what the ones before it added.
         // Scintilla compares any other new one with all that there are.
         sptr_t moved = 0;
         for (size_t i = carets.size(); i-- > 0;) {
             const sptr_t at = carets[i] + moved;
             e.send(i + 1 < carets.size() ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(at), at);
+            b->pasted.emplace_back(at - sizes[i], sizes[i]);
             moved += grew[i];
         }
         if (const auto at = std::find(order.rbegin(), order.rend(), main) - order.rbegin(); at < e.send(SCI_GETSELECTIONS))
             e.send(SCI_SETMAINSELECTION, static_cast<uptr_t>(at));
+        if (b->hard_wrap) w->hard_wrap_pasted(b, e);
+        e.send(SCI_ENDUNDOACTION);
         e.send(SCI_SCROLLCARET);
         if (w->trace) std::fprintf(stderr, "pasted indented\n");
     }, new Asked{this, b->serial, b->revision});

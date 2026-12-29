@@ -6,7 +6,7 @@ unit tests; these drive the window.
 
 import sys
 
-from editor import CTRL, clock, desktop, sleep
+from editor import CTRL, clock, desktop, put, selected, sleep, wait_for
 from project import command
 from workflow import ALT, SHIFT, configure, start, type_text
 
@@ -143,6 +143,44 @@ def selection(v, home):
     print("selection: the whole text, one paragraph, and undone at once")
 
 
+def pasted(v, home):
+    """What is pasted while it is on, into a tab without a file and at two carets, undone at once."""
+    configure(home, "ruler=20\n")
+
+    def text():
+        put(v, b"")  # Copying no text would leave what is there.
+        v.key(CTRL, "a")
+        v.key(CTRL, "Insert")
+        sleep(0.1)
+        return selected(v, "clipboard").decode()
+
+    with start(v, home, [], "untitled", fresh=True) as app:
+        toggle(v, app, "Hard wrap on at column 20\n")
+        put(v, f"{WORDS}\n\n{WORDS}".encode())
+        v.key(CTRL, "v")
+        app.wait("hard wrap pasted more=2")
+        v.key(CTRL, "z")
+        wait_for(lambda: text() == "", text)
+        v.key(CTRL, "y")
+        v.key(CTRL, "End")
+        type_text(v, " iiii")
+        wait_for(lambda: text() == f"{WRAPPED}\n\n{WRAPPED}\niiii", text)
+        v.key("Delete")
+        type_text(v, "1\n2")
+        v.key(CTRL, "Home")
+        v.key(CTRL, ALT, "Down")
+        put(v, f"{WORDS} ".encode())
+        v.key(CTRL, "v")
+        app.wait("hard wrap pasted", count=2)
+        wait_for(lambda: text() == f"{WRAPPED}\n1\n{WRAPPED}\n2", text)
+        toggle(v, app, "Hard wrap off\n")
+        put(v, WORDS.encode())
+        v.key(CTRL, "v")
+        sleep(0.2)
+        wait_for(lambda: text() == WORDS, text)
+    print("pasted: broken at the ruler in a tab without a file, at two carets, and undone at once")
+
+
 def python(v, home):
     """Comments and docstrings, with the completions of code left alone."""
     (home / ".config/stc").mkdir(parents=True, exist_ok=True)
@@ -202,7 +240,7 @@ def large(v, home):
     print(f"large: {len(lines)} lines in {took:.2f} s with the palette")
 
 
-TESTS = [typing, selection, python, refused, large]
+TESTS = [typing, selection, pasted, python, refused, large]
 
 
 def run():

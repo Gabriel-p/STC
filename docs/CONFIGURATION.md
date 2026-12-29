@@ -72,7 +72,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 
 Settings are in two files, as in Sublime Text. `settings-default.ini` holds every setting with its default value and explanation. `settings-user.ini` is yours and holds only what you want different: a line in it wins over the default for the same setting, and removing the line brings the default back. "Preferences: Settings", or `stc --settings`, opens both side by side in a window of their own, which all of STC shares; closing either file closes it, after asking about changes you have not saved. To change a setting, copy its line from the left to the right, under the same `[section]`, and save. Every open window follows at once. New versions can improve a default or add settings without touching your file.
 
-**For one kind of file only.** `[editor]` holds for every file. The settings marked "per language" below can also be set for one kind of file, where they win over `[editor]`: write the same line under `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[reStructuredText]`, `[CSV]` or `[Plain text]`. This wraps long lines in LaTeX files only, and uses larger text in Markdown:
+**For one kind of file only.** `[editor]` holds for every file. The settings marked "per language" below can also be set for one kind of file, where they win over `[editor]`: write the same line under `[Python]`, `[LaTeX]`, `[BibTeX]`, `[INI]`, `[Markdown]`, `[reStructuredText]`, `[CSV]`, `[JSON]`, `[YAML]`, `[JavaScript]`, `[TypeScript]`, `[HTML]`, `[CSS]` or `[Plain text]`. This wraps long lines in LaTeX files only, and uses larger text in Markdown:
 
 ```ini
 [LaTeX]
@@ -166,6 +166,10 @@ font_size=13
 | `allow_newlines_in_fields` | `false` | A field in double quotes may go on in the next line, as RFC 4180 allows. |
 | `show_hover` | `true` | Name the field under the pointer. |
 | `ruler` | `0` | Tables take no ruler and no trimming of trailing white space from `[editor]`, only from `[CSV]`. |
+| **[JSON]** | | |
+| `check_errors` | `true` | Underline [what is wrong](GUIDE.md#json-yaml-and-web-files) in JSON files. A language server for them does it instead, if there is one. |
+| **[YAML]** | | |
+| `check_errors` | `true` | The same for YAML files. |
 
 ### Language servers
 

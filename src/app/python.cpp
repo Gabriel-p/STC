@@ -765,7 +765,7 @@ void Window::publish_diagnostics(PythonWorkspace &ws, int which, const json::Val
     const bool lint_running = ws.general.empty() && ws.servers[PythonWorkspace::lint] != nullptr;
     std::vector<Diagnostic> next;
     for (const auto &d : b->diagnostics)
-        if (d.server != which) next.push_back(d);
+        if (d.server != which && (d.server <= PythonWorkspace::lint || (b->lang != Language::Json && b->lang != Language::Yaml))) next.push_back(d);
     with_doc(b, [&](Editor &e) {
         for (const auto &d : params["diagnostics"].a) {
             if (which == PythonWorkspace::types && lint_running) {
@@ -895,8 +895,21 @@ void Window::python_status() {
     if (!python_label || closed) return;
     Buffer *b = current().shown;
     status_shown = b;
+    int errors = 0, warnings = 0;
+    if (b)
+        for (const auto &d : b->diagnostics) {
+            if (d.severity <= 1) ++errors;
+            else if (d.severity == 2) ++warnings;
+        }
+    const std::string counts = errors || warnings ? "✕ " + std::to_string(errors) + "  ⚠ " + std::to_string(warnings) : "";
     if (!b || !b->workspace) {
-        gtk_widget_set_visible(python_label, false);
+        const bool own = !counts.empty() && lints(b);  // What STC itself finds.
+        if (own) {
+            set_shrinking(gtk_bin_get_child(GTK_BIN(python_label)), counts, 12);
+            gtk_widget_set_tooltip_text(python_label, "Show the problems in this file");
+            if (trace) std::fprintf(stderr, "problems at the bottom %s\n", counts.c_str());
+        }
+        gtk_widget_set_visible(python_label, own);
         return;
     }
     const PythonWorkspace &ws = *b->workspace;
@@ -923,12 +936,7 @@ void Window::python_status() {
         else if (!s->problem().empty()) tip += "\n" + s->problem();
         else tip += "\n" + name + ": " + ws.tool_path[i].string();
     }
-    int errors = 0, warnings = 0;
-    for (const auto &d : b->diagnostics) {
-        if (d.severity <= 1) ++errors;
-        else if (d.severity == 2) ++warnings;
-    }
-    if (errors || warnings) text += "   ✕ " + std::to_string(errors) + "  ⚠ " + std::to_string(warnings);
+    if (!counts.empty()) text += "   " + counts;
     GtkWidget *label = gtk_bin_get_child(GTK_BIN(python_label));
     set_shrinking(label, text, 12);
     gtk_widget_set_tooltip_text(python_label, tip.c_str());

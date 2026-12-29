@@ -24,6 +24,11 @@ struct Repl {
     bool writing = false;      // STC is changing the text, not the user.
     std::filesystem::path cwd;
     std::string command;       // For the tab's tooltip.
+    std::filesystem::path file;  // What it runs; empty for a prompt.
+    // From one session to the next (replkeep.cpp).
+    std::filesystem::path kept;  // The text of the last session, until the tab is shown.
+    bool ran_on = false;         // STC was closed while it ran.
+    bool unkept = true;          // The text is not all on the disk.
     // Code to run from a file, each once the prompt is back (cells.cpp).
     struct Cell {
         std::string code, file;

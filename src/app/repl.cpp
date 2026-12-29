@@ -33,6 +33,18 @@ std::string value_of(const std::vector<std::string> &env, const std::string &nam
 
 bool has_selection(const Editor &e) { return !e.send(SCI_GETSELECTIONEMPTY); }
 
+// The row, counting those of wrapped lines, where the last line begins.
+sptr_t last_row(const Editor &e) { return e.send(SCI_VISIBLEFROMDOCLINE, e.send(SCI_GETLINECOUNT) - 1); }
+
+bool at_end(const Editor &e) { return e.send(SCI_GETFIRSTVISIBLELINE) + e.send(SCI_LINESONSCREEN) >= last_row(e); }
+
+// With the line at the top and which of its rows. The number of rows above it is
+// no measure: it changes when lines are wrapped.
+View::Seen seen_now(const Editor &e) {
+    const sptr_t row = e.send(SCI_GETFIRSTVISIBLELINE), line = e.send(SCI_DOCLINEFROMVISIBLE, row);
+    return {{line, row - e.send(SCI_VISIBLEFROMDOCLINE, line)}, last_row(e), e.send(SCI_LINESONSCREEN)};
+}
+
 }  // namespace
 
 // ── Starting ────────────────────────────────────────────────────────────
@@ -101,6 +113,17 @@ int Window::repl_group(int from) {
 void Window::open_repl(bool interactive, const fs::path &file, int from) {
     if (from >= columns) from = focus;
     const bool runs_file = !interactive && !file.empty();
+    BufferPtr b = make_repl(runs_file ? file : fs::path(), file.empty() ? fs::path(g_get_home_dir()) : file.parent_path());
+    b->repl->from_group = from;
+    last_repl = b;
+    Group &g = *groups[repl_group(from)];
+    select(g, add_tab(g, b));
+    if (trace) std::fprintf(stderr, "repl opened group=%d interactive=%d\n", g.index, int(b->repl->interactive));
+    launch_repl(b, runs_file ? file : fs::path(), file.empty() ? fs::path() : file.parent_path());
+}
+
+BufferPtr Window::make_repl(const fs::path &file, const fs::path &cwd) {
+    const bool runs_file = !file.empty();
     BufferPtr b = make_buffer();
     b->label = runs_file ? "Python" : "Python >>";
     b->lang = Language::Python;
@@ -111,28 +134,26 @@ void Window::open_repl(bool interactive, const fs::path &file, int from) {
     b->repl = std::make_unique<Repl>();
     Repl &r = *b->repl;
     r.interactive = !runs_file;
-    r.from_group = from;
-    r.cwd = file.empty() ? fs::path(g_get_home_dir()) : file.parent_path();
+    r.cwd = cwd;
+    r.file = file;
     r.command = runs_file ? "python -u " + file.string() : "python -u -i in " + display_path(r.cwd);
-    last_repl = b;
-    Group &g = *groups[repl_group(from)];
-    select(g, add_tab(g, b));
-    if (trace) std::fprintf(stderr, "repl opened group=%d interactive=%d\n", g.index, int(r.interactive));
+    return b;
+}
 
-    // The tab is there at once; the login shell takes a few hundredths of a second.
+// The tab is there at once; the login shell takes a few hundredths of a second.
+void Window::launch_repl(const BufferPtr &b, const fs::path &file, const fs::path &folder) {
     struct Shell {
         std::vector<std::string> env;
         std::string error;
     };
     auto shell = std::make_shared<Shell>();
     std::weak_ptr<Buffer> weak = b;
-    background([shell] { shell->env = login_environment(shell->error); }, [this, shell, weak, runs_file, file] {
+    background([shell] { shell->env = login_environment(shell->error); }, [this, shell, weak, file, folder] {
         BufferPtr b = weak.lock();
         if (!b || !b->repl || closed || quitting) return;
         if (!shell->error.empty())
             message("Python uses STC's own environment: the login shell gave none (" + shell->error + ").");
-        start_repl(b, runs_file ? file : fs::path(), file.empty() ? fs::path() : file.parent_path(),
-                   std::move(shell->env));
+        start_repl(b, file, folder, std::move(shell->env));
     });
 }
 
@@ -199,16 +220,14 @@ void Window::repl_output(Buffer *b, const ReplText::Edit &edit) {
     Repl &r = *b->repl;
     struct Place {
         View *view;
-        bool caret, anchor, bottom;
+        bool caret, anchor;
     };
     std::vector<Place> places;
     for (auto &g : groups)
         for (auto &v : g->views) {
             if (v->buf != b) continue;
-            const Editor &e = v->edit;
-            const sptr_t last = e.send(SCI_VISIBLEFROMDOCLINE, e.send(SCI_GETLINECOUNT) - 1);
-            places.push_back({v.get(), e.send(SCI_GETCURRENTPOS) == r.output_end, e.send(SCI_GETANCHOR) == r.output_end,
-                              e.send(SCI_GETFIRSTVISIBLELINE) + e.send(SCI_LINESONSCREEN) >= last});
+            repl_looked(*v);  // One may have scrolled since the last frame.
+            places.push_back({v.get(), v->edit.send(SCI_GETCURRENTPOS) == r.output_end, v->edit.send(SCI_GETANCHOR) == r.output_end});
         }
     with_doc(b, [&](Editor &e) {
         r.writing = true;
@@ -244,9 +263,43 @@ void Window::repl_output(Buffer *b, const ReplText::Edit &edit) {
             e.send(SCI_SETSELECTION, p.caret ? r.output_end : e.send(SCI_GETCURRENTPOS),
                    p.anchor ? r.output_end : e.send(SCI_GETANCHOR));
         // Follow the output unless the user scrolled up to read it.
-        if (p.bottom) repl_scroll(*p.view);
+        if (p.view->follow) repl_scroll(*p.view);
+        p.view->seen = seen_now(e);
     }
     repl_guard(b);
+    repl_changed(b);
+}
+
+void Window::repl_looked(View &v) {
+    const View::Seen now = seen_now(v.edit);
+    const bool moved = std::exchange(v.moved, false);
+    if (at_end(v.edit)) {
+        v.follow = true;
+    } else if (now.top < v.seen.top) {
+        // Scintilla also goes up by itself, while it wraps or gets a new size.
+        const bool own = !moved && (now.rows != v.seen.rows || now.screen != v.seen.screen);
+        if (trace && v.follow)
+            std::fprintf(stderr, "repl %s top=%ld+%ld from=%ld+%ld rows=%ld from=%ld screen=%ld from=%ld\n", own ? "pushed" : "left", long(now.top.first),
+                         long(now.top.second), long(v.seen.top.first), long(v.seen.top.second), long(now.rows), long(v.seen.rows), long(now.screen), long(v.seen.screen));
+        if (!own) v.follow = false;
+    }
+    v.seen = now;
+}
+
+// Long lines take their rows only when they are drawn, and a panel, a pane or a
+// scroll bar can take some of the view. None of that is scrolling up.
+void Window::repl_follow(View &v) {
+    repl_looked(v);
+    if (trace) std::fprintf(stderr, "repl drawn follow=%d end=%d\n", int(v.follow), int(at_end(v.edit)));
+    if (!v.follow || v.follow_tick || at_end(v.edit)) return;
+    v.follow_tick = gtk_widget_add_tick_callback(v.edit.widget, [](GtkWidget *, GdkFrameClock *, gpointer data) -> gboolean {
+        auto *v = static_cast<View *>(data);
+        if (!v->buf || !v->buf->repl) return G_SOURCE_REMOVE;
+        v->group->win->repl_looked(*v);
+        if (v->follow) v->group->win->repl_scroll(*v);
+        v->seen = seen_now(v->edit);
+        return G_SOURCE_REMOVE;
+    }, &v, [](gpointer data) { static_cast<View *>(data)->follow_tick = 0; });
 }
 
 void Window::repl_scroll(View &v) {
@@ -255,8 +308,7 @@ void Window::repl_scroll(View &v) {
         e.send(SCI_SCROLLCARET);
         return;
     }
-    const sptr_t last = e.send(SCI_VISIBLEFROMDOCLINE, e.send(SCI_GETLINECOUNT) - 1);
-    const sptr_t top = last + 1 - e.send(SCI_LINESONSCREEN);
+    const sptr_t top = last_row(e) + 1 - e.send(SCI_LINESONSCREEN);
     if (top > e.send(SCI_GETFIRSTVISIBLELINE)) e.send(SCI_SETFIRSTVISIBLELINE, top);
 }
 
@@ -283,6 +335,8 @@ void Window::repl_ended(Buffer *b) {
     if (trace) std::fprintf(stderr, "repl ended killed=%d row=%ld\n", int(r.killed),
                             long(current().view->edit.send(SCI_TEXTHEIGHT, 0)));
     refresh();
+    schedule_session();
+    keep_repls(true);
     if (!settings.python.view_auto_close) return;
     // Later: closing the tab destroys the process that is reporting this.
     struct Close {
@@ -444,6 +498,7 @@ void Window::repl_clear() {
         e.send(SCI_GOTOPOS, e.send(SCI_GETLENGTH));
     }
     repl_guard(b.get());
+    repl_changed(b.get());
     if (trace) std::fprintf(stderr, "repl cleared\n");
 }
 

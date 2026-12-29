@@ -322,6 +322,7 @@ void Window::set_language(Buffer *b, Language lang) {
     for (auto &g : groups)
         if (g->shown == b) apply_look(*g, false);
     python_track(b);
+    lint_soon(b, 60);
     refresh();
 }
 
@@ -481,6 +482,7 @@ void Window::loaded(const BufferPtr &b) {
     b->ready = true;
     b->user_settings = b->path == settings_path();
     schedule_spell(60);
+    lint_soon(b.get(), 60);
     if (b->user_settings) recheck_soon();
     csv_recognize(b.get());
     bool shown = false;
@@ -506,6 +508,7 @@ void Window::forget(Buffer *b) {
     copilot_forget(b);
     for (auto &fn : std::exchange(b->after_save, {})) fn(false);
     journal_clean(b);
+    if (b->repl) journal->remove_file(repl_text_file(b->id));
     for (auto &g : groups) release_views(*g, b);
     for (auto &g : groups) std::erase(g->recent, b);
     std::erase_if(buffers, [&](const BufferPtr &p) { return p.get() == b; });
@@ -803,6 +806,7 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
                 if (g->shown == b.get()) apply_look(*g, false);
             b->untitled = 0;
             python_track(b.get());
+            lint_soon(b.get(), 60);
         }
         end_save_mark(b.get(), true);
         if (!b->opened) {  // A new file, or another one, is as good as opened now.

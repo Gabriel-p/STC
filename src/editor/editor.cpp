@@ -9,7 +9,7 @@
 #include <LexerModule.h>
 #include <SciLexer.h>
 
-extern const Lexilla::LexerModule lmPython, lmLatex, lmBibTeX, lmProps;
+extern const Lexilla::LexerModule lmPython, lmLatex, lmBibTeX, lmProps, lmJSON, lmCss, lmCPP, lmHTML;
 
 namespace stc {
 namespace {
@@ -32,14 +32,21 @@ std::string lower(std::string s) {
     return s;
 }
 
-const char *comment_prefix(Language language) {
+// What a line of comment starts with and, in some languages, ends with.
+std::pair<const char *, const char *> comment_signs(Language language) {
     switch (language) {
     case Language::Python:
-    case Language::Ini: return "#";
+    case Language::Yaml:
+    case Language::Ini: return {"#", ""};
     case Language::LaTeX:
-    case Language::BibTeX: return "%";
-    case Language::Rst: return "..";
-    default: return nullptr;
+    case Language::BibTeX: return {"%", ""};
+    case Language::Rst: return {"..", ""};
+    case Language::Json:
+    case Language::JavaScript:
+    case Language::TypeScript: return {"//", ""};
+    case Language::Css: return {"/*", "*/"};
+    case Language::Html: return {"<!--", "-->"};
+    default: return {nullptr, ""};
     }
 }
 
@@ -73,6 +80,21 @@ Language language_for(const std::filesystem::path &path) {
         ext == ".properties" || ext == ".stc")
         return Language::Ini;
     if (ext == ".csv" || ext == ".tsv" || ext == ".tab" || ext == ".psv" || ext == ".ecsv") return Language::Csv;
+    const std::string name = path.filename().string();
+    const auto any = [](const std::string &of, std::initializer_list<const char *> list) {
+        return std::any_of(list.begin(), list.end(), [&](const char *one) { return of == one; });
+    };
+    if (any(ext, {".json", ".jsonc", ".json5", ".jsonl", ".ndjson", ".geojson", ".topojson", ".ipynb", ".webmanifest", ".har", ".code-workspace",
+                  ".sublime-settings", ".sublime-keymap", ".sublime-mousemap", ".sublime-commands", ".sublime-menu", ".sublime-build",
+                  ".sublime-project", ".sublime-completions", ".sublime-color-scheme", ".sublime-theme"}) ||
+        any(name, {".babelrc", ".eslintrc", ".prettierrc", "composer.lock", "Pipfile.lock", "flake.lock"}))
+        return Language::Json;
+    if (any(ext, {".yaml", ".yml", ".cff", ".sublime-syntax"}) || any(name, {".clang-format", ".clang-tidy", ".clangd", ".condarc", ".yamllint"}))
+        return Language::Yaml;
+    if (any(ext, {".js", ".mjs", ".cjs", ".jsx"})) return Language::JavaScript;
+    if (any(ext, {".ts", ".tsx", ".mts", ".cts"})) return Language::TypeScript;
+    if (any(ext, {".html", ".htm", ".xhtml"})) return Language::Html;
+    if (ext == ".css") return Language::Css;
     if (path.filename() == ".editorconfig" || path.filename() == ".gitconfig") return Language::Ini;
     return Language::Plain;
 }
@@ -272,7 +294,7 @@ void Editor::markdown_colors(bool slant) {
         send(SCI_STYLESETEOLFILLED, look.style, look.fill);
         send(SCI_STYLESETUNDERLINE, look.style, look.line);
     }
-    if (slant) italics();
+    if (slant) italics(Language::Markdown);
 }
 
 // Also .txt files, but not those that are for programs.
@@ -284,7 +306,9 @@ bool on_paper(const std::filesystem::path &path, Language language) {
 
 const theme::Page &page_for(bool paper) { return paper ? theme::now.paper : theme::now.page; }
 
-void Editor::italics() {
+void Editor::italics(Language language) {
+    if (language == Language::Html) return;  // Its lexer has these numbers for other things.
+    if (is_script(language)) send(SCI_STYLESETITALIC, SCE_C_WORD2, 1);
     for (int style : {md_heading, md_heading_mark, md_strong, md_quote_strong, md_strong_emphasis, md_bullet, md_escape}) send(SCI_STYLESETBOLD, style, 1);
     for (int style : {md_emphasis, md_strong_emphasis}) send(SCI_STYLESETITALIC, style, 1);
     for (int style : {ink_storage, ink_constant, ink_builtin, ink_base, ink_command, ink_package, ink_emphasis})
@@ -320,6 +344,36 @@ void Editor::colors(Language language, bool paper, bool slant) {
         return;
     }
     const theme::Palette &t = theme::now;
+    const auto css_colors = [&](int first) {
+        for (const int style : {SCE_CSS_TAG}) color(t.red, {first + style});
+        for (const int style : {SCE_CSS_CLASS, SCE_CSS_ID, SCE_CSS_ATTRIBUTE, SCE_CSS_VARIABLE}) color(t.name, {first + style});
+        for (const int style : {SCE_CSS_PSEUDOCLASS, SCE_CSS_UNKNOWN_PSEUDOCLASS, SCE_CSS_PSEUDOELEMENT, SCE_CSS_EXTENDED_PSEUDOCLASS, SCE_CSS_EXTENDED_PSEUDOELEMENT})
+            color(t.call, {first + style});
+        for (const int style : {SCE_CSS_IDENTIFIER, SCE_CSS_IDENTIFIER2, SCE_CSS_IDENTIFIER3, SCE_CSS_UNKNOWN_IDENTIFIER, SCE_CSS_EXTENDED_IDENTIFIER})
+            color(t.definition, {first + style});
+        for (const int style : {SCE_CSS_DIRECTIVE, SCE_CSS_GROUP_RULE, SCE_CSS_IMPORTANT}) color(t.keyword, {first + style});
+        for (const int style : {SCE_CSS_DOUBLESTRING, SCE_CSS_SINGLESTRING}) color(t.string, {first + style});
+        color(t.constant, {first + SCE_CSS_VALUE});
+        color(t.comment, {first + SCE_CSS_COMMENT});
+        color(t.operation, {first + SCE_CSS_OPERATOR});
+    };
+    if (language == Language::Html) {
+        color(t.red, {SCE_H_TAG, SCE_H_TAGUNKNOWN, SCE_H_TAGEND});
+        color(t.keyword, {SCE_H_ATTRIBUTE, SCE_H_ATTRIBUTEUNKNOWN, SCE_HJ_KEYWORD, SCE_HPHP_WORD, SCE_H_SGML_COMMAND});
+        color(t.string, {SCE_H_DOUBLESTRING, SCE_H_SINGLESTRING, SCE_H_VALUE, SCE_H_CDATA, SCE_H_SGML_DOUBLESTRING, SCE_H_SGML_SIMPLESTRING, SCE_HJ_DOUBLESTRING,
+                         SCE_HJ_SINGLESTRING, SCE_HJ_STRINGEOL, SCE_HJ_REGEX, SCE_HJ_TEMPLATELITERAL, SCE_HPHP_HSTRING, SCE_HPHP_SIMPLESTRING});
+        color(t.number, {SCE_H_NUMBER, SCE_HJ_NUMBER, SCE_HPHP_NUMBER});
+        color(t.constant, {SCE_H_ENTITY});
+        color(t.name, {SCE_HPHP_VARIABLE, SCE_HPHP_HSTRING_VARIABLE, SCE_HPHP_COMPLEX_VARIABLE});
+        color(t.operation, {SCE_H_OTHER, SCE_HJ_SYMBOLS, SCE_HPHP_OPERATOR});
+        color(t.comment, {SCE_H_COMMENT, SCE_H_SGML_DEFAULT, SCE_H_SGML_COMMENT, SCE_H_XMLSTART, SCE_H_XMLEND, SCE_H_QUESTION, SCE_HJ_COMMENT,
+                          SCE_HJ_COMMENTLINE, SCE_HJ_COMMENTDOC, SCE_HPHP_COMMENT, SCE_HPHP_COMMENTLINE});
+        css_colors(css_in_page);
+        color(t.number, {css_in_page + 24});
+        color(t.bracket, {css_in_page + 25});
+        color(t.comment, {css_in_page + 26});
+        return;
+    }
     if (language == Language::Rst) {
         color(t.definition, {md_heading});
         color(t.comment, {md_heading_mark, md_mark, md_code_mark, md_comment, md_rule, md_url, md_code_comment, md_strike, md_quote_mark});
@@ -331,7 +385,7 @@ void Editor::colors(Language language, bool paper, bool slant) {
         color(t.number, {md_code_number});
         color(t.constant, {md_escape});
         for (int style : {md_url, md_plain_link}) send(SCI_STYLESETUNDERLINE, style, 1);
-        if (slant) italics();
+        if (slant) italics(language);
         return;
     }
     // The classes highlight.cpp adds, as Mariana shows them.
@@ -346,7 +400,7 @@ void Editor::colors(Language language, bool paper, bool slant) {
     color(t.bracket, {ink_bracket});
     color(t.comment, {ink_separator, ink_docstring, ink_docstring_single, ink_comment});
     color(t.string, {ink_string});
-    if (slant) italics();
+    if (slant) italics(language);
     switch (language) {
     case Language::Python:
         color(t.keyword, {SCE_P_WORD});
@@ -369,6 +423,27 @@ void Editor::colors(Language language, bool paper, bool slant) {
         color(t.name, {SCE_BIBTEX_KEY});
         color(t.definition, {SCE_BIBTEX_PARAMETER});
         color(t.comment, {SCE_BIBTEX_COMMENT});
+        break;
+    case Language::JavaScript:
+    case Language::TypeScript:
+        color(t.keyword, {SCE_C_WORD, SCE_C_WORD2, SCE_C_ESCAPESEQUENCE});
+        color(t.constant, {SCE_C_GLOBALCLASS});
+        color(t.number, {SCE_C_NUMBER});
+        color(t.string, {SCE_C_STRING, SCE_C_CHARACTER, SCE_C_STRINGEOL, SCE_C_STRINGRAW, SCE_C_REGEX});
+        color(t.comment, {SCE_C_COMMENT, SCE_C_COMMENTLINE, SCE_C_COMMENTDOC, SCE_C_COMMENTLINEDOC, SCE_C_COMMENTDOCKEYWORD, SCE_C_COMMENTDOCKEYWORDERROR});
+        color(t.operation, {SCE_C_OPERATOR});
+        break;
+    case Language::Json:
+        color(t.definition, {SCE_JSON_PROPERTYNAME});
+        color(t.string, {SCE_JSON_STRING, SCE_JSON_STRINGEOL, SCE_JSON_URI, SCE_JSON_COMPACTIRI, SCE_JSON_LDKEYWORD});
+        color(t.keyword, {SCE_JSON_ESCAPESEQUENCE});
+        color(t.number, {SCE_JSON_NUMBER});
+        color(t.constant, {SCE_JSON_KEYWORD});
+        color(t.comment, {SCE_JSON_LINECOMMENT, SCE_JSON_BLOCKCOMMENT});
+        color(t.red, {SCE_JSON_ERROR});
+        break;
+    case Language::Css:
+        css_colors(0);
         break;
     default:
         break;
@@ -393,6 +468,12 @@ void Editor::setup_document(Language language, bool lexer, int eol, int tab, boo
     auto attach = [&](const Lexilla::LexerModule &module) {
         send(SCI_SETILEXER, 0, reinterpret_cast<sptr_t>(highlighter(module.Create(), language)));
     };
+    const auto options = [&](std::initializer_list<const char *> on) {
+        for (const char *name : on) send(SCI_SETPROPERTY, reinterpret_cast<uptr_t>(name), std::string("1"));
+    };
+    // Without "get", "set" and "as", which are names as often as not.
+    constexpr const char *script_words = "await break case catch continue debugger default delete do else export finally for from if import in instanceof "
+                                         "new of return switch throw try typeof void while with yield";
     switch (language) {
     case Language::Python:
         attach(lmPython);
@@ -404,9 +485,36 @@ void Editor::setup_document(Language language, bool lexer, int eol, int tab, boo
     case Language::LaTeX: attach(lmLatex); break;
     case Language::BibTeX: attach(lmBibTeX); break;
     case Language::Ini:
-    case Language::Markdown:  // These three only borrow its shell.
+    case Language::Markdown:  // These and those below only borrow its shell.
     case Language::Rst:
+    case Language::Yaml:
     case Language::Csv: attach(lmProps); break;
+    case Language::Json:
+        attach(lmJSON);
+        send(SCI_SETKEYWORDS, 0, "true false null");
+        options({"lexer.json.allow.comments", "lexer.json.escape.sequence"});
+        break;
+    case Language::Css: attach(lmCss); break;
+    case Language::JavaScript:
+    case Language::TypeScript: {
+        attach(lmCPP);
+        std::string control = script_words, storage = "async class const extends function let static var";
+        if (language == Language::TypeScript) {
+            control += " as asserts infer is keyof satisfies";
+            storage += " abstract any bigint boolean declare enum implements interface never number object override private protected public readonly string symbol type unknown";
+        }
+        send(SCI_SETKEYWORDS, 0, control);
+        send(SCI_SETKEYWORDS, 1, storage);
+        send(SCI_SETKEYWORDS, 3, "Infinity NaN arguments false globalThis null super this true undefined");
+        send(SCI_SETPROPERTY, reinterpret_cast<uptr_t>("lexer.cpp.backquoted.strings"), std::string("2"));
+        options({"lexer.cpp.escape.sequence", "fold.comment", "fold.at.else"});
+        break;
+    }
+    case Language::Html:
+        attach(lmHTML);
+        send(SCI_SETKEYWORDS, 1, std::string(script_words) + " async class const extends function let static var Infinity NaN false null super this true undefined");
+        options({"fold.html", "fold.hypertext.comment"});
+        break;
     default:
         if (send(SCI_GETLEXER)) {  // A syntax change back to plain text.
             send(SCI_SETILEXER, 0, 0);
@@ -612,18 +720,32 @@ bool Editor::single_selection() {
 }
 
 void Editor::toggle_comment(Language language) {
-    const char *prefix = comment_prefix(language);
+    if (language == Language::Html) {  // Its scripts and style sheets have their own.
+        const sptr_t at = send(SCI_GETLINEINDENTPOSITION, line_of(send(SCI_GETSELECTIONSTART)));
+        const auto style = send(SCI_GETSTYLEINDEXAT, at);
+        if (style >= SCE_HJ_START && style <= SCE_HJ_TEMPLATELITERAL) language = Language::JavaScript;
+        else if (style >= css_in_page) language = Language::Css;
+    }
+    const auto [prefix, suffix] = comment_signs(language);
     if (!prefix) return;
-    const sptr_t length = std::strlen(prefix);
+    const sptr_t length = std::strlen(prefix), tail = std::strlen(suffix);
     std::vector<sptr_t> lines, filled;
     for (const auto &span : selected_lines())
         for (sptr_t l = span.first; l <= span.last; ++l) lines.push_back(l);
     for (sptr_t l : lines)
         if (send(SCI_GETLINEINDENTPOSITION, l) < send(SCI_GETLINEENDPOSITION, l)) filled.push_back(l);
+    const auto text_end = [&](sptr_t l) {  // Without the blanks at the end.
+        sptr_t p = send(SCI_GETLINEENDPOSITION, l);
+        while (p > send(SCI_POSITIONFROMLINE, l) && (send(SCI_GETCHARAT, p - 1) == ' ' || send(SCI_GETCHARAT, p - 1) == '\t')) --p;
+        return p;
+    };
     auto commented = [&](sptr_t l) {
         const sptr_t p = send(SCI_GETLINEINDENTPOSITION, l);
         for (sptr_t i = 0; i < length; ++i)
             if (send(SCI_GETCHARAT, p + i) != prefix[i]) return false;
+        const sptr_t end = text_end(l) - tail;
+        for (sptr_t i = 0; i < tail; ++i)
+            if (end < p + length || send(SCI_GETCHARAT, end + i) != suffix[i]) return false;
         return true;
     };
     const bool remove = !filled.empty() && std::all_of(filled.begin(), filled.end(), commented);
@@ -631,6 +753,10 @@ void Editor::toggle_comment(Language language) {
     if (remove) {
         for (sptr_t l : filled) {
             const sptr_t p = send(SCI_GETLINEINDENTPOSITION, l);
+            if (tail) {
+                const sptr_t end = text_end(l) - tail, gap = end > p + length + 1 && send(SCI_GETCHARAT, end - 1) == ' ';
+                send(SCI_DELETERANGE, end - gap, tail + gap);
+            }
             const sptr_t n = length + (send(SCI_GETCHARAT, p + length) == ' ' ? 1 : 0);
             send(SCI_DELETERANGE, p, n);
         }
@@ -642,8 +768,10 @@ void Editor::toggle_comment(Language language) {
             column = column < 0 ? c : std::min(column, c);
         }
         const std::string insert = std::string(prefix) + " ";
-        for (sptr_t l : filled)
+        for (sptr_t l : filled) {
+            if (tail) send(SCI_INSERTTEXT, text_end(l), (std::string(" ") + suffix).c_str());
             send(SCI_INSERTTEXT, send(SCI_FINDCOLUMN, l, column), insert.c_str());
+        }
     }
     send(SCI_ENDUNDOACTION);
 }
@@ -768,6 +896,11 @@ int Editor::wanted_indentation(sptr_t line, Language language) const {
                    || starts("continue")) {
             indentation = std::max<sptr_t>(0, indentation - width);
         }
+    } else if ((is_web(language) || language == Language::Yaml) && end > start) {
+        sptr_t last = end - 1;
+        while (last > start && (send(SCI_GETCHARAT, last) == ' ' || send(SCI_GETCHARAT, last) == '\t')) --last;
+        const auto sign = static_cast<char>(send(SCI_GETCHARAT, last));
+        if (std::strchr("([{", sign) || (sign == ':' && language == Language::Yaml && send(SCI_GETCHARAT, start) != '#')) indentation += width;
     }
     return static_cast<int>(indentation);
 }

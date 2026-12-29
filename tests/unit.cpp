@@ -27,6 +27,7 @@
 #include "tools/cite.hpp"
 #include "tools/ghost.hpp"
 #include "tools/csv.hpp"
+#include "tools/lint.hpp"
 #include "tools/json.hpp"
 #include "tools/lsp.hpp"
 #include "tools/pydef.hpp"
@@ -67,7 +68,7 @@
 #include <sstream>
 #include <thread>
 
-extern const Lexilla::LexerModule lmPython, lmLatex, lmProps;
+extern const Lexilla::LexerModule lmPython, lmLatex, lmProps, lmJSON, lmCss, lmCPP, lmHTML;
 
 // For the tests without memory: how many more allocations succeed, or -1 for all.
 static std::atomic<long> allocations_left{-1};
@@ -2201,8 +2202,11 @@ public:
     }
     int SCI_METHOD GetLevel(Sci_Position) const override { return 0; }
     int SCI_METHOD SetLevel(Sci_Position, int) override { return 0; }
-    int SCI_METHOD GetLineState(Sci_Position) const override { return 0; }
-    int SCI_METHOD SetLineState(Sci_Position, int) override { return 0; }
+    int SCI_METHOD GetLineState(Sci_Position l) const override { return l >= 0 && static_cast<size_t>(l) < states.size() ? states[static_cast<size_t>(l)] : 0; }
+    int SCI_METHOD SetLineState(Sci_Position l, int s) override {
+        if (static_cast<size_t>(l) >= states.size()) states.resize(static_cast<size_t>(l) + 1);
+        return std::exchange(states[static_cast<size_t>(l)], s);
+    }
     void SCI_METHOD StartStyling(Sci_Position p) override { at = static_cast<size_t>(p); }
     bool SCI_METHOD SetStyleFor(Sci_Position n, char s) override { return SetStyles(n, std::string(static_cast<size_t>(n), s).data()); }
     bool SCI_METHOD SetStyles(Sci_Position n, const char *s) override {
@@ -2240,6 +2244,7 @@ public:
 
 private:
     size_t at = 0;
+    std::vector<int> states;
 };
 
 const char *const python_page = R"PY(r"""Raw doc \alpha
@@ -2988,6 +2993,11 @@ void test_hard_wrap() {
     check("aaaa bbbb cccc dddd eeee\r\nx y\r\n", Kind::Plain, "aaaa bbbb cccc dddd\neeee\r\nx y\r\n");
     same("key = aaaa bbbb cccc dddd eeee", Kind::Ini);
     check("; aaaa bbbb cccc dddd eeee", Kind::Ini, "; aaaa bbbb cccc\n; dddd eeee");
+    // Of JavaScript, JSON, CSS and HTML only the comments with two slashes.
+    check("  // aaaa bbbb cccc dddd", Kind::Code, "  // aaaa bbbb cccc\n  // dddd");
+    same("const a = bbbb + cccc + dddd;", Kind::Code);
+    same("/* aaaa bbbb cccc dddd eeee */", Kind::Code);
+    same("<p>aaaa bbbb cccc dddd eeee</p>", Kind::Code);
 
     // Only the lines asked for.
     {
@@ -3192,6 +3202,162 @@ static void test_packed() {
     CHECK(!broken.text());
 }
 
+// ------------------------------------------------------- JSON, YAML and the web
+
+// Styles a page from every line on, in pieces, and compares with styling it whole.
+void same_from_everywhere(Page &page, Scintilla::ILexer5 *lexer, Sci_Position piece = 3) {
+    const std::string whole = page.style;
+    const auto lines = static_cast<Sci_Position>(std::count(page.text.begin(), page.text.end(), '\n'));
+    for (Sci_Position line = 0; line < lines; ++line) {
+        const Sci_Position from = page.LineStart(line);
+        page.style.replace(static_cast<size_t>(from), std::string::npos, page.text.size() - static_cast<size_t>(from), '\0');
+        for (Sci_Position at = line; page.LineStart(at) < page.Length(); at += piece) {
+            const Sci_Position a = page.LineStart(at), z = page.LineStart(at + piece);
+            lexer->Lex(static_cast<Sci_PositionU>(a), z - a, a ? static_cast<unsigned char>(page.StyleAt(a - 1)) : 0, &page);
+        }
+        // The colour of a blank is not seen.
+        for (size_t i = 0; i < whole.size(); ++i)
+            if (page.text[i] == ' ' || page.text[i] == '\n') page.style[i] = whole[i];
+        if (page.style != whole) {
+            const size_t at = static_cast<size_t>(std::mismatch(whole.begin(), whole.end(), page.style.begin()).first - whole.begin());
+            std::fprintf(stderr, "from line %td, other styles at %zu: %.20s\n", line, at, page.text.c_str() + at);
+        }
+        CHECK(page.style == whole);
+        page.style = whole;
+    }
+}
+
+void test_web_highlight() {
+    const auto lex = [](Page &p, const Lexilla::LexerModule &module, Language language, std::initializer_list<std::pair<int, const char *>> words = {},
+                        std::initializer_list<const char *> on = {}) {
+        auto *lexer = highlighter(module.Create(), language);
+        for (const auto &[n, list] : words) lexer->WordListSet(n, list);
+        for (const char *name : on) lexer->PropertySet(name, "1");
+        if (is_script(language)) lexer->PropertySet("lexer.cpp.backquoted.strings", "2");
+        lexer->Lex(0, p.Length(), 0, &p);
+        return lexer;
+    };
+    {
+        Page p("{\n  \"name\": \"x\\ny\", // why\n  \"n\": [1.5e3, true],\n  \"bad\": nope\n}\n");
+        auto *lexer = lex(p, lmJSON, Language::Json, {{0, "true false null"}}, {"lexer.json.allow.comments", "lexer.json.escape.sequence"});
+        CHECK(p.of("\"name\"") == SCE_JSON_PROPERTYNAME && p.of("\\n") == SCE_JSON_ESCAPESEQUENCE && p.of("// why") == SCE_JSON_LINECOMMENT);
+        CHECK(p.of("1.5e3") == SCE_JSON_NUMBER && p.of("true") == SCE_JSON_KEYWORD && p.of("nope") == SCE_JSON_ERROR);
+        CHECK(p.of("{") == ink_bracket && p.of("[") == ink_bracket && p.of(",") == ink_separator);
+        same_from_everywhere(p, lexer);
+        lexer->Release();
+    }
+    {
+        Page p("import a from 'b';\nconst f = async (x) => `v ${x.new + g(1)} w`;\n/* one\n two */ class A { get = /[/]x/g; }\nif (a.default / 2) f(\"q\\n\");\n// last\n`open\nstill ${ {a: 1} } on`\n");
+        auto *lexer = lex(p, lmCPP, Language::JavaScript, {{0, "import from if new default"}, {1, "const async class"}, {3, "true"}}, {"lexer.cpp.escape.sequence"});
+        CHECK(p.of("import") == SCE_C_WORD && p.of("const") == SCE_C_WORD2 && p.of("'b'") == SCE_C_CHARACTER);
+        CHECK(p.of("new") == SCE_C_IDENTIFIER && p.of("default") == SCE_C_IDENTIFIER && p.of("g") == ink_call);
+        CHECK(p.of(" two */") == SCE_C_COMMENT && p.of("/[/]x/g") == SCE_C_REGEX && p.of("\\n") == SCE_C_ESCAPESEQUENCE);
+        CHECK(p.of("still ") == SCE_C_STRINGRAW && p.of(" on`") == SCE_C_STRINGRAW && p.of("// last") == SCE_C_COMMENTLINE);
+        same_from_everywhere(p, lexer);
+        lexer->Release();
+    }
+    {
+        Page p("@media (min-width: 3em) {\n  a.big:hover, #top { color: #fff; margin: -1.5px auto; }\n}\n/* so\n on */\nb { content: \"x\"; }\n");
+        auto *lexer = lex(p, lmCss, Language::Css);
+        CHECK(p.of("a", 2) == SCE_CSS_TAG && p.of("big") == SCE_CSS_CLASS && p.of("top") == SCE_CSS_ID);
+        CHECK(p.of("#fff") == ink_number && p.of("-1.5px") == ink_number && p.of("auto") == SCE_CSS_VALUE && p.of(" on */") == SCE_CSS_COMMENT);
+        same_from_everywhere(p, lexer);
+        lexer->Release();
+    }
+    {
+        Page p("<!DOCTYPE html>\n<html>\n<style media=\"a>b\">\n  /* <b> */\n  p { color: red;\n    margin: 4px }\n</style>\n<p class=\"x\">Text &amp; more { color: red }</p>\n"
+               "<script>\n  const a = \"</b>\"; // <style> no\n  f(1);\n</script>\n<STYLE>i { top: 1px }</STYLE><b>end</b>\n<style\n  id=q>\nu { left: 2px }\n");
+        auto *lexer = lex(p, lmHTML, Language::Html, {{1, "const"}}, {"fold", "fold.html"});
+        CHECK(p.of("</style>") == SCE_H_TAG && p.of("&amp;") == SCE_H_ENTITY && p.of("class") == SCE_H_ATTRIBUTE);
+        CHECK(p.of("/* <b> */") == css_in_page + SCE_CSS_COMMENT);
+        CHECK(p.of("red") == css_in_page + SCE_CSS_VALUE && p.of("red", 2) == SCE_H_DEFAULT);
+        CHECK(p.of("4px") == css_in_page + 24 && p.of("1px") == css_in_page + 24 && p.of("2px") == css_in_page + 24);
+        CHECK(p.of("const") == SCE_HJ_KEYWORD && p.of("// <style> no") == SCE_HJ_COMMENTLINE && p.of("end") == SCE_H_DEFAULT);
+        same_from_everywhere(p, lexer);
+        lexer->Release();
+    }
+    {
+        Page p("%YAML 1.2\n---\n# note\nname: \"a: b\\n\" # more\nlist:\n- one\n- {x: 1, y: [yes, 2024-01-02]}\n- key: 'it''s'\n  url: http://x.org/a#b\n"
+               "text: |\n  not: a key\n\n  # nor this\nnext: &here !!str 12\nopen: \"one\n  two: three\"\nlast: *here\n'q k': ~\n- >\n plain\nend: 1.5e-3\n");
+        auto *lexer = lex(p, lmProps, Language::Yaml);
+        CHECK(p.of("%YAML 1.2") == ink_control && p.of("---") == ink_mark && p.of("# note") == ink_comment && p.of("# more") == ink_comment);
+        CHECK(p.of("name") == ink_key && p.of("a: b") == ink_string && p.of("\\n") == ink_escape && p.of("one") == ink_string);
+        CHECK(p.of("x") == ink_key && p.of("yes") == ink_constant && p.of("2024-01-02") == ink_number && p.of("''") == ink_escape);
+        CHECK(p.of("http://x.org/a#b") == ink_string && p.of("not: a key") == ink_string && p.of("# nor this") == ink_string);
+        CHECK(p.of("&here") == ink_name && p.of("!!str") == ink_builtin && p.of("12") == ink_number && p.of("two: three") == ink_string);
+        CHECK(p.of("*here") == ink_name && p.of("q k") == ink_key && p.of("~") == ink_constant && p.of("end") == ink_key && p.of("1.5e-3") == ink_number);
+        same_from_everywhere(p, lexer, 1);
+        lexer->Release();
+    }
+    // Any bytes at all, cut anywhere, and nothing is read or written outside them.
+    uint32_t seed = 5;
+    const auto random = [&seed](size_t n) { return (seed = seed * 1103515245 + 12345) / 65536 % n; };
+    const std::string_view pieces[] = {"<style>", "</style>", "<style", "<script>", "</script>", "{", "}", "\"", "'", "`", "${", "/*", "*/", "<!--", "-->", "\n", "\r\n", "\r",
+                                       " ", ": ", "- ", "|", ">", "#", "a", "1", "\xc3\xb1", "\\", ";", "&", "/", "\t", ",", "[", "]", "%"};
+    const std::pair<const Lexilla::LexerModule *, Language> kinds[] = {{&lmJSON, Language::Json}, {&lmCPP, Language::TypeScript}, {&lmCss, Language::Css},
+                                                                     {&lmHTML, Language::Html}, {&lmProps, Language::Yaml}};
+    for (int round = 0; round < 1500; ++round) {
+        std::string text;
+        for (size_t n = random(40); n-- > 0;) text += pieces[random(std::size(pieces))];
+        const auto &[module, language] = kinds[static_cast<size_t>(round) % std::size(kinds)];
+        Page p(text);
+        auto *lexer = highlighter(module->Create(), language);
+        lexer->PropertySet("fold", "1");
+        lexer->PropertySet("fold.html", "1");
+        lexer->Lex(0, p.Length(), 0, &p);
+        lexer->Fold(0, p.Length(), 0, &p);
+        CHECK(p.style.size() == text.size());
+        lexer->Release();
+        lint::json(text, static_cast<lint::Json>(round % 3));
+        lint::yaml(text);
+    }
+}
+
+void test_lint() {
+    using lint::Json;
+    // The text that each problem marks, and how its message starts.
+    const auto told = [](std::string_view text, const std::vector<lint::Problem> &found) {
+        std::string out;
+        for (const auto &p : found) {
+            CHECK(p.from <= p.to && p.to <= text.size());
+            out += (out.empty() ? "" : "; ") + std::string(text.substr(p.from, p.to - p.from)) + (p.warning ? " ? " : " ! ") + p.text.substr(0, 18);
+        }
+        return out;
+    };
+    const auto json = [&](std::string_view text, Json kind = Json::strict) { return told(text, lint::json(text, kind)); };
+    const auto yaml = [&](std::string_view text) { return told(text, lint::yaml(text)); };
+    const auto is = [](const std::string &got, std::string_view wanted) {
+        if (got != wanted) std::fprintf(stderr, "got    %s\nwanted %.*s\n", got.c_str(), static_cast<int>(wanted.size()), wanted.data());
+        return got == wanted;
+    };
+    for (const char *good : {"{}", "[]", "1", "\"x\"", " null\n", "{\"a\": [1, -2.5e+3, 0, 0.1, true, false, null, \"\\u00e1\\n\\\"\"], \"b\": {\"a\": {}}}"}) CHECK(is(json(good), ""));
+    CHECK(is(json("{\"a\": 1 \"b\": 2}"), "\"b\" ! A comma is missing"));
+    CHECK(is(json("{\"a\": 1,}"), ", ! JSON has no comma ") && is(json("[1, 2,\n]"), ", ! JSON has no comma "));
+    CHECK(is(json("{,}"), ", ! A value is missing"));
+    CHECK(is(json("[1 2]"), "2 ! A comma is missing") && is(json("[1,,2]"), ", ! A value is missing"));
+    CHECK(is(json("{\"a\" 1}"), "1 ! A colon is missing") && is(json("{\"a\"}"), "} ! The key before thi") && is(json("{\"a\":}"), "} ! A value is missing"));
+    CHECK(is(json("{a: 1}"), "a ! A key is written i") && is(json("{'a': 1}"), "'a' ! JSON takes text in"));
+    CHECK(is(json("{\"a\": 1, \"a\": 2}"), "\"a\" ? This key is in the") && is(json("[{\"a\": 1}, {\"a\": 2}]"), ""));
+    CHECK(is(json("[1, [2, 3]"), "[ ! This [ is never cl") && is(json("{\"a\": [1}"), "[ ! This [ is never cl") && is(json("1]"), "] ! Nothing is open th"));
+    CHECK(is(json("[True, None, NaN, 01, .5, +1, 1., word]"), "True ! This is written in; None ! This is written nu; NaN ! JSON has no NaN.; 01 ! This is not a numb; .5 ! This is not a numb; "
+                                                                "+1 ! This is not a numb; 1. ! This is not a numb; word ! Text is written in"));
+    CHECK(is(json("[\"open\n, 1]"), "\"open ! The closing quote ") && is(json("[\"a\\q\"]"), "\\q ! JSON has no such e") && is(json("[\"a\tb\"]"), "\t ! A tab in a text is"));
+    CHECK(is(json("{} {}"), "{ ! Only one value can") && is(json("{\"a\": 1}\n{\"a\": 2}\n", Json::lines), "") && is(json("1 2\n3", Json::lines), "2 ! Each line holds on"));
+    CHECK(is(json("// a\n[1, /* b */ 2,]"), "// a ! JSON has no commen; /* b */ ! JSON has no commen; , ! JSON has no comma ") && is(json("// a\n[1, /* b */ 2,]", Json::comments), ""));
+    CHECK(lint::json(std::string(300000, '['), Json::strict).size() == lint::most_problems);
+    CHECK(lint::json_kind("/a/tsconfig.json") == Json::comments && lint::json_kind("/a/.vscode/settings.json") == Json::comments);
+    CHECK(lint::json_kind("/a/b.json") == Json::strict && lint::json_kind("b.jsonl") == Json::lines && lint::json_kind("x.sublime-keymap") == Json::comments);
+
+    for (const char *good : {"a: 1\nb:\n  - x\n  - y: 2\n    z: 3\n", "- &p {a: 1}\n- <<: *p\n  <<: *p\n", "a: |\n  x: : y\n\tb\n", "%YAML 1.2\n---\na: 1\n...\n---\na: 1\n", "on: push\nrun: ${{ matrix.x }}\n",
+                             "a: \"\xc3\xb1\"\n", "[a, b, {c: d}]\n"}) CHECK(is(yaml(good), std::string_view(good).find('\t') == std::string_view::npos ? "" : "\tb ! YAML is indented w"));
+    CHECK(is(yaml("a: 1\n b: 2\n"), ": 2 ! A colon is not exp") && is(yaml("\xc3\xb1: 1\n\tb: 2\n"), "\tb: 2 ! YAML is indented w"));
+    CHECK(is(yaml("a: 1\nb: 2\na: 3\n"), "a ? This key is in the") && is(yaml("- a: 1\n- a: 2\n"), ""));
+    CHECK(is(yaml("a: \"open\nb: 2\n"), "\"open ! The closing quote ") && is(yaml("a: [1, 2\nb: 3\n").substr(0, 5), ": 3 !"));
+    CHECK(is(yaml("a: *no\n"), "*no ! Nothing above is c") && is(yaml("a: @x\n"), "@x ! Text that starts w"));
+    CHECK(is(yaml("a:\n  - b\n c: 1\n").substr(0, 5), "c: 1 ") && is(yaml("a: 1\nb\nc: 2\n").substr(0, 2), "c:"));
+    CHECK(is(yaml("a: {{ .Values.x }}\n  b: 1\n{{- if x }}\n"), "") && is(yaml("{% for x in y %}\n- a: [\n"), ""));
+}
+
 int main() {
     char *made = g_dir_make_tmp("stc-unit-XXXXXX", nullptr);
     if (!made) return 2;
@@ -3201,6 +3367,8 @@ int main() {
     test_counting();
     test_packed();
     test_csv();
+    test_web_highlight();
+    test_lint();
     test_settings();
     test_server_settings();
     test_themes();

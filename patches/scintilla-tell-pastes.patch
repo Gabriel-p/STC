@@ -1,0 +1,28 @@
+Tells the container, with two notifications of STC's own, when a paste begins and when
+its text is in, still inside its undo step: Hard Wrap breaks its long lines.
+--- a/gtk/ScintillaGTK.cxx
++++ b/gtk/ScintillaGTK.cxx
+@@ -1604,8 +1604,15 @@
+ 		GetGtkSelectionText(selectionData, selText);
+ 
+ 		UndoGroup ug(pdoc);
++		const auto tell = [this](int code) {	// STC: SCN_PASTING and SCN_PASTED.
++			NotificationData scn = {};
++			scn.nmhdr.code = static_cast<Notification>(code);
++			NotifyParent(scn);
++		};
++		tell(2902);
+ 		// STC: selections that touch are replaced one by one.
+ 		if (selection == GDK_SELECTION_CLIPBOARD && !selText.rectangular && PasteOverSelections(selText.AsView())) {
++			tell(2903);
+ 			EnsureCaretVisible();
+ 			Redraw();
+ 			return;
+@@ -1619,6 +1626,7 @@
+ 
+ 		InsertPasteShape(selText.AsView(),
+ 				 selText.rectangular ? PasteShape::rectangular : PasteShape::stream);
++		tell(2903);
+ 		EnsureCaretVisible();
+ 	} else {
+ 		if (selection == GDK_SELECTION_PRIMARY) {

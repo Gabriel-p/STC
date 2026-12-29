@@ -525,7 +525,8 @@ void Window::register_commands() {
     auto set_syntax = [this](Language lang) {
         if (Buffer *b = current().shown) set_language(b, lang);
     };
-    for (Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Rst, Language::Csv, Language::Plain}) {
+    for (Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Rst, Language::Csv,
+                          Language::Json, Language::Yaml, Language::JavaScript, Language::TypeScript, Language::Html, Language::Css, Language::Plain}) {
         std::string name = language_name(lang), id = "syntax_";
         for (char c : name) id += c == ' ' ? '_' : static_cast<char>(g_ascii_tolower(c));
         add_command(id, "Syntax: " + name, [set_syntax, lang] { set_syntax(lang); });

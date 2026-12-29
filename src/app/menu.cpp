@@ -112,7 +112,8 @@ struct MenuBuilder {
 
     void syntaxes(GtkWidget *menu) {
         for (const Language lang : {Language::Python, Language::LaTeX, Language::BibTeX, Language::Ini, Language::Markdown, Language::Rst,
-                                    Language::Csv, Language::Plain}) {
+                                    Language::Csv, Language::Json, Language::Yaml, Language::JavaScript, Language::TypeScript, Language::Html, Language::Css,
+                                    Language::Plain}) {
             const std::string name = language_name(lang);
             std::string id = "syntax_";
             for (char c : name) id += c == ' ' ? '_' : static_cast<char>(g_ascii_tolower(c));
@@ -481,6 +482,8 @@ void Window::show_about() {
     gtk_about_dialog_set_license(about,
         "STC uses Scintilla 5.7.0 and selected Lexilla 5.6.0 lexers, Copyright 1998-2021 Neil Hodgson, "
         "under the Scintilla license (see THIRD_PARTY.txt).\n\n"
+        "libyaml 0.2.5, which checks YAML, Copyright 2017-2020 Ingy döt Net and 2006-2016 Kirill Simonov, "
+        "under the MIT License (see THIRD_PARTY.txt).\n\n"
         "DejaVu Sans Mono 2.37, STC's default editor font, is Copyright 2003 Bitstream, Inc., with the DejaVu "
         "changes in the public domain, under its own free license (data/fonts/LICENSE.txt).\n\n"
         "The spelling dictionaries are from SCOWL (English), Copyright 2000-2011 Kevin Atkinson, and RLA-ES "

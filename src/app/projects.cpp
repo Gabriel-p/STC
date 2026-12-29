@@ -227,6 +227,8 @@ void Window::save_project_as() {
     project_before.clear();
     own_state = place.state;
     session_enabled = true;
+    if (!was_file.empty()) repl_new_ids();  // The other project has these tabs too.
+    keep_repls(true);
     if (!journal->relocate(own_state / "recovery") && trace) std::fprintf(stderr, "recovery folder stays\n");
     mark_project();
     title();

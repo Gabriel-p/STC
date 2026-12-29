@@ -2,6 +2,15 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.12-alpha · 29 December 2026
+
+- JSON, YAML, JavaScript, TypeScript, HTML and CSS are highlighted, with the scripts and style sheets inside HTML pages. Their blocks fold, Ctrl+/ comments their lines, and a new line after an opening bracket, or after a key of YAML, goes further in. In React files (JSX) the parts that look like HTML have few colours.
+- Errors in JSON and YAML are underlined as you type, such as a missing comma, wrong indentation or a repeated key. F8 lists them. `check_errors=false` under `[JSON]` or `[YAML]` turns this off.
+- "Set Up Language Servers…" knows those for JSON, HTML and CSS.
+- Python tabs come back with their text when STC starts again. Nothing runs again by itself. A prompt gets a new Python below its old text.
+- Hard Wrap also breaks the lines of text you paste while it is on, and of a Copilot suggestion you take whole.
+- Fixed: a Python tab stopped following the output if long lines were wrapped, or if a panel, a scroll bar or a smaller window took some of its height. It now follows until you scroll up, and again once you are back at the end.
+
 ## 0.9.11-alpha · 29 December 2026
 
 - Fixed: a preview in Go to File or in the side bar could give a file the tab of another one that was gone, also if you left it with Escape. "Save All" could then write your unsaved changes over the wrong file. This came with 0.9.10. A preview changes no tab now, and a tab goes along with a moved file only if the file still has the same text. If the tab has unsaved changes, STC asks first.

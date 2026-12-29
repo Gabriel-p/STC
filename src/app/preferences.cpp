@@ -139,6 +139,8 @@ void Window::apply_new_settings() {
             if (w->general.empty()) restart_python_servers(*w);
     apply_settings();
     if (all.servers != settings.servers) retrack_servers();
+    if (all.servers != settings.servers || all.check_json != settings.check_json || all.check_yaml != settings.check_yaml)
+        for (auto &b : buffers) lint_soon(b.get(), 60);
     if (all.copilot != settings.copilot) copilot_settings();
 }
 

@@ -5,6 +5,8 @@
 
 #include <SciLexer.h>
 #include <algorithm>
+#include <cstdio>
+#include <utility>
 
 namespace stc {
 namespace {
@@ -17,6 +19,12 @@ hardwrap::Kind kind_of(Language lang) {
     case Language::Ini: return Kind::Ini;
     case Language::Markdown: return Kind::Markdown;
     case Language::Rst: return Kind::Rst;
+    case Language::Yaml: return Kind::Ini;
+    case Language::Json:
+    case Language::JavaScript:
+    case Language::TypeScript:
+    case Language::Html:
+    case Language::Css: return Kind::Code;
     default: return Kind::Plain;
     }
 }
@@ -64,6 +72,23 @@ std::vector<Buffer::Rest> break_lines(Editor &e, Language lang, int limit, const
     e.send(SCI_ENDUNDOACTION);
     return out;
 }
+
+// The first and last line of each piece of text, in order and apart.
+std::vector<std::pair<sptr_t, sptr_t>> lines_of(const Editor &e, const std::vector<std::pair<sptr_t, sptr_t>> &pieces) {
+    std::vector<std::pair<sptr_t, sptr_t>> all, out;
+    for (const auto &[from, to] : pieces) {
+        if (from == to) continue;
+        const sptr_t first = e.line_of(from);
+        sptr_t last = e.line_of(to);
+        if (last > first && e.send(SCI_POSITIONFROMLINE, last) == to) --last;  // It has nothing of that line.
+        all.emplace_back(first, last);
+    }
+    std::sort(all.begin(), all.end());
+    for (const auto &line : all)
+        if (!out.empty() && line.first <= out.back().second) out.back().second = std::max(out.back().second, line.second);
+        else out.push_back(line);
+    return out;
+}
 }  // namespace
 
 void Window::toggle_hard_wrap() {
@@ -84,16 +109,10 @@ void Window::toggle_hard_wrap() {
     b->hard_wrap = true;
     schedule_session();
 
-    std::vector<std::pair<sptr_t, sptr_t>> lines;
-    for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i) {
-        const sptr_t from = e.send(SCI_GETSELECTIONNSTART, i), to = e.send(SCI_GETSELECTIONNEND, i);
-        if (from == to) continue;
-        const sptr_t first = e.line_of(from);
-        sptr_t last = e.line_of(to);
-        if (last > first && e.send(SCI_POSITIONFROMLINE, last) == to) --last;  // It has nothing of that line.
-        lines.emplace_back(first, last);
-    }
-    std::sort(lines.begin(), lines.end());
+    std::vector<std::pair<sptr_t, sptr_t>> chosen;
+    for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i)
+        chosen.emplace_back(e.send(SCI_GETSELECTIONNSTART, i), e.send(SCI_GETSELECTIONNEND, i));
+    const auto lines = lines_of(e, chosen);
     const size_t more = lines.empty() ? 0 : break_lines(e, b->lang, limit, lines).size();
     const std::string on = "Hard wrap on at column " + std::to_string(limit);
     if (lines.empty()) message(on);
@@ -150,6 +169,20 @@ void Window::hard_wrap_typed(Buffer *b, Editor &e, int ch) {
     }
     e.send(SCI_CHOOSECARETX);
     e.send(SCI_SCROLLCARET);
+}
+
+// The lines a paste, or a suggestion taken whole, made too long or brought.
+void Window::hard_wrap_pasted(Buffer *b, Editor &e) {
+    std::vector<std::pair<sptr_t, sptr_t>> pieces;
+    for (const auto &[from, length] : std::exchange(b->pasted, {})) pieces.emplace_back(from, from + length);
+    const int limit = settings.get(b->lang).look.ruler;
+    if (b->reduced || b->repl || b->lang == Language::Csv || limit <= 0) return;
+    const auto lines = lines_of(e, pieces);
+    if (lines.empty()) return;
+    b->hard_line = -1;
+    b->hard_rest.clear();
+    const size_t more = break_lines(e, b->lang, limit, lines).size();
+    if (trace) std::fprintf(stderr, "hard wrap pasted more=%zu\n", more);
 }
 
 }  // namespace stc

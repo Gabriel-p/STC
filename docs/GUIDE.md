@@ -99,7 +99,9 @@ Its server starts with the first letter you type in a file, not with STC, and ta
 
 Runs and prompts open in tabs, as in the pythonREPL package for Sublime. F5 saves every changed file and runs the current one with `python -u` in its folder, in a tab named Python. If another program changed an open file, its tab shows the new text first. F4 or Ctrl+F4, or F5 in a tab without a file, opens a prompt in a tab named `Python >>`. Each run gets a new tab, in the next pane if there is one; `open_repl_in_group` changes that. The first line says which Python runs and why it was chosen. Python gets the environment of a bash login shell, so what `~/.profile` sets is there even when STC starts from the desktop.
 
-The output in the tab cannot be edited. Type after it and press Enter to answer `input()`, pdb at a `breakpoint()`, or the prompt. Up and Down recall earlier lines that start like the one being typed, Escape clears the input, and Ctrl+L clears the output. Ctrl+C with nothing selected, or "Python: Interrupt (Ctrl+C)", raises `KeyboardInterrupt`, which stops what runs and leaves a prompt with its variables, and "Python: End Process" ends Python itself; with text selected, Ctrl+C copies it. Both commands are in the tab's right-click menu. When the process ends the tab says so and stays readable, or closes with `view_auto_close=true`. Closing the tab ends the process. Double-click a `File "…", line N` or pdb `> file(N)` line to open it, or use "Python: Go to Traceback Location" for the innermost frame outside the standard library. Python is on pipes rather than a terminal, so programs that draw on a terminal, such as curses, do not work there. Tabs that run Python are not saved with the session.
+The output in the tab cannot be edited. Type after it and press Enter to answer `input()`, pdb at a `breakpoint()`, or the prompt. Up and Down recall earlier lines that start like the one being typed, Escape clears the input, and Ctrl+L clears the output. Ctrl+C with nothing selected, or "Python: Interrupt (Ctrl+C)", raises `KeyboardInterrupt`, which stops what runs and leaves a prompt with its variables, and "Python: End Process" ends Python itself; with text selected, Ctrl+C copies it. Both commands are in the tab's right-click menu. When the process ends the tab says so and stays readable, or closes with `view_auto_close=true`. Closing the tab ends the process. Double-click a `File "…", line N` or pdb `> file(N)` line to open it, or use "Python: Go to Traceback Location" for the innermost frame outside the standard library. Python is on pipes rather than a terminal, so programs that draw on a terminal, such as curses, do not work there. The view follows the output while its end is in sight. Scroll up to read and it stays there; scroll back to the end and it follows again.
+
+These tabs come back with their text (the last 2 MiB) when STC starts again. Nothing runs again by itself: the tab of a file that was still running says that it was stopped, and a prompt gets a new Python in the same folder, below the old text and without its variables, when its tab is first shown. The texts are in `~/.local/state/stc/python`, and closing a tab deletes its text.
 
 **Cells.** F9 runs part of a file in a prompt that stays open with its variables, as a notebook does: the selected text, or else the cell with the caret, which goes from one line that begins with `# %%` to the next. In a file without cells it runs the statement at the caret, such as a whole function, and goes on to the next one. Shift+F9 runs a cell and goes to the one after it. The code goes to the prompt you used last, or to a new one beside the file, and the focus stays in the editor. The file need not be saved. If the last line is an expression its value is shown, and the lines in a traceback are those of the file.
 
@@ -115,9 +117,22 @@ Typing `\cite{` lists the bibliography's keys with author, year and title, `\ref
 
 **Previews.** Rest the pointer on a formula or an `\includegraphics`, or press Ctrl+K Ctrl+I at the caret, and a card shows it as it will look. Formulas are typeset with your document's macros, first in a plain document and, if that fails, with its own preamble; a formula with an error shows the error. They need `pdftocairo`, from the package `poppler-utils`, as PDF figures do. Figures in Markdown and reStructuredText files show too. `show_previews=false` under `[LaTeX]` leaves only the key.
 
+## JSON, YAML and web files
+
+JSON, YAML, JavaScript, TypeScript, HTML and CSS are highlighted by their ending, and a click on the language at the bottom chooses another one. Scripts and style sheets inside an HTML page have their own colours.
+
+In JSON and YAML, errors are underlined once typing pauses. Their number is at the bottom, where a click lists them, as F8 does. Rest the pointer on one to read what it is.
+
+- **JSON:** all errors at once, such as commas that are missing or too many, brackets that are never closed, text without double quotes, and `NaN`, which Python writes but JSON does not have. A repeated key is a warning. Comments, and a comma after the last value, are right in `.jsonc` files and in some others that usually have them, such as `tsconfig.json` and the settings in `.vscode`. `.json5` files are not checked.
+- **YAML:** the first error, as those after it often come from it, repeated keys, and `*names` that nothing above defines. Templates that are YAML only once filled in, with `{{ }}` or `{% %}`, show no errors.
+
+This tells whether a file can be read, not whether a program knows its options. For that, set up the [language server](#language-servers) of the format, which then does the checking. The one for YAML usually downloads its rules from the internet. JavaScript, TypeScript, HTML and CSS are checked by theirs only.
+
+`check_errors=false` under `[JSON]` or `[YAML]` in the settings turns the checks off.
+
 ## Language servers
 
-A language server is a separate program that knows one language. ty and Ruff are the ones of Python; other kinds of files can have theirs too. "Set Up Language Servers…", in Tools > Language Servers, lists the most used: texlab for LaTeX, clangd for C and C++, fortls for Fortran, and those for shell scripts, Markdown, YAML, TOML, Rust, Go, JavaScript and Lua. Choosing one that is installed writes its section in your settings and starts it for the files that are open. For one that is not, STC shows how to install it, and does not do it for you. [Any other server](CONFIGURATION.md#language-servers) takes a few lines in the settings.
+A language server is a separate program that knows one language. ty and Ruff are the ones of Python; other kinds of files can have theirs too. "Set Up Language Servers…", in Tools > Language Servers, lists the most used: texlab for LaTeX, clangd for C and C++, fortls for Fortran, and those for shell scripts, Markdown, YAML, JSON, HTML, CSS, TOML, Rust, Go, JavaScript and Lua. Choosing one that is installed writes its section in your settings and starts it for the files that are open. For one that is not, STC shows how to install it, and does not do it for you. [Any other server](CONFIGURATION.md#language-servers) takes a few lines in the settings.
 
 A file with a server has, as far as the server offers them:
 
@@ -167,13 +182,13 @@ Folding only hides lines. Searches find text in them, and going to a match or a 
 
 **Word wrap** only shows a long line in several rows; the file stays as it is. Alt+Z, or View > Word Wrap, turns it on or off for one tab. `word_wrap=true` in the settings is for all files, or for one kind of file only: write it under `[LaTeX]`, `[Markdown]` and so on instead of `[editor]`. [Most settings of the editor](CONFIGURATION.md#settings) can be set that way.
 
-**Hard wrap** breaks the lines in the file, at the [ruler](CONFIGURATION.md#settings). Edit > Hard Wrap turns it on for one tab, which keeps it until you turn it off, also when STC reopens it. If text is selected at that moment, its long lines are broken at once, and one undo brings them back. From then on, a line that you type past the ruler goes on in the next one.
+**Hard wrap** breaks the lines in the file, at the [ruler](CONFIGURATION.md#settings). Edit > Hard Wrap turns it on for one tab, which keeps it until you turn it off, also when STC reopens it. If text is selected at that moment, its long lines are broken at once, and one undo brings them back. From then on, a line that you type past the ruler goes on in the next one, and the lines of text you paste are broken too.
 
 - Only lines past the ruler are broken, between two words. Every other line stays as it is, so a short one can remain below a broken one.
 - In Python only comments and docstrings are broken, never code. Comments that tools read, such as `# noqa`, and examples with `>>>` stay whole.
 - The new line keeps the indentation, and repeats the `#` or `%` of a comment and the `>` of a quotation. Below a list item it is indented to the item's text.
 - These stay whole: titles, code and tables in Markdown and reStructuredText, `verbatim` and the like in LaTeX, and anything but comments in INI files.
-- Pasted text, and lines that were too long before, are not broken until you type in them, be it a space. To break them at once, turn Hard Wrap off, select the text and turn it on again.
+- Lines that were too long before are not broken until you type in them, be it a space. To break them at once, turn Hard Wrap off, select the text and turn it on again.
 
 ## Encodings and large files
 
