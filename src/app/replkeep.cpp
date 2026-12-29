@@ -1,6 +1,7 @@
 // Python tabs from one session to the next. The session has where each ran, and
-// a file of its own the text. A run stays as it ended: nothing runs again by
-// itself. A prompt gets a new Python once its tab is shown.
+// a file of its own the text, with what was typed and not sent. A run stays as
+// it ended: nothing runs again by itself. A prompt gets a new Python once its
+// tab is shown, or F9 sends it code.
 #include "app/window.hpp"
 
 #include <algorithm>
@@ -11,6 +12,8 @@
 namespace stc {
 namespace {
 constexpr sptr_t kKeptText = 2 << 20;   // The last bytes of the output.
+// Between the output and what was typed after it, but not sent. A program can hardly write it.
+const std::string kInput("\0STC input\0", 11);
 constexpr guint kKeepSeconds = 30;      // Between copies while there is output.
 }  // namespace
 
@@ -30,18 +33,22 @@ void Window::keep_repls(bool all) {
     if (!keeps_repls() || !journal) return;
     std::error_code ec;
     for (auto &b : buffers) {
-        if (!b->repl || !b->repl->kept.empty() || !b->repl->unkept) continue;
+        if (!b->repl || !b->repl->kept.empty()) continue;
+        Repl &r = *b->repl;
+        const std::string input = r.interactive && !r.ended ? repl_input(b.get()) : std::string();
+        if (!r.unkept && input == r.kept_input) continue;
         const fs::path file = repl_text_file(b->id);
         if (!all && fs::exists(file, ec)) continue;
         if (fs::create_directories(file.parent_path(), ec)) fs::permissions(file.parent_path(), fs::perms::owner_all, ec);
         std::string text;
         with_doc(b.get(), [&](Editor &e) {
-            const sptr_t end = b->repl->output_end;
-            sptr_t from = end > kKeptText ? e.send(SCI_POSITIONFROMLINE, e.line_of(end - kKeptText) + 1) : 0;
-            if (from > end || (from == 0 && end > kKeptText)) from = e.send(SCI_POSITIONAFTER, end - kKeptText);  // One long line.
-            text = e.range(from, end);
+            const sptr_t from = r.output_end > kKeptText ? tail_start(e, r.output_end, kKeptText) : 0;
+            if (from) text = "***The start of this output was not kept***\n";
+            text += e.range(from, r.output_end);
         });
-        b->repl->unkept = false;
+        if (!input.empty()) text += kInput + input;
+        r.unkept = false;
+        r.kept_input = input;
         if (trace) std::fprintf(stderr, "repl kept bytes=%zu\n", text.size());
         journal->write_file(file, std::move(text));
     }
@@ -85,6 +92,11 @@ void Window::fill_repl(const BufferPtr &b) {
     std::ifstream in(std::exchange(r.kept, {}), std::ios::binary);
     std::string text{std::istreambuf_iterator<char>(in), {}};
     r.unkept = false;
+    std::string input;
+    if (const size_t at = text.rfind(kInput); at != std::string::npos) {
+        input = text.substr(at + kInput.size());
+        text.resize(at);
+    }
     const bool again = r.interactive && r.ran_on;
     if (again) text += "\n\n***STC was closed. This is a new Python, without the variables from before***\n";
     else if (r.ran_on) text += "\n***Python stopped when STC was closed***\n";
@@ -92,6 +104,16 @@ void Window::fill_repl(const BufferPtr &b) {
     r.unkept = r.ran_on;
     if (trace) std::fprintf(stderr, "repl back prompt=%d again=%d bytes=%zu\n", int(r.interactive), int(again), text.size());
     if (!again) return;
+    if (!input.empty()) {  // As it was left: to be changed or sent by you.
+        with_doc(b.get(), [&](Editor &e) {
+            r.writing = true;
+            e.send(SCI_SETREADONLY, 0);
+            e.send(SCI_INSERTTEXT, e.send(SCI_GETLENGTH), input);
+            e.send(SCI_EMPTYUNDOBUFFER);
+            r.writing = false;
+        });
+        r.kept_input = input;
+    }
     launch_repl(b, {}, r.cwd);
     if (last_repl.expired()) last_repl = b;
 }

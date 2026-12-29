@@ -192,6 +192,7 @@ Stamp Stamp::of(const struct stat &st) {
     s.ino = st.st_ino;
     s.size = st.st_size;
     s.mtime_ns = int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+    s.ctime_ns = int64_t(st.st_ctim.tv_sec) * 1000000000 + st.st_ctim.tv_nsec;
     return s;
 }
 
@@ -211,25 +212,38 @@ bool same_file(const fs::path &a, const fs::path &b) {
     return !ec && real == fs::canonical(b, ec) && !ec;
 }
 
-bool holds(const fs::path &path, const Stamp &version) {
-    if (!version.exists || !version.content) return false;
+namespace {
+enum class Held { no, yes, unread };
+
+Held look(const fs::path &path, const Stamp &version) {
+    if (!version.exists || !version.content) return Held::no;
     try {
         const Descriptor fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+        if (fd < 0 && (errno == EACCES || errno == EPERM)) return Held::unread;
         struct stat st;
-        if (fd < 0 || ::fstat(fd, &st) || !S_ISREG(st.st_mode) || !Stamp::of(st).same(version)) return false;
+        if (fd < 0 || ::fstat(fd, &st) || !S_ISREG(st.st_mode) || !Stamp::of(st).same(version)) return Held::no;
         std::string data(static_cast<size_t>(st.st_size), '\0');
         size_t done = 0;
         while (done < data.size()) {
             const auto count = ::read(fd, data.data() + done, data.size() - done);
             if (count < 0 && errno == EINTR) continue;
-            if (count <= 0) return false;
+            if (count <= 0) return Held::no;
             done += count;
         }
-        return content_hash(data) == version.content;
+        return content_hash(data) == version.content ? Held::yes : Held::no;
     } catch (const std::bad_alloc &) {
-        return false;
+        return Held::no;
     }
 }
+}  // namespace
+
+bool holds(const fs::path &path, const Stamp &version) { return look(path, version) == Held::yes; }
+
+bool unchanged(const fs::path &path, const Stamp &now, const Stamp &version) {
+    return now.exactly(version) || (now.same(version) && (!version.content || look(path, version) != Held::no));
+}
+
+bool Stamp::exactly(const Stamp &o) const { return same(o) && (!exists || ctime_ns == o.ctime_ns); }
 
 bool Stamp::same(const Stamp &o) const {
     if (exists != o.exists) return false;
@@ -238,17 +252,17 @@ bool Stamp::same(const Stamp &o) const {
 
 std::string Stamp::encode() const {
     if (!exists) return "none";
-    char text[128];
-    std::snprintf(text, sizeof text, "%" PRIu64 ":%" PRIu64 ":%" PRIu64 ":%" PRId64 ":%" PRIu64,
-                  dev, ino, size, mtime_ns, content);
+    char text[160];
+    std::snprintf(text, sizeof text, "%" PRIu64 ":%" PRIu64 ":%" PRIu64 ":%" PRId64 ":%" PRIu64 ":%" PRId64,
+                  dev, ino, size, mtime_ns, content, ctime_ns);
     return text;
 }
 
 Stamp Stamp::decode(std::string_view text) {
     Stamp s;
     std::string copy(text);
-    if (std::sscanf(copy.c_str(), "%" SCNu64 ":%" SCNu64 ":%" SCNu64 ":%" SCNd64 ":%" SCNu64,
-                    &s.dev, &s.ino, &s.size, &s.mtime_ns, &s.content) >= 4)  // Before 0.9.11 without the last.
+    if (std::sscanf(copy.c_str(), "%" SCNu64 ":%" SCNu64 ":%" SCNu64 ":%" SCNd64 ":%" SCNu64 ":%" SCNd64,
+                    &s.dev, &s.ino, &s.size, &s.mtime_ns, &s.content, &s.ctime_ns) >= 4)  // The last two came with 0.9.11 and 0.9.13.
         s.exists = true;
     return s;
 }
@@ -359,6 +373,7 @@ void LoadJob::load() {
     }
     data.resize(done);
     stamp = Stamp::of(after);
+    stamp.ctime_ns = Stamp::of(before).ctime_ns;  // If it changed meanwhile, the bytes are looked at again.
     stamp.content = content_hash(data);
     auto found = to_utf8(data);
     if (!found) {
@@ -443,7 +458,7 @@ void SaveJob::write() {
             status = Exists;
             return;
         }
-        if (!now.same(expected)) {
+        if (!unchanged(real, now, expected)) {
             status = Conflict;
             return;
         }
@@ -487,7 +502,10 @@ void SaveJob::write() {
         error = "Could not close the file: " + describe_errno(saved) + ". The original is unchanged.";
         return;
     }
-    if (exists && !overwrite && !Stamp::of(real).same(now)) {
+    // Looked at again, as writing can take long.
+    Stamp then = now;
+    then.content = expected.content;
+    if (exists && !overwrite && !unchanged(real, Stamp::of(real), then)) {
         ::unlink(temp.c_str());
         status = Conflict;
         return;

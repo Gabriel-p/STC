@@ -307,16 +307,19 @@ void Window::setup(Editor &e, Buffer *b) {
     b->setup_done = true;
 }
 
+void Window::forget_problems(Buffer *b) {
+    if (b->diagnostics.empty()) return;
+    b->diagnostics.clear();
+    if (b->doc) draw_diagnostics(b);
+}
+
 void Window::set_language(Buffer *b, Language lang) {
     if (b->reduced) return message("Highlighting is off for large files.");
     python_untrack(b);
     b->lang = lang;
     b->table_guessed = false;
     if (lang != Language::Csv) b->table_chosen = false;
-    if (!b->user_settings && !b->diagnostics.empty()) {  // They were about the text as something else.
-        b->diagnostics.clear();
-        draw_diagnostics(b);
-    }
+    if (!b->user_settings) forget_problems(b);
     b->setup_done = false;
     with_doc(b, [&](Editor &e) { setup(e, b); });
     for (auto &g : groups)
@@ -345,7 +348,7 @@ void Window::load(const BufferPtr &b) {
         b->loading = false;
         b->failed = true;
         message("The editor could not allocate a document.");
-        return;
+        return settled(b);
     }
     if (b->from_journal) {
         journal->recover(b->meta, loader, [this, weak, loader](const Journal::Recovery &got) {
@@ -362,7 +365,7 @@ void Window::load(const BufferPtr &b) {
                 b->gen = 0;  // Closing the tab must not delete what could not be read.
                 update_tabs(b.get());
                 message(b->name() + ": " + got.error);
-                return;
+                return settled(b);
             }
             b->doc = reinterpret_cast<sptr_t>(loader->ConvertToDocument());
             b->bom = b->meta.bom;
@@ -390,7 +393,7 @@ void Window::load(const BufferPtr &b) {
                 if (b->conflict) {
                     message("Recovered unsaved text for " + b->name()
                             + ". The file on disk changed since; saving will ask before overwriting.");
-                    if (b->crashed) compare_with_disk(b);
+                    if (b->crashed && b->when_settled.empty()) compare_with_disk(b);  // A save asks by itself.
                 } else if (b->crashed) {
                     message("Recovered unsaved text for " + b->name() + ".");
                 }
@@ -400,7 +403,8 @@ void Window::load(const BufferPtr &b) {
             with_doc(b.get(), [&](Editor &e) { length += e.send(SCI_GETLENGTH); });
             if (!b->conflict || !now.exists || (b->charset.empty() && now.size != length)) {
                 report(b);
-                return;
+                if (!b->conflict) check_file(b);  // It can have other bytes with the same time.
+                return settled(b);
             }
             // A crash between the rename and clearing the journal leaves the
             // recovered text already on disk; that buffer is simply saved.
@@ -415,9 +419,9 @@ void Window::load(const BufferPtr &b) {
             }, [this, weak, text, same, now, report, report_lost] {
                 auto b = weak.lock();
                 if (!b || closed) return;
-                if (!*same || !Stamp::of(b->path).same(now)) {
+                if (!*same || !Stamp::of(b->path).exactly(now)) {
                     report(b);
-                    return;
+                    return settled(b);
                 }
                 b->disk = now;
                 b->disk.content = content_hash(*text);
@@ -427,6 +431,7 @@ void Window::load(const BufferPtr &b) {
                 if (trace) std::fprintf(stderr, "recovered %s saved=1\n", b->name().c_str());
                 message(b->name() + " was saved before STC stopped.");
                 report_lost(b);
+                settled(b);
             });
         });
         return;
@@ -448,7 +453,7 @@ void Window::load(const BufferPtr &b) {
                 b->disk = {};
                 loaded(b);
                 message(b->name() + " is a new file.");
-                return;
+                return settled(b);
             }
             b->failed = true;
             message(b->name() + ": " + job->error);
@@ -475,7 +480,32 @@ void Window::load(const BufferPtr &b) {
             else if (b->reduced) message("Large file · Highlighting and wrap off");
             else clear_message();
         }
+        settled(b);
     });
+}
+
+void Window::settled(const BufferPtr &b) {
+    for (auto &fn : std::exchange(b->when_settled, {})) fn();
+}
+
+void Window::when_recovered(const std::vector<BufferPtr> &of, std::function<void(const std::string &failed)> then) {
+    if (of.empty()) return then({});
+    struct Wait {
+        size_t left;
+        std::string failed;
+    };
+    auto wait = std::make_shared<Wait>(Wait{of.size(), {}});
+    for (const BufferPtr &b : of)
+        b->when_settled.push_back([this, wait, then, weak = std::weak_ptr<Buffer>(b), name = b->name()] {
+            const BufferPtr b = weak.lock();
+            if (is_open(b) && !b->ready && wait->failed.empty()) wait->failed = name;
+            if (!--wait->left && !closed && !quitting) then(wait->failed);
+        });
+    for (const BufferPtr &b : of)
+        if (!b->loading && !b->ready) {
+            b->failed = false;
+            load(b);
+        }
 }
 
 void Window::loaded(const BufferPtr &b) {
@@ -507,12 +537,14 @@ void Window::forget(Buffer *b) {
     python_untrack(b);
     copilot_forget(b);
     for (auto &fn : std::exchange(b->after_save, {})) fn(false);
+    const auto waiting = std::exchange(b->when_settled, {});
     journal_clean(b);
     if (b->repl) journal->remove_file(repl_text_file(b->id));
     for (auto &g : groups) release_views(*g, b);
     for (auto &g : groups) std::erase(g->recent, b);
     std::erase_if(buffers, [&](const BufferPtr &p) { return p.get() == b; });
     mark_tree_soon();
+    for (auto &fn : waiting) fn();
 }
 
 std::optional<fs::path> Window::choose_path(bool saving, const Buffer *b) {
@@ -732,11 +764,19 @@ void Window::run_save(const std::shared_ptr<SaveRun> &run) {
     b->saving_to = run->job.target;
     message("Saving " + b->name() + "…");
     auto begin = [this, run, root = history_folder()] {
-        // The local history has it, or is about to, if STC wrote it.
+        // The local history has it already if STC wrote it.
         const Stamp had = run->job.target == run->b->path ? run->b->kept_as : Stamp{};
-        background([run, root, had] {
+        background([run, root, had, kept = run->b->kept] {
             if (!run->job.error.empty()) return;
-            if (run->kept && !(had.exists && Stamp::of(run->job.target).same(had)) && !history::keep_present(root, run->job.target))
+            // The last copy may still be under way, and may fail.
+            const auto has = [&] {
+                try {
+                    return had.exists && kept.valid() && unchanged(run->job.target, Stamp::of(run->job.target), had) && kept.get();
+                } catch (const std::future_error &) {  // It was dropped.
+                    return false;
+                }
+            };
+            if (run->kept && !has() && !history::keep_present(root, run->job.target))
                 run->first_kept = errno ? errno : EIO;
             run->job.run();
         }, [this, run] { save_finished(run); });
@@ -780,7 +820,10 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
     switch (job->status) {
     case SaveJob::Ok: {
         const bool moved = b->path != target;
-        if (moved) b->opened.reset();
+        if (moved) {
+            b->opened.reset();
+            python_untrack(b.get());  // While it has the name that the servers know.
+        }
         b->path = target;
         b->label.clear();
         b->disk = job->result;
@@ -794,7 +837,7 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         if (moved) {
             // The servers hear that the old text is closed before they get the new one.
             for (const BufferPtr &other : other_texts_of(target, b.get())) python_untrack(other.get());
-            python_untrack(b.get());
+            forget_problems(b.get());
             Language lang = language_for(target);
             if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;  // Its text is a table still.
             if (lang != b->lang || b->untitled) {
@@ -818,7 +861,8 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
             schedule_flush();
         }
         b->kept_as = run->kept ? b->disk : Stamp{};
-        if (run->kept) keep_version(target, run->kept, run->first_kept);
+        b->kept = {};
+        if (run->kept) b->kept = keep_version(target, run->kept, run->first_kept);
         remember_recent(target);
         note_saved(target);
         b->base_stale = true;
@@ -958,7 +1002,7 @@ void Window::next_wish() {
         }
         const auto is_read = [](const std::weak_ptr<Buffer> &w) {
             const auto b = w.lock();
-            return !b || !b->reloading || b->discarded;
+            return !b || ((!b->reloading || b->discarded) && !b->verifying);
         };
         const auto done = std::find_if(after_reads.begin(), after_reads.end(), [&](AfterRead &a) {
             if (!a.last && reading()) return false;
@@ -1048,8 +1092,22 @@ void Window::save_queued(const BufferPtr &b) {
 }
 
 void Window::save_all() {
-    for (auto b : std::vector<BufferPtr>(buffers))
-        if (b->dirty && b->ready && !b->preview) save(b);
+    std::vector<BufferPtr> unread;
+    if (replacing) save_replaced = true;  // What it has not changed yet.
+    for (auto b : std::vector<BufferPtr>(buffers)) {
+        if (!b->dirty || b->preview) continue;
+        if (b->ready) save(b);
+        else unread.push_back(b);
+    }
+    if (replacing) message("The files that are still being replaced are saved once that is done.");
+    if (unread.empty()) return;
+    when_recovered(unread, [this, unread](const std::string &failed) {
+        when_read(nullptr, [this, unread, failed] {  // After a dialog, as these saves may ask too.
+            for (const auto &b : unread)
+                if (is_open(b) && b->dirty && b->ready) save(b);
+            if (!failed.empty()) message("Not saved: the text of " + failed + " could not be recovered.");
+        });
+    });
 }
 
 void Window::revert(const BufferPtr &b, bool asked) {
@@ -1161,12 +1219,46 @@ void Window::check_disk() {
 
 void Window::check_file(const BufferPtr &b) {
     if (!b->ready || b->path.empty() || b->saving || b->held || b->reloading) return;
+    if (b->verifying) return;
     const Stamp now = Stamp::of(b->path);
-    if (now.same(b->disk) || (!now.exists && !b->disk.exists)) return;
+    if (now.exactly(b->disk) || (!now.exists && !b->disk.exists)) return;
+    if (now.same(b->disk)) return verify_file(b, now);
     if (!now.exists) {
         if (!b->conflict) message(b->name() + " was deleted or moved on disk. Save to recreate it.");
         b->conflict = true;
-    } else if (!b->dirty) {
+    } else {
+        changed_outside(b);
+    }
+}
+
+// Its mode or its name may have changed, or its text by a program that put the
+// time back. Only the bytes tell.
+void Window::verify_file(const BufferPtr &b, const Stamp &now) {
+    if (b->conflict) return;
+    if (!b->disk.content) {  // Kept by a version that did not read them.
+        b->disk.ctime_ns = now.ctime_ns;
+        return;
+    }
+    b->verifying = true;
+    auto still = std::make_shared<bool>(false);
+    background([still, now, path = b->path, was = b->disk] { *still = unchanged(path, now, was); },
+               [this, still, now, weak = std::weak_ptr<Buffer>(b), path = b->path, was = b->disk] {
+        if (closed) return;
+        const BufferPtr b = weak.lock();
+        if (b) b->verifying = false;
+        if (is_open(b) && !b->saving && !b->held && !b->reloading && b->path == path && b->disk.exactly(was)) {
+            const Stamp then = Stamp::of(path);
+            if (trace) std::fprintf(stderr, "verified %s same=%d\n", b->name().c_str(), int(*still));
+            if (!then.exactly(now)) check_file(b);
+            else if (*still) b->disk.ctime_ns = now.ctime_ns;
+            else changed_outside(b);
+        }
+        next_wish();
+    });
+}
+
+void Window::changed_outside(const BufferPtr &b) {
+    if (!b->dirty) {
         revert(b, false);
     } else if (!b->conflict) {
         b->conflict = true;
@@ -1176,7 +1268,7 @@ void Window::check_file(const BufferPtr &b) {
 
 // One whose text was discarded is waited for by the save of it.
 bool Window::reading() const {
-    return std::any_of(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->reloading && !b->discarded; });
+    return std::any_of(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return (b->reloading && !b->discarded) || b->verifying; });
 }
 
 // What runs a file uses the one on the disk. Another program may have changed it

@@ -1512,6 +1512,7 @@ void Window::moved_on_disk(const fs::path &from, const fs::path &to) {
         Language lang = language_for(now);
         if (lang == Language::Plain && b->lang == Language::Csv) lang = Language::Csv;
         if (lang != b->lang) {
+            forget_problems(b.get());
             b->lang = lang;
             b->setup_done = false;
             with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });

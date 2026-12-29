@@ -28,6 +28,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -89,6 +90,7 @@ struct Buffer {
     Language lang = Language::Plain;
     Stamp disk;           // Disk version the text is based on.
     Stamp kept_as;        // The one that a save made and gave to the local history.
+    std::shared_future<bool> kept;  // Whether that has it, once it is known.
     bool dirty = false, saving = false, conflict = false;
     struct Format {
         std::string charset;
@@ -111,6 +113,7 @@ struct Buffer {
     bool held = false;            // That save begins once Save As from another tab has not replaced its file.
     std::optional<Saved> agreed;  // For Quit, while it waits for its turn: the text that the answer was about.
     bool reloading = false;    // Its text is being read again from the disk.
+    bool verifying = false;    // Its file may have other bytes with the same time, and is being read.
     bool discarded = false;    // And the one that is still shown was given up, so it must not be saved.
     bool highlighted = false;  // The find bar has marked matches in it.
     size_t revision = 0;
@@ -135,6 +138,7 @@ struct Buffer {
     std::optional<std::pair<sptr_t, sptr_t>> jump;  // Line and column after loading.
     sptr_t jump_select = 0;  // Bytes to select from the jump target.
     std::vector<std::function<void()>> when_ready;  // Run once the text is loaded.
+    std::vector<std::function<void()>> when_settled;  // After those, or once it is known that it cannot be loaded.
     std::vector<std::function<void(bool ok)>> after_save;  // Run once the next save ends, or a reload that leaves nothing to save.
     std::string save_note;  // Added to the message of the next save.
     bool save_behind = false;  // It writes the text of a moment that has passed.
@@ -606,7 +610,7 @@ struct Window {
     bool history_pruned = false, history_fails = false;  // Told once, until it works again.
     fs::path history_folder() const { return state_dir / "history"; }
     bool keeps_history(const Buffer *b) const;
-    void keep_version(const fs::path &path, std::shared_ptr<const std::string> text, int trouble = 0);  // An errno, of the version before.
+    std::shared_future<bool> keep_version(const fs::path &path, std::shared_ptr<const std::string> text, int trouble = 0);  // An errno, of the version before.
     void show_local_history();
     void show_version(uint64_t serial, const fs::path &version, const std::string &when, bool restore);
     void forget_local_history();
@@ -618,6 +622,10 @@ struct Window {
     void new_file(Group *into = nullptr);  // An untitled tab in that group, or the current one.
     Scintilla::ILoader *make_loader(uint64_t size);
     void load(const BufferPtr &b);
+    void settled(const BufferPtr &b);
+    // Loads tabs that came back unsaved and were not shown yet, then goes on. With
+    // the name of one whose text could not be read, or none.
+    void when_recovered(const std::vector<BufferPtr> &of, std::function<void(const std::string &failed)> then);
     void loaded(const BufferPtr &b);
     void setup(Editor &e, Buffer *b);
     void set_language(Buffer *b, Language lang);
@@ -652,6 +660,8 @@ struct Window {
     // Once every tab without changes has the text on the disk. Those of the kind of b are looked at last.
     void when_read(const Buffer *b, std::function<void()> then);
     void check_file(const BufferPtr &b);
+    void verify_file(const BufferPtr &b, const Stamp &now);
+    void changed_outside(const BufferPtr &b);
     bool reading() const;
     void wish_later();
     void give_up(const Buffer *b);  // After Cancel, or a save that failed.
@@ -671,6 +681,7 @@ struct Window {
     void remember_recent(const fs::path &path);
     bool is_open(const BufferPtr &b) const;
     void when_named(const BufferPtr &b, const std::string &otherwise, std::function<void(const BufferPtr &)> then);
+    void forget_problems(Buffer *b);  // They were about the file as something else.
     std::vector<BufferPtr> other_texts_of(const fs::path &path, const Buffer *b);
     bool being_replaced(const Buffer *b);
     BufferPtr text_of(const fs::path &path);
@@ -1143,6 +1154,11 @@ struct Window {
     std::function<bool()> replace_some;
     void replace_soon(guint delay);
     guint replace_idle = 0;
+    bool replacing = false;  // Until the last of them has its changes.
+    // Save All came meanwhile: what the replacement changes from then on is saved after it.
+    bool save_replaced = false;
+    std::vector<std::weak_ptr<Buffer>> replaced;
+    guint save_replaced_idle = 0;
     gint64 search_started = 0;
     size_t search_files = 0, search_matches = 0;
     bool search_waiting = false, search_replace_after = false, search_done = false;

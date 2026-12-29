@@ -609,6 +609,40 @@ def replace_in_many(v, home):
     print(f"replace_in_many: a new tab {took:.0f} ms after the key")
 
 
+def save_while_replacing(v, home):
+    """Save All during a replacement also saves the files that are changed after it."""
+    configure(home, "", "save_all=ctrl+alt+s\n")
+    work = home / "batch"
+    work.mkdir()
+    for i in range(800):
+        (work / f"f{i:03}.txt").write_text(f"foo {i}\n")
+    (home / "small.txt").write_text("nothing\n")
+    with start(v, home, [work, home / "small.txt"], "small.txt", fresh=True) as app:
+        app.wait("index files=800 ")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.4)
+        for word in ("foo", "bar"):
+            put(v, word)
+            v.key(CTRL, "a")
+            v.key(CTRL, "v")
+            sleep(0.15)
+            if word == "foo":
+                v.key("Tab")
+                v.key("Tab")
+        v.key("Return")
+        app.wait("dialog Replace 800 matches in 800 files?", 20)
+        sleep(0.3)
+        v.key(ALT, "r")
+        sleep(0.5)
+        v.key(CTRL, ALT, "s")
+        app.wait("message The files that are still being replaced are saved once that is done.", 20)
+        assert "replaced 800" not in app.text()
+        app.wait("replaced 800 skipped=0", 60)
+        wait_for(lambda: all((work / f"f{i:03}.txt").read_text() == f"bar {i}\n" for i in range(800)), "not all saved", 120)
+        app.process.kill()
+    print("save_while_replacing: all 800 files")
+
+
 def replace_as_typed(v, home):
     """A backslash in the replacement is only a letter, unless regular expressions are on."""
     configure(home)
@@ -754,7 +788,7 @@ def quit_while_streaming(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, right_file, looked_at, replace_in_many, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
+        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, right_file, looked_at, replace_in_many, save_while_replacing, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
                  quit_while_streaming)
         for test in tests:
             if not sys.argv[1:] or test.__name__ in sys.argv[1:]:

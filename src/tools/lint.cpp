@@ -4,12 +4,19 @@
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <set>
 #include <unordered_set>
 
 namespace stc::lint {
 namespace {
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char &c : out)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    return out;
+}
 bool digit(char c) { return c >= '0' && c <= '9'; }
 bool letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || (c & 0x80); }
 
@@ -18,13 +25,13 @@ public:
     JsonChecker(std::string_view t, Json k) : text(t), kind(k) {}
 
     std::vector<Problem> run() {
-        while (out.size() < most_problems) {
+        while (!full()) {
             blanks();
             if (at >= text.size()) break;
             token();
         }
         // Those still open, the innermost first.
-        for (auto it = open.rbegin(); it != open.rend() && out.size() < most_problems; ++it)
+        for (auto it = open.rbegin(); it != open.rend() && !full(); ++it)
             say(it->at, it->at + 1, std::string("This ") + it->sign + " is never closed.");
         std::stable_sort(out.begin(), out.end(), [](const Problem &a, const Problem &b) { return a.from < b.from; });
         return std::move(out);
@@ -40,13 +47,15 @@ private:
         std::unordered_set<std::string_view> keys{};
     };
 
-    void say(size_t from, size_t to, std::string what, bool warning = false) { out.push_back({from, std::max(from, to), std::move(what), warning}); }
+    bool full() const { return out.size() >= most_problems; }
+    void say(size_t from, size_t to, std::string what, bool warning = false) {
+        if (!full()) out.push_back({from, std::max(from, to), std::move(what), warning});
+    }
     bool blank(char c) const { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
     void blanks() {
-        while (at < text.size()) {
+        while (at < text.size() && !full()) {
             if (blank(text[at])) {
-                if (text[at] == '\n' && kind == Json::lines && open.empty()) done = false;
                 ++at;
             } else if (text[at] == '/' && at + 1 < text.size() && (text[at + 1] == '/' || text[at + 1] == '*')) {
                 const size_t from = at;
@@ -118,6 +127,7 @@ private:
             o.last = value;
         } else {
             o.last = key;
+            if (s.find('\\') != std::string_view::npos) s = decoded.emplace_back(meant(s));
             if (!o.keys.insert(s).second) say(from, to, "This key is in the object already: only the last one counts.", true);
         }
     }
@@ -147,7 +157,7 @@ private:
             say(from, at, "JSON takes text in double quotes.");
             return text.substr(from, at - from);
         }
-        while (at < text.size()) {
+        while (at < text.size() && !full()) {
             const char c = text[at];
             if (c == '"') return text.substr(from, ++at - from);
             if (c == '\n' || c == '\r') break;
@@ -172,6 +182,52 @@ private:
         }
         say(from, at, "The closing quote is missing.");
         return text.substr(from, at - from);
+    }
+
+    // A key in its quotes with each escape as the letter it stands for.
+    static std::string meant(std::string_view s) {
+        std::string t;
+        const auto unit = [&](size_t i) -> unsigned {  // Of \uXXXX at i, or 0x10000.
+            if (i + 6 > s.size() || s[i] != '\\' || s[i + 1] != 'u') return 0x10000;
+            unsigned n = 0;
+            for (size_t k = i + 2; k < i + 6; ++k) {
+                const char c = s[k];
+                if (!std::isxdigit(static_cast<unsigned char>(c))) return 0x10000;
+                n = n * 16 + static_cast<unsigned>(digit(c) ? c - '0' : (c | 32) - 'a' + 10);
+            }
+            return n;
+        };
+        for (size_t i = 0; i < s.size();) {
+            if (s[i] != '\\' || i + 1 >= s.size()) {
+                t += s[i++];
+                continue;
+            }
+            static constexpr std::string_view signs = "\"\\/bfnrt", letters = "\"\\/\b\f\n\r\t";
+            if (const size_t k = signs.find(s[i + 1]); k != std::string_view::npos) {
+                t += letters[k];
+                i += 2;
+                continue;
+            }
+            unsigned c = unit(i);
+            if (c > 0xffff) {  // No escape: it stays as it is.
+                t += s[i++];
+                continue;
+            }
+            i += 6;
+            if (c >= 0xd800 && c < 0xdc00)
+                if (const unsigned low = unit(i); low >= 0xdc00 && low < 0xe000) {
+                    c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00);
+                    i += 6;
+                }
+            if (c < 0x80) {
+                t += static_cast<char>(c);
+            } else {
+                const int more = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+                t += static_cast<char>((0xf00 >> (more + 1) & 0xff) | c >> (6 * more));
+                for (int k = more; k-- > 0;) t += static_cast<char>(0x80 | (c >> (6 * k) & 0x3f));
+            }
+        }
+        return t;
     }
 
     void word(size_t from) {
@@ -219,6 +275,7 @@ private:
     size_t at = 0;
     bool done = false;
     std::vector<Open> open;
+    std::deque<std::string> decoded;  // Keys with escapes, which `keys` point to.
     std::vector<Problem> out;
 };
 
@@ -242,6 +299,29 @@ private:
     std::string_view text;
     size_t seen = 0, at = 0;
 };
+
+// Whether text without quotes is a number, a date, a truth value or null to some
+// version of YAML.
+bool not_text(std::string_view s) {
+    if (s.empty() || s == "~" || digit(s[0])) return true;
+    if (std::strchr("+-.", s[0]) && s.size() > 1 && (digit(s[1]) || s[1] == '.')) return true;
+    std::string w = lower(s);
+    if (w[0] == '+' || w[0] == '-') w.erase(0, 1);
+    for (const char *one : {"null", "true", "false", "yes", "no", "on", "off", "y", "n", ".inf", ".nan"})
+        if (w == one) return true;
+    return false;
+}
+
+// The key 1 is not the key "1", so what kind of value it is goes first.
+std::string as_key(const yaml_event_t &event) {
+    const auto &s = event.data.scalar;
+    const std::string value(reinterpret_cast<const char *>(s.value), s.length);
+    if (s.tag) {
+        const std::string tag(reinterpret_cast<const char *>(s.tag));
+        return (tag == "!" || tag == "tag:yaml.org,2002:str" ? "text" : tag) + '\0' + value;
+    }
+    return std::string(s.style == YAML_PLAIN_SCALAR_STYLE && not_text(value) ? "other" : "text") + '\0' + value;
+}
 
 std::string explained(const yaml_parser_t &p, char c) {
     const std::string_view what = p.problem ? p.problem : "", around = p.context ? p.context : "";
@@ -267,7 +347,9 @@ std::string explained(const yaml_parser_t &p, char c) {
 }
 }  // namespace
 
-Json json_kind(std::string_view path) {
+Json json_kind(std::string_view given) {
+    const std::string small = lower(given);
+    const std::string_view path = small;
     const size_t slash = path.rfind('/');
     const std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1), folder = slash == std::string_view::npos ? "" : path.substr(0, slash);
     if (name.ends_with(".jsonl") || name.ends_with(".ndjson")) return Json::lines;
@@ -279,7 +361,22 @@ Json json_kind(std::string_view path) {
     return Json::strict;
 }
 
-std::vector<Problem> json(std::string_view text, Json kind) { return JsonChecker(text, kind).run(); }
+std::vector<Problem> json(std::string_view text, Json kind) {
+    if (kind != Json::lines) return JsonChecker(text, kind).run();
+    // Each line by itself, so that one that is cut off does not go on in the next.
+    std::vector<Problem> out;
+    for (size_t at = 0; at < text.size() && out.size() < most_problems;) {
+        const size_t end = std::min(text.size(), text.find('\n', at));
+        for (Problem &p : JsonChecker(text.substr(at, end - at), kind).run()) {
+            if (out.size() >= most_problems) break;
+            p.from += at;
+            p.to += at;
+            out.push_back(std::move(p));
+        }
+        at = end + 1;
+    }
+    return out;
+}
 
 std::vector<Problem> yaml(std::string_view text) {
     std::vector<Problem> out;
@@ -347,8 +444,8 @@ std::vector<Problem> yaml(std::string_view text) {
         case YAML_SCALAR_EVENT: {
             named(event.data.scalar.anchor);
             if (!open.empty() && open.back().mapping && open.back().key) {
-                std::string name(reinterpret_cast<const char *>(event.data.scalar.value), event.data.scalar.length);
-                if (name != "<<" && !open.back().keys.insert(std::move(name)).second) {
+                const std::string_view name(reinterpret_cast<const char *>(event.data.scalar.value), event.data.scalar.length);
+                if (name != "<<" && !open.back().keys.insert(as_key(event)).second) {
                     const size_t from = offsets.of(start);
                     out.push_back({from, offsets.of(stop), "This key is in the group already: most programs take only one of them.", true});
                 }

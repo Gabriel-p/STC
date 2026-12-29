@@ -114,6 +114,8 @@ Not yet: rename, workspace symbols, signature help and semantic highlighting. Go
 
 ### JSON, YAML and web files
 
+A file's version is its device, number, size and time, and since 0.9.13 also the time of its last change of any kind (ctime), which no program can put back. If only that one differs, the bytes are read on another thread and compared by their hash (`unchanged` in [disk.cpp](../src/io/disk.cpp)), as a new mode or name moves it too. F5 and Ctrl+B wait for that.
+
 Since 0.9.12 Lexilla's lexers colour JSON, CSS, JavaScript and TypeScript (its C++ one, with their words) and HTML. `highlight.cpp` only gives brackets, separators, calls and the numbers of CSS their colours. Lexilla's HTML has styles from 0 to 127, over those that STC adds for other languages, so an HTML document is shown with Lexilla's numbers alone. It leaves the text of `<style>` as it is: `style_sheets` gives each one to Lexilla's CSS as a document of its own, from its start, and shows the result with styles from 160 on. A state for each line says whether it ends inside a style sheet.
 
 YAML has a line styler of its own, `src/editor/yaml.cpp`, as Markdown and tables do. Lexilla's shows text in quotes as any other, and gives the values in lists and in `{a: 1}` no colours.

@@ -617,7 +617,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
 void Window::stop_timers() {
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer, &signature_timer,
                           &detail_timer, &name_timer, &hover_watch, &ruff_timer, &config_timer, &latex_idle, &inverse_timer,
-                          &latex_settle_timer, &search_timer, &search_idle, &replace_idle, &highlight_timer, &word_idle, &occurrence_timer,
+                          &latex_settle_timer, &search_timer, &search_idle, &replace_idle, &save_replaced_idle, &highlight_timer, &word_idle, &occurrence_timer,
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &lint_timer, &repl_timer, &editors_timer, &alert_timer,

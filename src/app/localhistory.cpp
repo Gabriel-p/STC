@@ -52,12 +52,15 @@ std::string when_text(int64_t ms) {
 
 bool Window::keeps_history(const Buffer *b) const { return settings.local_history && b && !b->repl && !b->results && !b->preview && !b->reduced; }
 
-void Window::keep_version(const fs::path &path, std::shared_ptr<const std::string> text, int trouble) {
+std::shared_future<bool> Window::keep_version(const fs::path &path, std::shared_ptr<const std::string> text, int trouble) {
     if (!keeper) keeper = std::make_unique<Serial>();
     const bool prune = !std::exchange(history_pruned, true);
     auto reason = std::make_shared<int>(0);
-    keeper->post([root = history_folder(), path, text = std::move(text), limits = limits_of(settings), prune, reason, now = g_get_real_time() / 1000] {
+    auto made = std::make_shared<std::promise<bool>>();
+    std::shared_future<bool> kept = made->get_future().share();
+    keeper->post([made, root = history_folder(), path, text = std::move(text), limits = limits_of(settings), prune, reason, now = g_get_real_time() / 1000] {
         if (!history::add(root, path, *text, now, limits)) *reason = errno ? errno : EIO;
+        made->set_value(!*reason);
         if (prune) history::prune(root, now, limits);
     }, [this, path, reason, trouble] {
         if (closed) return;
@@ -71,6 +74,7 @@ void Window::keep_version(const fs::path &path, std::shared_ptr<const std::strin
             message(path.filename().string() + " is saved, but the local history cannot keep a copy: " + describe_errno(*reason) + ".");
         }
     });
+    return kept;
 }
 
 void Window::show_local_history() {

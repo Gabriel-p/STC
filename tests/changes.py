@@ -3,6 +3,7 @@
 Run with `python3 tests/changes.py [test ...]`.
 """
 
+import gzip
 import os
 import re
 import subprocess as sp
@@ -251,9 +252,51 @@ def history_full(v, home):
             app.wait(says, count=2)
             for folder in kept.iterdir():
                 folder.chmod(0o700)
+            # That one is only on the disk, so the next save keeps it first.
+            type_text(v, "e")
+            app.save()
+            app.wait("history kept notes.txt", count=2)
+            texts = [gzip.open(p).read() for p in kept.rglob("*.gz")]
+            assert b"abcdoriginal\n" in texts and b"abcdeoriginal\n" in texts, texts
     finally:
         kept.chmod(0o700)
     print("history_full: a version that is not kept is said")
+
+
+def history_limits(v, home):
+    """Old versions go by the days in the settings, and not for a save that is cancelled."""
+    configure(home, "\n[files]\nlocal_history_days=365\n")
+    f = home / "notes.txt"
+    folder = home / ".local/state/stc/history"
+    f.write_text("original\n")
+    from display import wait_window
+
+    def kept():
+        return sorted(gzip.open(p).read() for p in folder.rglob("*.gz"))
+
+    with start(v, home, [f], "notes.txt", fresh=True) as app:
+        app.wait("menus filled")
+        type_text(v, "x")
+        app.save()
+        app.wait("history kept notes.txt")
+        past = time.time() - 60 * 24 * 3600
+        for copy in folder.rglob("*.gz"):
+            os.utime(copy, (past, past))
+        type_text(v, "y")
+        sleep(0.2)
+        f.write_text("external\n")
+        v.key(CTRL, "s")
+        app.wait("dialog “notes.txt” changed on disk")
+        all_three = [b"external\n", b"original\n", b"xoriginal\n"]
+        assert kept() == all_three, kept()
+        wait_window(v, "STC")
+        sleep(0.3)
+        v.key("Escape")
+        app.wait("answer 0")
+        sleep(0.3)
+        assert f.read_text() == "external\n" and kept() == all_three, kept()
+        app.process.kill()
+    print("history_limits: nothing goes before its time or before the answer")
 
 
 def history_labels(v, home):
@@ -499,7 +542,6 @@ def history_old(v, home):
 
 def history_outside(v, home):
     """What another program wrote since the last save is kept too when a save replaces it."""
-    import gzip
     import shutil
 
     import display
@@ -592,7 +634,7 @@ def history_outside(v, home):
     print("history_outside: after Ctrl+S, Save As, Overwrite and a reload")
 
 
-TESTS = [as_opened, beyond_git, inline, reverting, blaming, history, history_old, history_outside, history_full, history_labels]
+TESTS = [as_opened, beyond_git, inline, reverting, blaming, history, history_old, history_outside, history_full, history_limits, history_labels]
 
 
 def run():

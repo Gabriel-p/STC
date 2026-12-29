@@ -77,6 +77,10 @@ constexpr int64_t kDay = 24ll * 3600 * 1000;
 
 }  // namespace
 
+namespace {
+bool put(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits, bool drop_old);
+}
+
 bool any(const fs::path &root, const fs::path &path) { return !entries(folder_of(root, path)).empty(); }
 
 std::vector<Version> list(const fs::path &root, const fs::path &path) {
@@ -86,6 +90,11 @@ std::vector<Version> list(const fs::path &root, const fs::path &path) {
 }
 
 bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits) {
+    return put(root, path, bytes, when_ms, limits, true);
+}
+
+namespace {
+bool put(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits, bool drop_old) {
     errno = EFBIG;
     if (bytes.size() > limits.file_bytes) return false;
     const fs::path folder = folder_of(root, path);
@@ -108,12 +117,14 @@ bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int
     // The one before was the file's text until now, however long ago it was saved.
     if (!have.empty()) ::utimensat(AT_FDCWD, have[0].file.c_str(), nullptr, 0);
     std::error_code ec;
-    for (size_t i = 0; i < have.size(); ++i)
+    for (size_t i = 0; drop_old && i < have.size(); ++i)
         if (i + 1 >= limits.versions || (i && when_ms - have[i].kept_ms > limits.days * kDay)) fs::remove(have[i].file, ec);
     return true;
 }
+}  // namespace
 
-bool keep_present(const fs::path &root, const fs::path &path, const Limits &limits) {
+bool keep_present(const fs::path &root, const fs::path &path) {
+    const Limits limits;
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
     if (ec) {
@@ -130,7 +141,7 @@ bool keep_present(const fs::path &root, const fs::path &path, const Limits &limi
     to_utf8(text);
     struct stat st {};
     if (::stat(path.c_str(), &st)) return true;
-    return add(root, path, text, int64_t(st.st_mtim.tv_sec) * 1000 + st.st_mtim.tv_nsec / 1000000, limits);
+    return put(root, path, text, int64_t(st.st_mtim.tv_sec) * 1000 + st.st_mtim.tv_nsec / 1000000, limits, false);
 }
 
 bool read(const Version &version, std::string &out) {

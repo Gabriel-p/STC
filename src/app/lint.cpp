@@ -15,7 +15,7 @@ constexpr int kLint = 3;  // As Diagnostic::server. Those of the servers are 0 a
 
 bool Window::lints(const Buffer *b) const {
     if (!b || !b->ready || !b->doc || b->reduced || b->results || b->repl || b->preview || force_plain) return false;
-    if (b->lang == Language::Json ? !settings.check_json || b->path.extension() == ".json5" : b->lang != Language::Yaml || !settings.check_yaml) return false;
+    if (b->lang == Language::Json ? !settings.check_json || !g_ascii_strcasecmp(b->path.extension().c_str(), ".json5") : b->lang != Language::Yaml || !settings.check_yaml) return false;
     if (b->workspace)
         for (const auto &s : b->workspace->servers)
             if (s && s->ready()) return false;

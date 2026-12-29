@@ -196,6 +196,24 @@ void test_stamp(const fs::path &dir) {
         CHECK(content_hash(other) != content_hash(words) && content_hash(std::string_view(words).substr(0, i)) != content_hash(words));
     }
     CHECK(!Stamp::of(dir / "missing").exists);
+    // Another text of the same size with the time put back is another version, and another mode is not.
+    Stamp was = Stamp::of(file);
+    was.content = content_hash("abc");
+    CHECK(Stamp::decode(was.encode()).exactly(was) && unchanged(file, Stamp::of(file), was));
+    struct stat st{};
+    CHECK(!::stat(file.c_str(), &st));
+    const struct timespec times[2] = {st.st_atim, st.st_mtim};
+    g_usleep(20000);
+    ::chmod(file.c_str(), 0600);
+    CHECK(Stamp::of(file).same(was) && !Stamp::of(file).exactly(was) && unchanged(file, Stamp::of(file), was));
+    std::ofstream(file, std::ios::in | std::ios::out) << "abd";
+    CHECK(!::utimensat(AT_FDCWD, file.c_str(), times, 0));
+    CHECK(Stamp::of(file).same(was) && !unchanged(file, Stamp::of(file), was));
+    ::chmod(file.c_str(), 0200);  // Not to be read any more: that is its mode, and not its text.
+    if (::access(file.c_str(), R_OK)) CHECK(unchanged(file, Stamp::of(file), was) && !holds(file, was));
+    ::chmod(file.c_str(), 0600);
+    was.content = 0;  // From an STC that did not read the bytes.
+    CHECK(unchanged(file, Stamp::of(file), was));
 }
 
 SaveJob save(const fs::path &target, const std::string &bytes, Stamp expected, bool overwrite = false,
@@ -261,6 +279,24 @@ void test_save(const fs::path &dir) {
     CHECK(read(file) == "elsewhere\n");
     CHECK(save(file, "three\n", ok.result, true).status == SaveJob::Ok);
     CHECK(read(file) == "three\n");
+
+    // Also with the same size and time.
+    stamp = Stamp::of(file);
+    stamp.content = content_hash("three\n");
+    CHECK(::stat(file.c_str(), &st) == 0);
+    const struct timespec times[2] = {st.st_atim, st.st_mtim};
+    g_usleep(20000);
+    std::ofstream(file, std::ios::in | std::ios::out) << "THREE\n";
+    CHECK(!::utimensat(AT_FDCWD, file.c_str(), times, 0) && Stamp::of(file).same(stamp));
+    CHECK(save(file, "four\n", stamp).status == SaveJob::Conflict && read(file) == "THREE\n");
+    CHECK(save(file, "three\n", stamp, true).status == SaveJob::Ok);
+    // A new mode is no other text.
+    stamp = Stamp::of(file);
+    stamp.content = content_hash("three\n");
+    g_usleep(20000);
+    ::chmod(file.c_str(), 0750);
+    CHECK(!Stamp::of(file).exactly(stamp) && save(file, "three\n", stamp).status == SaveJob::Ok);
+    ::chmod(file.c_str(), 0751);
 
     // A file that another program makes while a new one is saved stays.
     int first = 0;
@@ -994,6 +1030,17 @@ void test_history(const fs::path &dir) {
     limits.total_bytes = 1;
     history::prune(root, now, limits);
     CHECK(!history::any(root, "/else/where/a.py"));
+    // What is there before a save makes nothing go: only the version saved does.
+    const fs::path there = dir / "there.txt";
+    history::add(root, there, "first", now - 60 * day);
+    history::add(root, there, "second", now - 50 * day);
+    for (const auto &v : history::list(root, there)) made(v.file, g_get_real_time() / 1000 - 60 * day);
+    write(there, "third");
+    CHECK(history::keep_present(root, there) && history::list(root, there).size() == 3);
+    limits = {};
+    limits.days = 365;
+    CHECK(history::add(root, there, "fourth", g_get_real_time() / 1000, limits) && history::list(root, there).size() == 4);
+    CHECK(history::add(root, there, "fifth", g_get_real_time() / 1000) && history::list(root, there).size() == 4);
     history::add(root, file, "x", now);
     history::forget(root, file);
     CHECK(!history::any(root, file));
@@ -3345,6 +3392,21 @@ void test_lint() {
     CHECK(is(json("{} {}"), "{ ! Only one value can") && is(json("{\"a\": 1}\n{\"a\": 2}\n", Json::lines), "") && is(json("1 2\n3", Json::lines), "2 ! Each line holds on"));
     CHECK(is(json("// a\n[1, /* b */ 2,]"), "// a ! JSON has no commen; /* b */ ! JSON has no commen; , ! JSON has no comma ") && is(json("// a\n[1, /* b */ 2,]", Json::comments), ""));
     CHECK(lint::json(std::string(300000, '['), Json::strict).size() == lint::most_problems);
+    // The limit holds within one text, and over many lines or brackets.
+    std::string many = "[\"", closed = "[", rows;
+    for (int i = 0; i < 355; ++i) {
+        many += "\\q";
+        closed += "{";
+        rows += "{\n";
+    }
+    CHECK(lint::json(many + "\"]", Json::strict).size() == lint::most_problems && lint::json(closed + "]", Json::strict).size() == lint::most_problems);
+    CHECK(lint::json(rows, Json::lines).size() == lint::most_problems);
+    // A record ends with its line.
+    CHECK(is(json("{\"x\":\n42}\n{\"y\": 1}\r\n", Json::lines), "{ ! This { is never cl; } ! Nothing is open th"));
+    // The same key, however it is written.
+    CHECK(is(json("{\"a\": 1, \"\\u0061\": 2}"), "\"\\u0061\" ? This key is in the") && is(json("{\"\\ud83d\\ude00\": 1, \"\xf0\x9f\x98\x80\": 2}"), "\"\xf0\x9f\x98\x80\" ? This key is in the"));
+    CHECK(is(json("{\"\\u00e1\\/\": 1, \"\xc3\xa1/\": 2}"), "\"\xc3\xa1/\" ? This key is in the") && is(json("{\"\\n\": 1, \"n\": 2, \"\\\\n\": 3}"), ""));
+    CHECK(lint::json_kind("/a/CAPS.JSONC") == Json::comments && lint::json_kind("B.JSONL") == Json::lines);
     CHECK(lint::json_kind("/a/tsconfig.json") == Json::comments && lint::json_kind("/a/.vscode/settings.json") == Json::comments);
     CHECK(lint::json_kind("/a/b.json") == Json::strict && lint::json_kind("b.jsonl") == Json::lines && lint::json_kind("x.sublime-keymap") == Json::comments);
 
@@ -3352,6 +3414,9 @@ void test_lint() {
                              "a: \"\xc3\xb1\"\n", "[a, b, {c: d}]\n"}) CHECK(is(yaml(good), std::string_view(good).find('\t') == std::string_view::npos ? "" : "\tb ! YAML is indented w"));
     CHECK(is(yaml("a: 1\n b: 2\n"), ": 2 ! A colon is not exp") && is(yaml("\xc3\xb1: 1\n\tb: 2\n"), "\tb: 2 ! YAML is indented w"));
     CHECK(is(yaml("a: 1\nb: 2\na: 3\n"), "a ? This key is in the") && is(yaml("- a: 1\n- a: 2\n"), ""));
+    // A number is not the text with its digits.
+    CHECK(is(yaml("1: a\n\"1\": b\n"), "") && is(yaml("yes: a\n'yes': b\n"), "") && is(yaml("!!str 1: a\n1: b\n"), ""));
+    CHECK(is(yaml("a: 1\n\"a\": 2\n"), "\"a\" ? This key is in the") && is(yaml("1: a\n1: b\n"), "1 ? This key is in the") && is(yaml("\"1\": a\n!!str 1: b\n").substr(0, 7), "!!str 1"));
     CHECK(is(yaml("a: \"open\nb: 2\n"), "\"open ! The closing quote ") && is(yaml("a: [1, 2\nb: 3\n").substr(0, 5), ": 3 !"));
     CHECK(is(yaml("a: *no\n"), "*no ! Nothing above is c") && is(yaml("a: @x\n"), "@x ! Text that starts w"));
     CHECK(is(yaml("a:\n  - b\n c: 1\n").substr(0, 5), "c: 1 ") && is(yaml("a: 1\nb\nc: 2\n").substr(0, 2), "c:"));

@@ -1,6 +1,7 @@
 // Hard Wrap: breaking lines at the ruler, those selected when it is turned on
 // for a tab and then the one being typed.
 #include "app/window.hpp"
+#include "editor/highlight.hpp"
 #include "tools/hardwrap.hpp"
 
 #include <SciLexer.h>
@@ -42,6 +43,22 @@ bool only_code(const Editor &e, sptr_t line, const std::string &text) {
     return style != SCE_P_TRIPLE && style != SCE_P_TRIPLEDOUBLE && style != SCE_P_FTRIPLE && style != SCE_P_FTRIPLEDOUBLE;
 }
 
+// Leaves out the breaks in what only looks like a comment or a docstring: a text
+// in quotes or of several lines can have lines that begin like one. The colours
+// know. Without them the breaks stay as they are.
+void only_prose(Editor &e, Language lang, std::vector<hardwrap::Break> &found) {
+    if (found.empty() || (lang != Language::Python && lang != Language::Yaml && !is_web(lang)) || !e.send(SCI_GETLEXER)) return;
+    const sptr_t end = e.send(SCI_GETLINEENDPOSITION, e.line_of(static_cast<sptr_t>(found.back().to)));
+    if (e.send(SCI_GETENDSTYLED) < end) e.send(SCI_COLOURISE, e.send(SCI_GETENDSTYLED), end);
+    std::erase_if(found, [&](const hardwrap::Break &b) {
+        const int style = static_cast<int>(e.send(SCI_GETSTYLEINDEXAT, static_cast<sptr_t>(b.from)));
+        const TextKind kind = stc::kind_of(lang, style);
+        if (kind == TextKind::comment) return false;
+        const size_t sign = b.prefix.find_first_not_of(" \t");
+        return lang != Language::Python || kind != TextKind::string || (sign != std::string::npos && b.prefix[sign] == '#');
+    });
+}
+
 // Breaks the lines from the first to the last of each pair, which are in order
 // and apart. Gives the blanks that were at each break and the length of what
 // begins the new line. Blanks before a caret in `typed` stay, as what comes
@@ -55,6 +72,7 @@ std::vector<Buffer::Rest> break_lines(Editor &e, Language lang, int limit, const
     const sptr_t below = std::min(lines.back().second + 1, e.send(SCI_GETLINECOUNT) - 1);
     auto found = hardwrap::breaks(e.text_head(e.send(SCI_GETLINEENDPOSITION, below)), ranges, kind_of(lang), limit,
                                         static_cast<int>(e.send(SCI_GETTABWIDTH)));
+    only_prose(e, lang, found);
     std::vector<Buffer::Rest> out;
     if (found.empty()) return out;
     for (auto &b : found)

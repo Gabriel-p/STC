@@ -2,6 +2,19 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.13-alpha · 29 December 2026
+
+- Fixed: after a restart, "Save All", F5 and Ctrl+B left out unsaved changes in tabs that had not been shown yet, so Python and LaTeX could use the old text without a word. They load those tabs first now, and ask if the file has changed too.
+- Fixed: F9 after a restart did not run the code until the tab of the prompt was shown, such as when you closed the file. Python starts at once now. This came with 0.9.12.
+- Fixed: a change by another program was not seen, and could be overwritten, if the text had the same size and the program put the file's time back.
+- Fixed: Hard Wrap could break lines inside a text in quotes that begin like a comment: in f-strings of Python 3.12, in JavaScript between backquotes, and in the text blocks of YAML. Since 0.9.12 also in what you paste. Only comments and docstrings are broken now.
+- Fixed: a save could delete old versions from the local history after 30 days though `local_history_days` was higher, even if you cancelled it. This came with 0.9.11.
+- Fixed: after the local history could not keep a version, the next save did not keep it either. This came with 0.9.11.
+- Fixed: "Save All" while "Replace" in Find in Files was still changing files saved only those changed so far. The others are saved now once they are done.
+- Python tabs also keep, for the next start, a command that was sent just before you quit, the input you had not sent yet, and the end of a very long line. This was missing in 0.9.12.
+- Fixed: after Save As with another ending, F8 still listed the problems of the old kind of file. Language servers were told that the new file was closed, and not the old one.
+- JSON and YAML: each line of a `.jsonl` file is checked by itself, the same key written with `\u0061` and `a` is noticed, endings in capitals work, and the YAML keys `1` and `"1"` are no longer taken for the same. One text with many errors no longer goes past the limit of 200.
+
 ## 0.9.12-alpha · 29 December 2026
 
 - JSON, YAML, JavaScript, TypeScript, HTML and CSS are highlighted, with the scripts and style sheets inside HTML pages. Their blocks fold, Ctrl+/ comments their lines, and a new line after an opening bracket, or after a key of YAML, goes further in. In React files (JSX) the parts that look like HTML have few colours.

@@ -656,7 +656,7 @@ void Window::replace_in_files() {
         message("Wait for the search to finish, or stop it.");
         return;
     }
-    if (replace_some) return message("Wait until the files of the last replacement are open.");
+    if (replacing) return message("Wait until the files of the last replacement are open.");
     const std::string replacement = gtk_entry_get_text(GTK_ENTRY(search_replace));
     const bool current = search_done && search_options.replace && search_options.replacement == replacement
         && search_options.pattern == gtk_entry_get_text(GTK_ENTRY(search_entry))
@@ -718,16 +718,29 @@ void Window::replace_in_files() {
     };
     // Reports once the last file lets go of it, loaded or not.
     std::shared_ptr<Progress> progress(new Progress, [this, wanted = search_found.size()](Progress *p) {
+        replacing = save_replaced = false;
         if (!closed) {
             std::string text = "Replaced " + plural(p->done, "match") + " in " + plural(p->files, "file");
             if (p->skipped) text += " · " + grouped(p->skipped) + " skipped because the text changed";
             if (p->files < wanted) text += " · " + plural(wanted - p->files, "file") + " could not be opened";
-            message(text + ". Review and save the changed files.");
+            const bool saves = !replaced.empty();
+            message(text + (saves ? ". Saving…" : ". Review and save the changed files."));
+            if (saves && !save_replaced_idle)  // Later, as a file may still be on its way in here.
+                save_replaced_idle = g_idle_add([](gpointer data) -> gboolean {
+                    auto *w = static_cast<Window *>(data);
+                    w->save_replaced_idle = 0;
+                    w->when_read(nullptr, [w, of = std::exchange(w->replaced, {})] {  // After a dialog.
+                        for (const auto &weak : of)
+                            if (const BufferPtr b = weak.lock(); w->is_open(b) && b->dirty) w->save(b);
+                    });
+                    return G_SOURCE_REMOVE;
+                }, this);
             if (trace) std::fprintf(stderr, "replaced %d skipped=%d\n", p->done, p->skipped);
         }
         delete p;
     });
     if (search_found.size() > 100) message("Opening " + plural(search_found.size(), "file") + "…");
+    replacing = true;
     // Some files at a time, so that keys and drawing go on meanwhile.
     replace_some = [this, found = std::make_shared<std::vector<SearchFile>>(std::move(search_found)), progress, options = search_options,
                     root = project_root, pane = this->current().index, next = size_t(0)]() mutable {
@@ -775,7 +788,7 @@ void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, cons
     // In a text that changed since the search the same letters may no longer
     // match, or become something else: a pattern may ask for what is around
     // them. So it is searched again, and only what is found again goes on.
-    const bool same = file.buffer ? b->serial == file.serial && b->revision == file.revision : !b->dirty && b->disk.same(file.stamp);
+    const bool same = file.buffer ? b->serial == file.serial && b->revision == file.revision : !b->dirty && b->disk.exactly(file.stamp);
     std::set<std::tuple<uint32_t, uint32_t, std::string, std::string>> still;  // Line, column, text and replacement.
     if (!same) {
         std::optional<SearchFile> now;
@@ -818,6 +831,7 @@ void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, cons
     });
     done += changed;
     if (changed) {
+        if (save_replaced) replaced.push_back(b);
         b->need_base = true;
         set_dirty(b.get(), true);
         schedule_flush();

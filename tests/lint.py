@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from editor import CTRL, desktop, sleep, wait_for  # noqa: E402
 from brackets import KEYS, SHIFT  # noqa: E402
 from servers import MORE, command, go, last, section, typed  # noqa: E402
-from workflow import configure, start  # noqa: E402
+from workflow import configure, start, type_text  # noqa: E402
 
 MORE |= KEYS | {"*": (SHIFT, "asterisk")}  # typed() knows the brackets and quotes too.
 
@@ -120,6 +120,48 @@ def taken_over(v, home):
     print("taken_over: with a language server only its problems are shown")
 
 
+def renamed(v, home):
+    """After Save As with another ending no problem of before is left, and a server hears that the old file is closed."""
+    from projects import focus
+
+    log = home / "lsp.log"
+    v.env.update(FAKE_LSP_LOG=str(log))
+    configure(home, section("fake", ".demo"))
+
+    def save_as(path):
+        v.key(CTRL, SHIFT, "s")
+        focus(v, "Save As")
+        sleep(0.5)
+        v.key(CTRL, "a")
+        type_text(v, str(path))
+        sleep(0.4)
+        v.key("Return")
+
+    old = home / "old.json"
+    old.write_text('{"a":1,}\n')
+    with start(v, home, [old], "old.json", fresh=True) as app:
+        app.wait("lint old.json count=1")
+        app.wait("problems at the bottom ✕ 1  ⚠ 0")
+        save_as(home / "new.txt")
+        app.wait("message Saved")
+        focus(v, "new.txt")
+        sleep(0.5)
+        v.key("F8")
+        app.wait("message No diagnostics for this file.")
+        app.process.kill()
+    one = home / "one.demo"
+    one.write_text("TODO now\n")
+    with start(v, home, [one], "one.demo", name="server", fresh=True) as app:
+        app.wait("diagnostics one.demo server=0 count=1", 10)
+        save_as(home / "two.demo")
+        app.wait("diagnostics two.demo server=0 count=1", 10)
+        said = re.findall(r"textDocument/(did(?:Open|Close)) .*?/(\w+)\.demo", log.read_text())
+        assert said == [("didOpen", "one"), ("didClose", "one"), ("didOpen", "two")], said
+        app.process.kill()
+    del v.env["FAKE_LSP_LOG"]
+    print("renamed: the problems of the old file are gone, also for its server")
+
+
 def blocks(v, home):
     configure(home)
     files = {
@@ -150,7 +192,7 @@ def blocks(v, home):
     print("blocks: JSON, YAML, JavaScript, CSS and HTML fold, and a line of each can be commented")
 
 
-TESTS = [problems, unchecked, taken_over, blocks]
+TESTS = [problems, unchecked, taken_over, renamed, blocks]
 
 
 def run():

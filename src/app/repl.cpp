@@ -75,6 +75,14 @@ void Window::python_run(bool interactive) {
 
 // The disk is looked at once more after the saves, as they can take a while.
 void Window::save_before_run(const BufferPtr &b, std::function<void()> then) {
+    std::vector<BufferPtr> unread;  // Unsaved since the last session, and not shown yet.
+    for (auto &other : buffers)
+        if (other->dirty && !other->ready && !other->path.empty()) unread.push_back(other);
+    if (!unread.empty())
+        return when_recovered(unread, [this, then, weak = std::weak_ptr<Buffer>(b)](const std::string &failed) {
+            if (!failed.empty()) return message("Run cancelled: the text of " + failed + " could not be recovered.");
+            save_before_run(weak.lock(), then);
+        });
     std::vector<BufferPtr> changed;
     for (auto &other : buffers)
         if (other->dirty && other->ready && !other->path.empty() && !other->preview) changed.push_back(other);
@@ -165,8 +173,13 @@ void Window::start_repl(const BufferPtr &b, const fs::path &file, const fs::path
         message(env.problem);
         repl_write(b.get(), "[" + env.problem + "]\n");
     }
+    const auto drop_cells = [&] {
+        if (!r.cells.empty()) message("Not run: Python could not be started.");
+        r.cells.clear();
+    };
     if (env.python.empty()) {
         r.ended = true;
+        drop_cells();
         repl_write(b.get(), "No Python interpreter found. “Python: Select Interpreter” sets one for a project.\n");
         return;
     }
@@ -196,6 +209,7 @@ void Window::start_repl(const BufferPtr &b, const fs::path &file, const fs::path
     std::string error;
     if (!r.process.start(options, error, true)) {
         r.ended = true;
+        drop_cells();
         repl_write(raw, "Could not start Python: " + error + "\n");
         return;
     }
@@ -206,6 +220,16 @@ void Window::start_repl(const BufferPtr &b, const fs::path &file, const fs::path
 }
 
 // ── Output ──────────────────────────────────────────────────────────────
+
+// Where the last bytes before `end` start: with a line, but not at the cost of
+// most of a long one.
+sptr_t tail_start(const Editor &e, sptr_t end, sptr_t most) {
+    sptr_t from = end - most;
+    const sptr_t line = e.send(SCI_POSITIONFROMLINE, e.line_of(from) + 1);
+    if (line >= from && line <= end && line - from <= (64 << 10)) return line;
+    while (from < end && (e.send(SCI_GETCHARAT, from) & 0xc0) == 0x80) ++from;  // Whole letters.
+    return from;
+}
 
 void Window::repl_write(Buffer *b, const std::string &text) {
     ReplText::Edit edit;
@@ -243,8 +267,7 @@ void Window::repl_output(Buffer *b, const ReplText::Edit &edit) {
         e.send(SCI_INSERTTEXT, from, edit.text);
         r.output_end = from + static_cast<sptr_t>(edit.text.size());
         if (r.output_end > kMostOutput) {
-            const sptr_t cut = e.send(SCI_POSITIONFROMLINE, e.line_of(r.output_end - kKeptOutput) + 1);
-            const sptr_t gone = cut > 0 && cut <= r.output_end ? cut : r.output_end - kKeptOutput;
+            const sptr_t gone = tail_start(e, r.output_end, kKeptOutput);
             // The colours move with the text. Without this, Scintilla would
             // highlight all that is left again.
             const sptr_t styled = e.send(SCI_GETENDSTYLED);
@@ -331,6 +354,7 @@ void Window::repl_ended(Buffer *b) {
     Repl &r = *b->repl;
     repl_output(b, r.text.feed({}, true));
     r.ended = true;
+    r.cells.clear();
     repl_write(b, r.killed ? "\n***Python stopped***\n" : "\n***Python ended***\n");
     if (trace) std::fprintf(stderr, "repl ended killed=%d row=%ld\n", int(r.killed),
                             long(current().view->edit.send(SCI_TEXTHEIGHT, 0)));
@@ -394,6 +418,7 @@ void Window::repl_enter() {
     e.send(SCI_GOTOPOS, r.output_end);
     repl_guard(b);
     r.process.write(input + "\n");
+    repl_changed(b);
     if (trace) std::fprintf(stderr, "repl sent bytes=%zu\n", input.size() + 1);
 }
 

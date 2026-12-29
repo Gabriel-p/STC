@@ -73,6 +73,7 @@ void Window::run_cell(bool advance) {
     const int back = g.index;
     BufferPtr repl = cell_repl(b->path, back);
     if (!repl) return;
+    if (!repl->repl->kept.empty()) fill_repl(repl);  // From the last session, and not shown yet: this starts its Python.
     if (!group_showing(repl.get()))  // Behind another tab.
         for (Group *other : shown_groups())
             for (size_t i = 0; i < other->tabs.size(); ++i)

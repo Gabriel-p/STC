@@ -18,10 +18,12 @@ struct Stamp {
     uint64_t dev = 0, ino = 0, size = 0;
     int64_t mtime_ns = 0;
     uint64_t content = 0;  // content_hash of its bytes, or 0 if they were not read.
+    int64_t ctime_ns = 0;  // Of its last change of any kind, or 0 if that is not known.
 
     static Stamp of(const fs::path &path);
     static Stamp of(const struct stat &st);
-    bool same(const Stamp &other) const;
+    bool same(const Stamp &other) const;     // Without the change time, which a new mode or name moves too.
+    bool exactly(const Stamp &other) const;  // With it.
     std::string encode() const;
     static Stamp decode(std::string_view text);
 };
@@ -32,6 +34,11 @@ bool same_file(const fs::path &a, const fs::path &b);
 
 // Whether that file is this version, with the same bytes.
 bool holds(const fs::path &path, const Stamp &version);
+// Whether that file, whose stamp is `now`, still is this version. A program can
+// write a file and put its time back, but not the change time. If that is another
+// one the bytes tell, so this can take a while. A file that may not be read any
+// more has a new mode, which explains the change time.
+bool unchanged(const fs::path &path, const Stamp &now, const Stamp &version);
 
 uint64_t content_hash(std::string_view data);  // Fast, and never 0.
 uint64_t fnv1a(std::string_view data, uint64_t hash = 1469598103934665603ull);

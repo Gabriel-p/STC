@@ -677,6 +677,87 @@ def kept(v, home):
     print("kept: runs with their text, a prompt with a new Python, and none that was closed, also in projects")
 
 
+def unsent(v, home):
+    """A command that was sent, one that was not, and the end of a very long line are there after a restart."""
+    settings(home)
+    path = home / "long.py"
+    path.write_text("print('x' * (2**21 + 500) + 'ENDMARKER')\n")
+    texts = home / ".local/state/stc/python"
+
+    def quit_stc(app):
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+
+    def prompt_back(text, end):
+        return "This is a new Python" in text and text.endswith(end)
+
+    with start(v, home, [path], "long.py", fresh=True) as app:
+        v.key(CTRL, "F4")
+        started(app)
+        shows(v, lambda t: t.endswith(PROMPT))
+        type_text(v, "a = 11\n")
+        shows(v, lambda t: t.endswith("a = 11\n" + PROMPT))
+        app.wait("repl kept")
+        type_text(v, '__import__("time").sleep(15)\n')
+        sleep(0.3)
+        quit_stc(app)
+    with start(v, home, [], "Python >>", name="sent") as app:
+        started(app)
+        text = shows(v, lambda t: prompt_back(t, PROMPT))
+        assert 'sleep(15)\n' in text, text
+        type_text(v, "b = 222")
+        quit_stc(app)
+    with start(v, home, [], "Python >>", name="draft") as app:
+        started(app)
+        text = shows(v, lambda t: prompt_back(t, PROMPT + "b = 222"))
+        assert "STC input" not in text and text.count("b = 222") == 1, text
+        type_text(v, "\nb\n")
+        shows(v, lambda t: t.endswith("222\n" + PROMPT))
+        v.key(CTRL, "w")
+        sleep(0.3)
+        quit_stc(app)
+    with start(v, home, [path], "long.py", name="long", fresh=True) as app:
+        v.key("F5")
+        app.wait("repl ended", timeout=60)
+        quit_stc(app)
+    (text,) = [f.read_text() for f in texts.glob("*.txt")]
+    assert len(text) > 2**21 - 1000 and text.startswith("***The start of this output was not kept***\nxxx"), (len(text), text[:80])
+    assert text.endswith("xENDMARKER\n\n***Python ended***\n"), text[-80:]
+    print("unsent: kept as it was, and not run")
+
+
+def queued_prompt(v, home):
+    """F9 starts the Python of a prompt from the last session at once, though its tab is behind the file's."""
+    settings(home, open_repl_in_group="false")
+    out, f = home / "out", home / "steps.py"
+    f.write_text(f"open({str(out)!r}, 'a').write('A')\nopen({str(out)!r}, 'a').write('B')\n")
+
+    def wrote(text):
+        wait_for(lambda: out.exists() and out.read_text() == text, lambda: out.exists() and out.read_text(), 15)
+
+    with start(v, home, [f], "steps.py", fresh=True) as app:
+        v.key(CTRL, "F4")
+        started(app)
+        shows(v, lambda t: t.endswith(PROMPT))
+        v.key(ALT, "1")
+        display.wait_window(v, "steps.py")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, [], "steps.py", name="back") as app:
+        sleep(0.5)
+        assert "repl started" not in app.text() and not out.exists()
+        v.key(CTRL, "Home")
+        v.key("F9")
+        wrote("A")
+        v.key("F9")
+        wrote("AB")
+        v.key(CTRL, "w")
+        display.wait_window(v, "Python >>")
+        sleep(1)
+        assert out.read_text() == "AB" and app.text().count("repl started") == 1
+    print("queued_prompt: each statement ran at its key")
+
+
 def cells(v, home):
     """F9 sends the selection, the "# %%" cell or the statement to a prompt that keeps its variables."""
     settings(home)
@@ -733,7 +814,7 @@ def cells(v, home):
         assert f.read_text().endswith("c = b / 0\n")
 
 
-TESTS = [run_file, changed_outside, run_what_was_asked, prompt, discovery, panes, options, output, follows, kept, cells]
+TESTS = [run_file, changed_outside, run_what_was_asked, prompt, discovery, panes, options, output, follows, kept, unsent, queued_prompt, cells]
 
 
 def run():

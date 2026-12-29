@@ -8,6 +8,7 @@ for, a save and a copy there is none for, the mark in the bottom bar, and files
 that only look like STC's temporary ones.
 """
 
+import gzip
 import os
 import re
 import resource
@@ -20,6 +21,9 @@ from project import command
 from projects import focus
 from python import FAKE, dirty, python_settings, titles
 from workflow import ALT, SHIFT, configure, journals, start, type_text
+
+import display
+from display import wait_window
 
 
 def same(app, v, path, clean):
@@ -1464,6 +1468,122 @@ def through_links(v, home):
     print("through_links: both ways, with changes and without")
 
 
+def recovered_tabs(v, home):
+    """Changes that came back with the session count for Save All and F5, also in tabs that were not shown yet."""
+    configure(home)
+    files = [home / f"{name}.txt" for name in "abcd"]
+    for path in files:
+        path.write_text(path.name + "\n")
+    with start(v, home, files, "d.txt", fresh=True) as app:
+        app.wait("menus filled")
+        for n in "1234":
+            v.key(ALT, n)
+            focus(v, files[int(n) - 1].name)
+            type_text(v, "x")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    files[1].write_text("other\n")
+    with start(v, home, [], "d.txt") as app:
+        app.wait("menus filled")
+        sleep(0.3)
+        assert "recovered a.txt" not in app.text()
+        command(v, "save all")
+        app.wait("dialog “b.txt” changed on disk", 10)
+        assert files[1].read_text() == "other\n"
+        wait_window(v, "STC")
+        sleep(0.3)
+        v.key(ALT, "o")
+        wait_for(lambda: [p.read_text() for p in files] == [f"x{p.name}\n" for p in files], lambda: [p.read_text() for p in files], 10)
+        app.process.kill()
+
+    values, main, result = home / "values.py", home / "main.py", home / "result.txt"
+    values.write_text("value = 1\n")
+    main.write_text("from pathlib import Path\n\nimport values\n\nPath(__file__).with_name('result.txt').write_text(str(values.value))\n")
+    with start(v, home, [values, main], "main.py", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(ALT, "1")
+        focus(v, "values.py")
+        v.key("End")
+        type_text(v, "2")
+        v.key(ALT, "2")
+        focus(v, "main.py")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    assert values.read_text() == "value = 1\n"
+    with start(v, home, [], "main.py") as app:
+        app.wait("menus filled")
+        v.key("F5")
+        wait_for(lambda: result.exists() and result.read_text(), lambda: app.text()[-2000:], 15)
+        assert result.read_text() == "12" and values.read_text() == "value = 12\n", (result.read_text(), values.read_text())
+        app.process.kill()
+    print("recovered_tabs: saved by Save All, after a question where the disk has another text, and before F5")
+
+
+def same_time(v, home):
+    """Another program's text of the same size counts also if that program put the file's time back."""
+    configure(home)
+    path = home / "notes.txt"
+    history = home / ".local/state/stc/history"
+
+    def rewrite(file, text):
+        was = file.stat()
+        with file.open("r+") as f:
+            f.write(text)
+        os.utime(file, ns=(was.st_atime_ns, was.st_mtime_ns))
+        now = file.stat()
+        assert (was.st_ino, was.st_size, was.st_mtime_ns) == (now.st_ino, now.st_size, now.st_mtime_ns)
+
+    def away():
+        display.focus(v.d, v.root, 1, 0)
+        display.sync(v.d, 0)
+        sleep(0.3)
+
+    for leaves in (True, False):
+        path.write_text("OLD\n")
+        with start(v, home, [path], "notes.txt", fresh=True) as app:
+            app.wait("menus filled")
+            type_text(v, "x")
+            app.save()
+            app.wait("history kept notes.txt")
+            type_text(v, "y")
+            sleep(0.3)
+            rewrite(path, "xNEW\n")
+            if leaves:
+                away()
+                wait_window(v, "notes.txt")
+                app.wait("message notes.txt changed on disk")
+            v.key(CTRL, "s")
+            app.wait("dialog “notes.txt” changed on disk")
+            assert path.read_text() == "xNEW\n"
+            wait_window(v, "STC")
+            sleep(0.3)
+            v.key(ALT, "o")
+            app.wait("history kept notes.txt", count=2)
+            assert path.read_text() == "xyOLD\n"
+            kept = sorted(gzip.open(p).read() for p in history.rglob("*.gz"))
+            assert kept == [b"OLD\n", b"xNEW\n", b"xOLD\n", b"xyOLD\n"], kept
+            app.process.kill()
+
+    script, result = home / "script.py", home / "result.txt"
+    text = "from pathlib import Path\n\nPath(__file__).with_name('result.txt').write_text('%s')\n"
+    script.write_text(text % "FIRST")
+    with start(v, home, [script], "script.py", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.3)
+        script.chmod(0o600)  # The same text.
+        away()
+        wait_window(v, "script.py")
+        app.wait("verified script.py same=1")
+        assert "Reloaded" not in app.text()
+        rewrite(script, text % "OTHER")
+        v.key("F5")
+        wait_for(lambda: result.exists() and result.read_text(), lambda: app.text()[-2000:], 15)
+        said = app.text()
+        assert result.read_text() == "OTHER" and said.index("message Reloaded script.py") < said.index("repl opened"), said[-2000:]
+        app.process.kill()
+    print("same_time: told and kept before a save, and read again before F5; a new mode is no change")
+
+
 def lookalikes(v, home):
     configure(home)
     path = home / "draft.txt"
@@ -1482,7 +1602,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, one_text, replaced_while_saved, through_links, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, one_text, replaced_while_saved, through_links, recovered_tabs, same_time, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

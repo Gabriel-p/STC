@@ -563,6 +563,37 @@ def build_what_was_asked(v, home):
     print("build_what_was_asked: after a change of tab, closed, changed, and with a new name")
 
 
+def built_after_restart(v, home):
+    """Ctrl+B saves a chapter whose changes came back with the session, though its tab was not shown yet."""
+    from projects import focus
+
+    proj = home / "back"
+    proj.mkdir()
+    main, chapter = proj / "main.tex", proj / "chapter.tex"
+    latex_settings(home, "view_after_build=false\nbuild_panel=never\n")
+    main.write_text("\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\end{document}\n")
+    chapter.write_text("fore\n")
+    with start(v, home, [chapter, main], "main.tex", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(ALT, "1")
+        focus(v, "chapter.tex")
+        type_tex(v, "be")
+        v.key(ALT, "2")
+        focus(v, "main.tex")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    assert chapter.read_text() == "fore\n"
+    with start(v, home, [], "main.tex") as app:
+        app.wait("menus filled")
+        sleep(0.5)
+        v.key(CTRL, "b")
+        app.wait("latex build done", 60)
+        assert chapter.read_text() == "before\n", app.text()[-2000:]
+        assert "before" in sp.run(["pdftotext", proj / "main.pdf", "-"], capture_output=True, text=True, check=True).stdout
+        app.process.kill()
+    print("built_after_restart: with the text that was not saved")
+
+
 def queued_build(v, home):
     """Ctrl+B during a build saves then; the rerun builds that text, not later typing."""
     proj = home / "queued"
@@ -606,7 +637,7 @@ def run():
             failed_bibliography,
             problems_without_panel,
             snippets_and_navigation,
-            built_from_disk, build_what_was_asked, queued_build,
+            built_from_disk, build_what_was_asked, built_after_restart, queued_build,
         ]
         only = sys.argv[1:]
         for test in tests:

@@ -531,6 +531,16 @@ void Window::latex_build() {
 
 void Window::latex_request_build(LatexRoot &r) {
     last_latex_root = &r;
+    const auto files = latex_participants(r, nullptr, nullptr);
+    const auto takes_part = [&](const BufferPtr &b) { return std::find(files.begin(), files.end(), b->path) != files.end(); };
+    std::vector<BufferPtr> unread;  // Unsaved since the last session, and not shown yet.
+    for (auto &b : buffers)
+        if (b->dirty && !b->ready && takes_part(b)) unread.push_back(b);
+    if (!unread.empty())  // Their texts may name more files.
+        return when_recovered(unread, [this, root = &r](const std::string &failed) {
+            if (!failed.empty()) return message("Not building: the text of " + failed + " could not be recovered.");
+            latex_request_build(*root);
+        });
     const bool running = r.process && r.process->running();
     if (running || r.saving) {
         if (!r.again) message("A build of " + r.main.filename().string() + " is running; it will run again when it ends.");
@@ -539,10 +549,9 @@ void Window::latex_request_build(LatexRoot &r) {
     }
     // Save the files that take part now, so a build that runs later uses the
     // text as it was when it was asked for, not text typed since.
-    const auto files = latex_participants(r, nullptr, nullptr);
     std::vector<BufferPtr> to_save;
     for (auto &b : buffers)
-        if (b->dirty && b->ready && !b->preview && std::find(files.begin(), files.end(), b->path) != files.end())
+        if (b->dirty && b->ready && !b->preview && takes_part(b))
             to_save.push_back(b);
     if (to_save.empty()) {
         if (!running && !r.saving) latex_start(r);

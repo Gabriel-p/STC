@@ -31,8 +31,9 @@ struct Version {
 bool add(const fs::path &root, const fs::path &path, std::string_view bytes, int64_t when_ms, const Limits &limits = {});
 // What is on the disk before a save, unless it is the newest version: the text
 // from before the first save, or what another program wrote since the last one.
-// False with errno if there is such a text and it cannot be read or kept.
-bool keep_present(const fs::path &root, const fs::path &path, const Limits &limits = {});
+// False with errno if there is such a text and it cannot be read or kept. No old
+// version goes for it, as the save may not come about: the next add() sees to that.
+bool keep_present(const fs::path &root, const fs::path &path);
 bool any(const fs::path &root, const fs::path &path);
 std::vector<Version> list(const fs::path &root, const fs::path &path);  // The newest first.
 bool read(const Version &version, std::string &out);

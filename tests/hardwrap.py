@@ -181,6 +181,26 @@ def pasted(v, home):
     print("pasted: broken at the ruler in a tab without a file, at two carets, and undone at once")
 
 
+def pasted_code(v, home):
+    """Lines of a text in quotes, or of several lines, that begin like a comment stay as they are. Comments are broken."""
+    configure(home, "ruler=20\n\n[Python]\nformat_on_save=false\n")
+    long, short = "alpha bravo charlie delta echo", "alpha bravo charlie delta"
+    for name, sign, text in (("a.py", "#", f'text = f"{{d["# {long} golf"]}}"\n'), ("a.js", "//", f"const a = `\n// {long}\n`;\n"),
+                             ("a.yaml", "#", f"value: |\n  # {long}\nb: 1\n")):
+        path = home / name
+        path.write_text("")
+        with start(v, home, [path], name, fresh=True, name=name.replace(".", "")) as app:
+            toggle(v, app, "Hard wrap on at column 20\n")
+            put(v, f"{text}{sign} {short}\n".encode())
+            v.key(CTRL, "v")
+            app.wait("hard wrap pasted more=1")
+            app.save()
+            want = f"{text}{sign} alpha bravo\n{sign} charlie delta\n"
+            assert path.read_text() == want, path.read_text()
+            app.process.kill()
+    print("pasted_code: only comments are broken, in Python, JavaScript and YAML")
+
+
 def python(v, home):
     """Comments and docstrings, with the completions of code left alone."""
     (home / ".config/stc").mkdir(parents=True, exist_ok=True)
@@ -240,7 +260,7 @@ def large(v, home):
     print(f"large: {len(lines)} lines in {took:.2f} s with the palette")
 
 
-TESTS = [typing, selection, pasted, python, refused, large]
+TESTS = [typing, selection, pasted, pasted_code, python, refused, large]
 
 
 def run():
