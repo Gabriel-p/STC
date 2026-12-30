@@ -44,6 +44,10 @@ struct FileFacts {
 
 FileFacts scan(std::string_view text);
 
+// The packages and classes that it loads, as "name.sty" and "name.cls". Most are
+// not files of the project.
+std::vector<std::string> loaded_packages(std::string_view text);
+
 // Removes a comment from a line: from the first unescaped %.
 std::string_view strip_comment(std::string_view line);
 

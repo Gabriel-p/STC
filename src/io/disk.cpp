@@ -240,7 +240,11 @@ Held look(const fs::path &path, const Stamp &version) {
 bool holds(const fs::path &path, const Stamp &version) { return look(path, version) == Held::yes; }
 
 bool unchanged(const fs::path &path, const Stamp &now, const Stamp &version) {
-    return now.exactly(version) || (now.same(version) && (!version.content || look(path, version) != Held::no));
+    return now.exactly(version) || (now.same(version) && (!version.content || look(path, version) == Held::yes));
+}
+
+bool unverified(const fs::path &path, const Stamp &now, const Stamp &version) {
+    return now.same(version) && !now.exactly(version) && version.content && look(path, version) == Held::unread;
 }
 
 bool Stamp::exactly(const Stamp &o) const { return same(o) && (!exists || ctime_ns == o.ctime_ns); }
@@ -459,7 +463,7 @@ void SaveJob::write() {
             return;
         }
         if (!unchanged(real, now, expected)) {
-            status = Conflict;
+            status = unverified(real, now, expected) ? Unread : Conflict;
             return;
         }
     }
@@ -505,11 +509,13 @@ void SaveJob::write() {
     // Looked at again, as writing can take long.
     Stamp then = now;
     then.content = expected.content;
-    if (exists && !overwrite && !unchanged(real, Stamp::of(real), then)) {
+    const Stamp last = Stamp::of(real);
+    if (exists && !overwrite && !unchanged(real, last, then)) {
         ::unlink(temp.c_str());
-        status = Conflict;
+        status = unverified(real, last, then) ? Unread : Conflict;
         return;
     }
+    if (changed && last.exists && !last.exactly(seen)) changed();
     if (exists || overwrite ? ::rename(temp.c_str(), real.c_str()) != 0 : !rename_new(temp, real)) {
         const int saved = errno;
         ::unlink(temp.c_str());

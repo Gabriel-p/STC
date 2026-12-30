@@ -303,18 +303,21 @@ void Window::register_commands() {
     add_command("insert_line_before", "Edit: Insert Line Before", [this, editor, lang, editable] {
         if (editable()) editor().open_line(true, lang(), settings.get(lang()).auto_indent);
     }, true);
-    add_command("select_next", "Selection: Add Next Occurrence", [editor] { editor().select_next(false); }, true);
-    add_command("skip_next", "Selection: Skip to Next Occurrence", [editor] { editor().select_next(true); }, true);
+    add_command("undo_selection", "Selection: Undo Selection", [this] { undo_selection(); }, true);
+    add_command("select_next", "Selection: Add Next Occurrence", [this] { pick([this](Editor &e) { e.select_next(false, match_case()); }); find_follows(); }, true);
+    add_command("skip_next", "Selection: Skip to Next Occurrence", [this] { pick([this](Editor &e) { e.select_next(true, match_case()); }); find_follows(); }, true);
     add_command("select_all_matches", "Selection: Select All Occurrences",
                 [this, editor] {
-                    if (many_places(editor().matches_of_selection())) editor().select_all_matches();
+                    if (!many_places(editor().matches_of_selection(match_case()))) return;
+                    pick([this](Editor &e) { e.select_all_matches(match_case()); });
+                    find_follows();
                 }, true);
     add_command("split_selection", "Selection: Split into Lines", [this, editor] {
-        if (many_places(editor().lines_selected())) editor().split_into_lines();
+        if (many_places(editor().lines_selected())) pick([](Editor &e) { e.split_into_lines(); });
     }, true);
-    add_command("add_caret_above", "Selection: Add Caret Above", [editor] { editor().add_caret(-1); }, true);
-    add_command("add_caret_below", "Selection: Add Caret Below", [editor] { editor().add_caret(1); }, true);
-    add_command("select_line", "Selection: Expand to Line", [editor] { editor().select_lines(); }, true);
+    add_command("add_caret_above", "Selection: Add Caret Above", [this] { pick([](Editor &e) { e.add_caret(-1); }); }, true);
+    add_command("add_caret_below", "Selection: Add Caret Below", [this] { pick([](Editor &e) { e.add_caret(1); }); }, true);
+    add_command("select_line", "Selection: Expand to Line", [this] { pick([](Editor &e) { e.select_lines(); }); }, true);
     add_command("toggle_comment", "Edit: Toggle Comment", [editor, lang, editable] {
         if (editable()) editor().toggle_comment(lang());
     }, true);
@@ -322,7 +325,7 @@ void Window::register_commands() {
         if (editable()) editor().toggle_comment(lang());  // No block syntax: line comments.
     }, true);
     add_command("duplicate", "Edit: Duplicate Line or Selection",
-                [editor] { editor().send(SCI_SELECTIONDUPLICATE); }, true);
+                [editor] { editor().duplicate(); }, true);
     add_command("delete_line", "Edit: Delete Line", [editor, editable] {
         if (editable()) editor().delete_lines();
     }, true);

@@ -2,6 +2,40 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.14-alpha · 30 December 2026
+
+- Fixed: "Delete File" in the side bar opened the next file of the folder in a tab, and the deleted file stayed open. Now its tabs close and nothing else opens. The same goes for the files of a deleted folder. If they have unsaved changes, STC asks first.
+- Fixed: a file selected in the side bar that another program deleted also opened the next one.
+- Every save now writes the text as it was when you asked for it: "Save All", F5, Ctrl+B, and also for files that STC is still reading after a restart. Before, what you typed right after could go along with it, or Python could run a file before it was saved.
+- Fixed: if the last edits of a file could not be recovered after a restart, "Save All", F5 and Ctrl+B wrote the incomplete text over the file. STC asks first now, also at the next starts. If the text cannot be read at all, F5 and Ctrl+B no longer go on at the second try. This came with 0.9.13.
+- Fixed: a file that STC may write but no longer read was overwritten without a question, even if another program had changed it. This came with 0.9.13.
+- Fixed: "Replace" in Find in Files after a restart never ended if a file was open in a tab that had not been shown yet. "Save All" then went on saving what you typed later. This came with 0.9.13.
+- Fixed: Find in Files left out unsaved text that came back with the session until its tab was shown, and `<open files>` left out those tabs.
+- Fixed: Quit right after "Save All" did not wait for files that were still being recovered. With `hot_exit=false`, "Save" at the end asked you to open such files first; now they are saved.
+- Fixed: a tab could show text that its file did not have, without the mark for unsaved changes, if you saved, undid and typed during a save, or if the file was read again while STC asked about it.
+- Fixed: what another program wrote to a file while STC was replacing it got no copy in the local history.
+- Fixed: a dialog could open over another one at the end of a search with "Replace".
+- Fixed: errors of JSON and YAML stayed after another program corrected the file.
+- Fixed: the input of a prompt that you had not sent was lost if Python had ended or did not start again.
+- Fixed: Find in Files searched, and "Replace" changed, other folders and files of the same name if "Where" had the full path of one in the project, or one chosen with "Add Folders…" or "Find in Folder…". A full path, or `./src/`, means only that one now, also after `-`. `src/` still means every folder of that name.
+- Fixed: Ctrl+B did not save changes in the document's own packages and classes (`.sty`, `.cls`), so the PDF had their old text.
+- Fixed: a full-screen program in the terminal, such as gdu or htop, jumped up and down while the terminal was resized. Its last line stays in place now.
+- Find: a match out of view now comes to the middle of the window, as in Sublime Text. Before, it stayed at the first or last line. A match already in view does not move the text.
+- Find: the bottom bar says "Unable to find …" when the text is not in the file.
+- Fixed: the match of an earlier search stayed highlighted in a tab where the next search found nothing.
+- Fixed: Escape had to be pressed twice to hide the find bar if the mouse rested on a name, as the first one only closed the card about it, or if Find in Files was open too. Ctrl+F takes the place of that panel now.
+- Fixed: "Find in Folder…", "Add Folders…" or the full path of the first folder of a project searched, and "Replace" changed, its other folders too.
+- Fixed: if a folder or file named by its place, such as `./src/`, was no longer there, others of the same name were searched. STC says that it is missing now. `./*.py` means only the files at the top.
+- Ctrl+U takes back the last Ctrl+D, or another command that adds places to edit: Alt+F3, "Split into Lines", more carets and Ctrl+L.
+- Ctrl+D and Alt+F3 work as in Sublime Text. With only a caret, they take its word and then other places where it is a whole word. With text selected, they take that text everywhere, also inside longer words. They ignore case, unless `Aa` is on in the find bar. Alt+F3 selects all at the first press. With several selections it goes by the last one, and the others go. With several carets, the first Ctrl+D selects the word of each.
+- Search: the scrollbar shows where the matches are in the whole file while the find bar is open, as in Sublime Text: green lines, and gold ones for those selected. Large files are searched to the end in the background. Up to now only the first matches were marked and counted, and none in files over 8 MB; the limits are now a million matches and 64 MB.
+- Search: every selected match is filled in gold, not only the one that the find bar is at. The matches in the minimap are green, so gold always means selected.
+- Search: Ctrl+D and Alt+F3 put their word into an open find bar, and the count follows the selection and what you type in the file.
+- Ctrl+Shift+D leaves the caret or the selection in the second copy, as in Sublime Text.
+- New option `save_all_on_run` under `[Python]`. As before, F5 and F4 save every changed file first. With `false`, F5 saves only the file that it runs, and F4 saves nothing.
+- YAML: repeated keys are also noticed when they start with a digit, such as `123abc` and `"123abc"`.
+- F5 and Ctrl+B during a replacement in files say that they do not run, as some files still have their old text.
+
 ## 0.9.13-alpha · 29 December 2026
 
 - Fixed: after a restart, "Save All", F5 and Ctrl+B left out unsaved changes in tabs that had not been shown yet, so Python and LaTeX could use the old text without a word. They load those tabs first now, and ask if the file has changed too.

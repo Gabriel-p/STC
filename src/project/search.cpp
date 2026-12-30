@@ -357,38 +357,35 @@ WhereFilter::WhereFilter(const std::string &text, const fs::path &root) {
             item.erase(0, 1);
         }
         const bool home = item == "~" || item.starts_with("~/");
-        if (home || item.starts_with("/")) {
-            fs::path path = home ? fs::path(g_get_home_dir()) / item.substr(std::min<size_t>(2, item.size())) : fs::path(item);
+        // "/src" and "./src" also mean src at the top of the project.
+        std::error_code none;
+        const bool top = !root.empty() && item.size() > 1 && item.starts_with("/") && !fs::exists(item, none) && fs::exists(root / item.substr(1), none);
+        if (home || item.starts_with("./") || item.starts_with("/")) {
+            fs::path path = home ? fs::path(g_get_home_dir()) / item.substr(std::min<size_t>(2, item.size()))
+                                 : item.starts_with("./") ? (root.empty() ? fs::path("/") : root) / item.substr(2)
+                                 : top ? root / item.substr(1) : fs::path(item);
             path = path.lexically_normal();
             if (!path.has_filename() && path.has_parent_path()) path = path.parent_path();
             std::error_code ec;
             const auto status = fs::status(path, ec);
             const std::string rel = root.empty() ? std::string() : path.lexically_relative(root).string();
-            const bool inside = !rel.empty() && !rel.starts_with("..");
-            if (fs::exists(status)) {
-                const bool dir = fs::is_directory(status);
-                if (inside && rel == ".") {
-                    if (!negative) project = true;
-                } else if (inside) {
-                    if (negative) exclude.push_back(rel + (dir ? "/" : ""));
-                    else if (dir) folders.push_back(rel + "/");
-                    else include.push_back(rel);
-                } else if (!negative) {
-                    places.push_back(path);
-                }
+            const bool in_project = !rel.empty() && rel != ".." && !rel.starts_with("../");
+            if (fs::exists(status) && !(root.empty() && item.starts_with("./"))) {
+                if (negative) left_out.push_back(path.string());
+                else if (in_project && fs::is_directory(status)) inside.push_back(path.string());  // Also the first folder of several.
+                else places.push_back(path);
                 continue;
             }
-            // "/src" also means src at the top of the project.
-            if (home || root.empty() || !fs::exists(root / item.substr(1), ec)) {
-                if (home || item.find_first_of("*?[") == std::string::npos) {
-                    if (!negative) missing.push_back(item);
-                    continue;
-                }
+            if (home || item.find_first_of("*?[") == std::string::npos) {
+                if (!negative) missing.push_back(item);
+                continue;
             }
         }
-        if (item.starts_with("./")) item.erase(0, 2);
-        while (item.starts_with("/")) item.erase(0, 1);
+        // Globs that begin so are for the top of a folder too, and not any depth.
+        const bool at_top = item.starts_with("./") || item.starts_with("/");
+        item.erase(0, std::min(item.find_first_not_of('/', item.starts_with("./") ? 1 : 0), item.size()));
         if (item.empty()) continue;
+        if (at_top) item.insert(0, "./");
         if (negative) exclude.push_back(item);
         else if (item.ends_with("/")) folders.push_back(item);
         else include.push_back(item);
@@ -397,10 +394,11 @@ WhereFilter::WhereFilter(const std::string &text, const fs::path &root) {
 
 namespace {
 bool where_matches(const std::string &pattern, std::string_view rel) {
-    std::string p = pattern;
+    const bool at_top = pattern.starts_with("./");
+    std::string p = at_top ? pattern.substr(2) : pattern;
     const bool dir = p.ends_with('/');
     if (dir) p.pop_back();
-    const bool path = p.find('/') != std::string::npos;
+    const bool path = at_top || p.find('/') != std::string::npos;
     if (dir || path) {
         // A folder: any directory prefix of the path.
         size_t slash = 0;
@@ -425,14 +423,25 @@ bool where_matches(const std::string &pattern, std::string_view rel) {
 }
 }  // namespace
 
-bool WhereFilter::accepts(std::string_view rel) const {
-    if (!folders.empty() && !project &&
-        std::none_of(folders.begin(), folders.end(), [&](const std::string &p) { return where_matches(p, rel); }))
-        return false;
-    return matches(rel);
+static std::string joined(std::string_view base, std::string_view rel) {
+    return base.empty() || rel.starts_with('/') ? std::string(rel) : std::string(base) + "/" + std::string(rel);
 }
 
-bool WhereFilter::matches(std::string_view rel) const {
+// Whether one of these is the file, or a folder that it is in.
+static bool one_has(const std::vector<std::string> &exact, const std::string &path) {
+    return std::any_of(exact.begin(), exact.end(), [&](const std::string &p) { return path.starts_with(p) && (path.size() == p.size() || path[p.size()] == '/' || p.ends_with('/')); });
+}
+
+bool WhereFilter::accepts(std::string_view rel, std::string_view base) const {
+    if (!project && (!folders.empty() || !inside.empty()) &&
+        std::none_of(folders.begin(), folders.end(), [&](const std::string &p) { return where_matches(p, rel); }) &&
+        (inside.empty() || !one_has(inside, joined(base, rel))))
+        return false;
+    return matches(rel, base);
+}
+
+bool WhereFilter::matches(std::string_view rel, std::string_view base) const {
+    if (!left_out.empty() && one_has(left_out, joined(base, rel))) return false;
     for (const auto &p : exclude)
         if (where_matches(p, rel)) return false;
     return include.empty() ||

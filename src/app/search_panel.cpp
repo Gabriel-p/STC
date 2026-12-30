@@ -145,9 +145,10 @@ void Window::add_where_folders() {
     for (const auto &path : chosen) add_where(where_text(path));
 }
 
-// How Where names a folder: relative inside the project, ~/… or absolute outside.
+// How Where names just this folder: ./… inside the project, ~/… or absolute outside.
 std::string Window::where_text(const fs::path &folder) const {
-    return folder == project_root ? "<open folders>" : project_relative(folder).value_or(home_path(folder)) + "/";
+    if (folder == project_root) return "./";
+    return (project_relative(folder) ? "./" + *project_relative(folder) : home_path(folder)) + "/";
 }
 
 void Window::where_menu() {
@@ -279,6 +280,18 @@ void Window::start_search(bool then_replace) {
         message(indexing ? "Indexing the project; the search starts when the index is ready." : "Listing the folders' files…");
         return;
     }
+    // The text of a tab that came back unsaved and was not shown yet is in the recovery log.
+    std::vector<BufferPtr> hidden;
+    for (auto &b : buffers)
+        if (unread(b.get()) && !b->failed && !b->path.empty()) hidden.push_back(b);
+    if (!hidden.empty()) {
+        message("Reading the unsaved text of " + plural(hidden.size(), "tab") + "…");
+        return when_recovered(hidden, [this, then_replace](const std::string &) { start_search(then_replace); });
+    }
+    std::string unrecovered;
+    for (auto &b : buffers)
+        if (unread(b.get()) && unrecovered.empty()) unrecovered = b->name();
+    if (!unrecovered.empty()) message("The unsaved text of " + unrecovered + " could not be recovered, so its file on the disk is searched.");
     // Unsaved buffers are searched at their current text instead of the disk.
     struct Unsaved {
         std::shared_ptr<const std::string> text;
@@ -305,20 +318,21 @@ void Window::start_search(bool then_replace) {
     if (whole) {
         // Alone, the project's files cannot repeat: skip the check for speed.
         const bool alone = filter_where.places.empty() && !filter_where.open_files && !filter_where.current_file;
+        const std::string root = project_root.string();
         for (auto &chunk : files->chunks)
             for (size_t i = 0; i < chunk->size(); ++i) {
                 const std::string_view rel = chunk->path(i);
-                if (!filter_where.accepts(rel)) continue;
+                if (!filter_where.accepts(rel, chunk->base.empty() ? root : chunk->base)) continue;
                 std::string key = chunk->base.empty() ? std::string(rel) : chunk->base + "/" + std::string(rel);
                 auto it = unsaved.find(key);
                 if (it != unsaved.end() || !alone) listed.insert(key);
                 sources.push_back(source(std::move(key)));
             }
         // Unsaved files that are not on disk yet.
-        for (auto &[key, text] : unsaved)
-            if ((!key.starts_with("/") || !project_folder(key).empty()) && !listed.count(key) &&
-                filter_where.accepts(display_path(project_root / key)))
-                sources.push_back(source(key));
+        for (auto &[key, text] : unsaved) {
+            const fs::path path = project_root / key, folder = project_folder(path);
+            if (!folder.empty() && !listed.count(key) && filter_where.accepts(path.lexically_relative(folder).string(), folder.string())) sources.push_back(source(key));
+        }
     }
     for (const auto &place : filter_where.places) {
         std::error_code ec;
@@ -332,7 +346,7 @@ void Window::start_search(bool then_replace) {
             for (auto &chunk : list->chunks)
                 for (size_t i = 0; i < chunk->size(); ++i) {
                     const std::string_view rel = chunk->path(i);
-                    if (!filter_where.matches(rel)) continue;
+                    if (!filter_where.matches(rel, place.string())) continue;
                     const fs::path path = place / rel;
                     add(project_relative(path).value_or(path.string()));
                 }
@@ -341,10 +355,10 @@ void Window::start_search(bool then_replace) {
     if (filter_where.open_files || filter_where.current_file || (project_root.empty() && filter_where.places.empty())) {
         const Buffer *shown = filter_where.current_file ? searched_from() : nullptr;
         for (auto &b : buffers) {
-            if (!b->ready || b->path.empty() || b->preview) continue;
+            if (b->path.empty() || b->preview) continue;
             if (filter_where.current_file && !filter_where.open_files && b.get() != shown) continue;
             const std::string key = project_relative(b->path).value_or(b->path.string());
-            if (filter_where.matches(key)) add(key);
+            if (filter_where.matches(key, project_root.string())) add(key);
         }
     }
     const size_t total = sources.size();
@@ -566,7 +580,7 @@ void Window::finish_search() {
     search_done = !stopped;
     if (search_replace_after && search_done) {
         search_replace_after = false;
-        replace_in_files();
+        when_read(nullptr, [this] { replace_in_files(); });  // Not over the question of another dialog.
     }
     search_replace_after = false;
 }
@@ -723,18 +737,7 @@ void Window::replace_in_files() {
             std::string text = "Replaced " + plural(p->done, "match") + " in " + plural(p->files, "file");
             if (p->skipped) text += " · " + grouped(p->skipped) + " skipped because the text changed";
             if (p->files < wanted) text += " · " + plural(wanted - p->files, "file") + " could not be opened";
-            const bool saves = !replaced.empty();
-            message(text + (saves ? ". Saving…" : ". Review and save the changed files."));
-            if (saves && !save_replaced_idle)  // Later, as a file may still be on its way in here.
-                save_replaced_idle = g_idle_add([](gpointer data) -> gboolean {
-                    auto *w = static_cast<Window *>(data);
-                    w->save_replaced_idle = 0;
-                    w->when_read(nullptr, [w, of = std::exchange(w->replaced, {})] {  // After a dialog.
-                        for (const auto &weak : of)
-                            if (const BufferPtr b = weak.lock(); w->is_open(b) && b->dirty) w->save(b);
-                    });
-                    return G_SOURCE_REMOVE;
-                }, this);
+            message(text + (std::exchange(replaced_saves, false) ? ". Saving…" : ". Review and save the changed files."));
             if (trace) std::fprintf(stderr, "replaced %d skipped=%d\n", p->done, p->skipped);
         }
         delete p;
@@ -831,11 +834,14 @@ void Window::apply_replacements(const BufferPtr &b, const SearchFile &file, cons
     });
     done += changed;
     if (changed) {
-        if (save_replaced) replaced.push_back(b);
         b->need_base = true;
         set_dirty(b.get(), true);
         schedule_flush();
         update_tabs(b.get());
+        if (save_replaced) {  // Save All was chosen before. What is typed from now on is not part of it.
+            replaced_saves = true;
+            save(b);
+        }
     }
 }
 

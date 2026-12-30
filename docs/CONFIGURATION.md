@@ -144,6 +144,7 @@ font_size=13
 | `venv_tools` | `ask` | Whether ty, Ruff and Pyright copies inside a project's folder, such as `.venv/bin/ruff`, may run. `ask`: after you allow that project, from the Python status or "Python: Select Interpreter". `always`: in every project, including ones you have just downloaded. Tools on PATH, in `~/.local/bin` or named above always run. |
 | `python_venv_path` | empty | A virtual environment, for every file: its folder, such as `~/work/.venv`, or the `python` in it. ty and Ruff installed in it run without asking, because you named it. Empty: the nearest `.venv` in the file's folder or above it, then `python3` on PATH. "Python: Select Interpreter" overrides both for one project. |
 | `open_repl_in_group` | `true` | Where F5 and Ctrl+F4 open their tab: `true` for the next pane, if there is one, `false` for the current one, or a pane's number counted from 0. |
+| `save_all_on_run` | `true` | Save every changed file before F5 runs one and before F4 opens a prompt, so that Python imports what the tabs show. With `false`, F5 saves only the file that it runs, and F4 saves nothing: save a module before you import it. |
 | `view_auto_close` | `false` | Close a tab that runs Python as soon as it ends. |
 | `history_arrows` | `true` | Up and Down step through a prompt's history. With `false`, Alt+P and Alt+N do. |
 | **[Copilot]** | | |
@@ -400,6 +401,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `newline` | Edit: Insert Newline | `enter` |
 | `insert_line_after` | Edit: Insert Line After | `ctrl+enter` |
 | `insert_line_before` | Edit: Insert Line Before | `ctrl+shift+enter` |
+| `undo_selection` | Selection: Undo Selection | `ctrl+u` |
 | `select_next` | Selection: Add Next Occurrence | `ctrl+d` |
 | `skip_next` | Selection: Skip to Next Occurrence | `ctrl+k ctrl+d` |
 | `select_all_matches` | Selection: Select All Occurrences | `alt+f3` |

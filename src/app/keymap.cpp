@@ -96,6 +96,7 @@ const std::pair<const char *, const char *> defaults[] = {
     {"move_to_group_2", "ctrl+shift+2"},
     {"move_to_group_3", "ctrl+shift+3"},
     {nullptr, "Editing"},
+    {"undo_selection", "ctrl+u"},
     {"select_next", "ctrl+d"},
     {"skip_next", "ctrl+k ctrl+d"},
     {"select_all_matches", "alt+f3"},

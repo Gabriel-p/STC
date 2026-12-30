@@ -228,6 +228,7 @@ void Window::build_menu() {
         m.item(selection, "Expand Selection", "expand_selection");
         m.item(selection, "Shrink Selection", "shrink_selection");
         m.separator(selection);
+        m.item(selection, "Undo Selection", "undo_selection");
         m.item(selection, "Add Next Occurrence", "select_next");
         m.item(selection, "Skip to Next Occurrence", "skip_next");
         m.item(selection, "Select All Occurrences", "select_all_matches");

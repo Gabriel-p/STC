@@ -144,6 +144,7 @@ std::string encode(const JournalMeta &m) {
     g_key_file_set_uint64(key, "journal", "gen", m.gen);
     g_key_file_set_uint64(key, "journal", "base_size", m.base_size);
     g_key_file_set_uint64(key, "journal", "base_hash", m.base_hash);
+    if (!m.partial.empty()) g_key_file_set_string(key, "journal", "partial", m.partial.c_str());
     gsize length = 0;
     char *data = g_key_file_to_data(key, &length, nullptr);
     std::string text(data, length);
@@ -205,6 +206,7 @@ bool read_meta(const fs::path &file, JournalMeta &m) {
         m.charset = text("charset");
         m.eol = g_key_file_get_integer(key, "journal", "eol", nullptr);
         m.disk = Stamp::decode(text("disk"));
+        m.partial = text("partial");
         m.gen = g_key_file_get_uint64(key, "journal", "gen", nullptr);
         m.base_size = g_key_file_get_uint64(key, "journal", "base_size", nullptr);
         m.base_hash = g_key_file_get_uint64(key, "journal", "base_hash", nullptr);

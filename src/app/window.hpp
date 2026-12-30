@@ -57,6 +57,12 @@ struct ViewState {
 };
 
 // One editable text, shared by every tab that shows it.
+// What the find bar selected last in a buffer.
+struct FoundIn {
+    sptr_t from = -1, to = -1;
+    size_t revision = 0;
+};
+
 struct Buffer {
     uint64_t serial = 0;
     std::string id;       // Journal name.
@@ -107,15 +113,25 @@ struct Buffer {
         std::optional<Format> format;  // From Save with Encoding.
     };
     size_t saving_revision = 0;   // Of the text that the running save writes.
+    size_t saved_revision = 0;    // Of the one that the last save wrote.
     fs::path saving_to;           // Its file, which is not path yet in Save As.
     bool formatting = false;      // That save waits for Ruff, and has written nothing yet.
     std::optional<Saved> queued;  // For Ctrl+S during a save: the text of that moment.
-    bool held = false;            // That save begins once Save As from another tab has not replaced its file.
+    // That save cannot begin yet: the text is still being compared with its file
+    // after a start, or Save As from another tab is replacing that.
+    bool held = false;
+    bool settling = false;        // From the start of its loading until when_settled.
+    bool save_loaded = false;     // It was asked for before its unsaved text was read, which it writes.
+    bool asking = false;          // That save has a question for you. It still runs until you answer.
+    std::string partial;          // Why the last edits are not in the recovered text. You decide whether it replaces its file.
     std::optional<Saved> agreed;  // For Quit, while it waits for its turn: the text that the answer was about.
     bool reloading = false;    // Its text is being read again from the disk.
     bool verifying = false;    // Its file may have other bytes with the same time, and is being read.
     bool discarded = false;    // And the one that is still shown was given up, so it must not be saved.
     bool highlighted = false;  // The find bar has marked matches in it.
+    FoundIn found;             // What it selected in it last.
+    Editor::Spans gold;        // The matches it has filled, as they are selected.
+    size_t gold_revision = 0;  // Of the text that these are places in.
     size_t revision = 0;
     // Its words and characters, and the text they are of.
     size_t words = 0, chars = 0, counted = SIZE_MAX;
@@ -240,6 +256,16 @@ struct View {
     std::vector<Selections> grown;
     Selections grown_to;
     size_t grown_revision = 0;
+    // The same before each command that adds places to edit, for Undo Selection.
+    struct Picked {
+        Selections places;
+        sptr_t main = 0;
+        bool known = false, words = false;  // Of Ctrl+D: Editor::word_mode, if it counted.
+    };
+    std::vector<Picked> picked;
+    Selections picked_to;
+    size_t picked_revision = 0;
+    uint64_t picked_serial = 0;
 };
 
 // A small overview of the shown buffer beside the text, with a shade over the
@@ -302,6 +328,15 @@ struct Group {
     GtkWidget *vbar = nullptr;      // Vertical scrollbar, right of the minimap.
     GtkAdjustment *vadj = nullptr;
     bool vbar_busy = false;         // The scrollbar is following the editor.
+    // The rows of it with a match, and with a selected one, and what they were
+    // worked out for.
+    struct ScrollMarks {
+        uint64_t serial = 0, version = 0;
+        size_t revision = 0;
+        int height = 0;
+        double lines = 0;
+        std::vector<int> found, selected;
+    } scroll_marks;
     std::unique_ptr<Minimap> map;
     std::vector<Tab> tabs;
     int active = -1;
@@ -490,6 +525,7 @@ struct Window {
     void title();
     void refresh();
     void message(const std::string &text);  // At the bottom, for some seconds.
+    void brief_message(const std::string &text);
     guint message_timer = 0;
     bool message_shown = false;  // Else the bottom has the counts of the file there.
     void clear_message();
@@ -596,6 +632,9 @@ struct Window {
     // Selections and what was copied (selecting.cpp).
     void expand_selection();
     void shrink_selection();
+    void pick(const std::function<void(Editor &)> &run);  // Runs a command that Undo Selection takes back.
+    void undo_selection();
+    bool match_case() const;  // The find bar's Aa, which counts for Ctrl+D and Alt+F3 too.
     struct Copy {
         std::string text;
         std::vector<std::string> parts;  // Of each selection, if there were several.
@@ -622,7 +661,12 @@ struct Window {
     void new_file(Group *into = nullptr);  // An untitled tab in that group, or the current one.
     Scintilla::ILoader *make_loader(uint64_t size);
     void load(const BufferPtr &b);
+    void load_failed(const BufferPtr &b);
     void settled(const BufferPtr &b);
+    // Its unsaved text is in the recovery log only.
+    static bool unread(const Buffer *b) { return !b->ready && b->from_journal; }
+    // Whether something that was asked for has not reached its file, or failed to.
+    static bool under_way(const Buffer *b) { return b->saving || b->held || b->queued || b->save_loaded; }
     // Loads tabs that came back unsaved and were not shown yet, then goes on. With
     // the name of one whose text could not be read, or none.
     void when_recovered(const std::vector<BufferPtr> &of, std::function<void(const std::string &failed)> then);
@@ -637,6 +681,17 @@ struct Window {
     void run_save(const std::shared_ptr<SaveRun> &run);
     void save_finished(const std::shared_ptr<SaveRun> &run);
     void save_queued(const BufferPtr &b);
+    void release_held();
+    // For what uses the files: writes what is unsaved in these now, and goes on once
+    // that and the saves under way have ended. With what went wrong, or nothing.
+    // texts: those of an earlier moment, which are written instead.
+    struct Taken {
+        std::weak_ptr<Buffer> of;
+        Buffer::Saved text;
+    };
+    void once_saved(const std::vector<BufferPtr> &of, std::function<void(const std::string &problem)> then, const std::vector<Taken> *texts = nullptr);
+    std::vector<Taken> take_unsaved();
+    void save_taken(const BufferPtr &b, const Buffer::Saved &text);
     // What was asked for and waits for a save, or until a dialog is closed. Each
     // is done alone, in this order: the first ones need the text and the tab that
     // the last ones take away. Quitting comes after all of them.
@@ -680,7 +735,6 @@ struct Window {
     void finish_quit();
     void remember_recent(const fs::path &path);
     bool is_open(const BufferPtr &b) const;
-    void when_named(const BufferPtr &b, const std::string &otherwise, std::function<void(const BufferPtr &)> then);
     void forget_problems(Buffer *b);  // They were about the file as something else.
     std::vector<BufferPtr> other_texts_of(const fs::path &path, const Buffer *b);
     bool being_replaced(const Buffer *b);
@@ -857,11 +911,40 @@ struct Window {
         bool after_empty = false;
     } found_match;
     void find_incremental();
-    void highlight_matches();
+    void say_found();
+    // The matches of the find bar's text in one buffer, looked for a part at a time.
+    struct FindScan {
+        uint64_t serial = 0;  // Buffer, 0 for none.
+        size_t revision = 0;
+        std::string pattern;
+        int flags = 0;
+        sptr_t at = 0, cleared = 0;  // Where the search goes on, and where older marks may begin.
+        bool after_empty = false, slow = false;
+        bool done = false, partial = false, gave_up = false;
+        std::string why;       // For the label when there are none.
+        Editor::Spans found;   // In the order of the text.
+        gint64 painted = 0;
+    } find_scan;
+    guint find_idle = 0;
+    bool find_whole = false;  // Ctrl+D or Alt+F3 began at a caret, so only whole words count.
+    void highlight_matches(guint rest = 0);
+    void mark_matches();
+    void scan_matches(Editor &e, int64_t us);
+    gboolean scan_more();
+    void stop_scan();
+    bool scanned(const Buffer *b) const;
+    bool listed_in(const Group &g) const;
+    void show_count(const Group &g);
+    void trace_count(const Group &g, bool edited) const;
+    void matches_edited(Group &g);
+    void find_follows();
     void clear_highlights(Group &g);
-    void mark_match(Group &g, sptr_t from, sptr_t to);
-    void check_match(Group &g);
-    uint64_t match_serial = 0;  // The buffer that has the match filled.
+    void fill_selected(Group &g, Editor::Spans spans);
+    void check_selected(Group &g);
+    // They are also marked on the scrollbar (scrollmarks.cpp).
+    void build_scroll_marks(Group &g);
+    void marks_changed();
+    uint64_t marks_version = 1;
     void replace_one();
     void replace_all();
     size_t replace_matches(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem);
@@ -1082,6 +1165,9 @@ struct Window {
                                         const std::string &initial, int select_to = -1);
     bool confirm(const std::string &title, const std::string &detail, const char *action);
     void moved_on_disk(const fs::path &from, const fs::path &to);
+    std::vector<BufferPtr> open_under(const fs::path &where) const;
+    bool being_written(const fs::path &where);
+    void close_deleted(const fs::path &where);
     void schedule_rescan(int delay_ms);
     void index_updated(const SnapshotPtr &snap);
     void note_saved(const fs::path &path);
@@ -1157,8 +1243,7 @@ struct Window {
     bool replacing = false;  // Until the last of them has its changes.
     // Save All came meanwhile: what the replacement changes from then on is saved after it.
     bool save_replaced = false;
-    std::vector<std::weak_ptr<Buffer>> replaced;
-    guint save_replaced_idle = 0;
+    bool replaced_saves = false;  // Some of them are being saved.
     gint64 search_started = 0;
     size_t search_files = 0, search_matches = 0;
     bool search_waiting = false, search_replace_after = false, search_done = false;
@@ -1453,7 +1538,13 @@ struct Window {
     void latex_trust();
     std::vector<fs::path> latex_participants(const LatexRoot &r, tex::FileFacts *merged, std::vector<std::string> *missing);
     void latex_build();
-    void latex_request_build(LatexRoot &r);
+    struct BuildWish {
+        std::weak_ptr<Buffer> from;
+        std::string name;
+        std::vector<Taken> texts;  // Those of when it was asked for, if taken.
+        bool taken = false;
+    };
+    void latex_request_build(LatexRoot &r, const std::shared_ptr<BuildWish> &wanted);
     void latex_start(LatexRoot &r);
     void latex_cancel();
     void latex_finished(LatexRoot &r);
@@ -1740,7 +1831,7 @@ struct Window {
     // Python runs and prompts in tabs (repl.cpp).
     std::weak_ptr<Buffer> last_repl;
     void python_run(bool interactive);
-    void save_before_run(const BufferPtr &b, std::function<void()> then);
+    void python_start(const std::weak_ptr<Buffer> &of, const std::string &name, int from);
     int repl_group(int from);
     void open_repl(bool interactive, const fs::path &file, int from);
     BufferPtr make_repl(const fs::path &file, const fs::path &cwd);  // Without a file, a prompt.

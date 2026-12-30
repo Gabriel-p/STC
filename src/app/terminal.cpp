@@ -45,6 +45,7 @@ const Vte *vte() {
         get(v.cell_width, "vte_terminal_get_char_width");
         get(v.cell_height, "vte_terminal_get_char_height");
         get(v.columns, "vte_terminal_get_column_count");
+        get(v.rows, "vte_terminal_get_row_count");
         get(v.feed, "vte_terminal_feed_child");
         get(v.font_of, "vte_terminal_get_font");
         return ok ? &v : nullptr;
@@ -79,11 +80,86 @@ GtkWidget *small_button(const char *tip, GtkWidget *content) {
 
 Window::Terminal::~Terminal() {
     if (look) g_source_remove(look);
+    if (held_timer) g_source_remove(held_timer);
+    if (held) cairo_surface_destroy(held);
+    if (frame) g_signal_handlers_disconnect_by_data(frame, this);
     // Closing the terminal hangs up on what runs in it. VTE then says that
     // the shell ended, which must not close this one a second time.
     if (view) g_signal_handlers_disconnect_by_data(view, this);
     if (tab) gtk_widget_destroy(tab);
     if (page) gtk_widget_destroy(page);
+}
+
+// Only whole rows fit. With the text at the top edge, what a program shows at the
+// bottom would drift with a divider that is dragged, and jump back with each row.
+// So a full screen keeps to the bottom edge, and the part of a row is above it.
+void Window::Terminal::place(GdkRectangle *where) {
+    const int width = gtk_widget_get_allocated_width(frame), height = gtk_widget_get_allocated_height(frame);
+    *where = {0, 0, width, height};
+    const int high = static_cast<int>(vte()->cell_height(view)), wide = static_cast<int>(vte()->cell_width(view));
+    if (high < 1 || wide < 1) return;
+    GtkBorder edge{};
+    auto *style = gtk_widget_get_style_context(view);
+    gtk_style_context_get_padding(style, gtk_style_context_get_state(style), &edge);
+    const int around = edge.top + edge.bottom, rows = (height - around) / high;
+    if (rows < 1) return;
+    where->height = around + rows * high;
+    if (low) where->y = height - where->height;
+    const int columns = (width - edge.left - edge.right) / wide;
+    if (rows != vte()->rows(view) || columns != vte()->columns(view)) hold();
+}
+
+// VTE moves the text as soon as the size changes, and the program draws again a
+// moment later. That one frame in between looks like a jump.
+void Window::Terminal::hold() {
+    if (!low || !gtk_widget_get_mapped(view)) return;
+    if (const int group = front(); group <= 0 || group == pid) return;  // A shell keeps its lines.
+    const gint64 now = g_get_monotonic_time();
+    // In a fast drag the next size comes before the last picture was let go.
+    if (held && drawn) cairo_surface_destroy(std::exchange(held, nullptr));
+    if (!held) {
+        const int width = gtk_widget_get_allocated_width(view), height = gtk_widget_get_allocated_height(view);
+        if (width < 2 || height < 2) return;
+        held = gdk_window_create_similar_surface(gtk_widget_get_window(view), CAIRO_CONTENT_COLOR, width, height);
+        cairo_t *cr = cairo_create(held);
+        gtk_widget_draw(view, cr);
+        cairo_destroy(cr);
+        held_until = now + 120000;  // Nothing is hidden for longer.
+        drawn = false;
+    }
+    release_after(60);  // It may not draw at all.
+}
+
+void Window::Terminal::release_after(int ms) {
+    if (held_timer) g_source_remove(held_timer);
+    const gint64 left = (held_until - g_get_monotonic_time()) / 1000;
+    held_timer = g_timeout_add(static_cast<guint>(std::clamp<gint64>(left, 0, ms)), [](gpointer data) -> gboolean {
+        auto *t = static_cast<Terminal *>(data);
+        t->held_timer = 0;
+        t->release();
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
+void Window::Terminal::release() {
+    if (!held) return;
+    cairo_surface_destroy(std::exchange(held, nullptr));
+    gtk_widget_queue_draw(frame);
+}
+
+void Window::Terminal::settle() {
+    if (held) {
+        drawn = true;
+        release_after(5);  // What it draws can come in parts.
+    }
+    const glong last = static_cast<glong>(gtk_adjustment_get_upper(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(view)))) - 1;
+    glong column = 0, row = 0;
+    cursor(column, row);
+    // A last row that comes and goes, as a status line does, changes nothing.
+    const bool now = row >= last || text(low ? last - 2 : last, 0, last, vte()->columns(view)).find_first_not_of(" \n") != std::string::npos;
+    if (now == low) return;
+    low = now;
+    gtk_widget_queue_allocate(frame);
 }
 
 int Window::Terminal::front() const {
@@ -278,9 +354,31 @@ Window::Terminal &Window::add_terminal(const fs::path &folder, const std::string
     style_terminal(t);
     t.page = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_name(t.page, "terminal-page");
-    gtk_widget_set_margin_start(t.view, 9);
-    gtk_widget_set_margin_top(t.view, 4);
-    gtk_box_pack_start(GTK_BOX(t.page), t.view, true, true, 0);
+    t.frame = gtk_overlay_new();
+    gtk_widget_set_margin_start(t.frame, 9);
+    gtk_widget_set_margin_top(t.frame, 4);
+    gtk_overlay_add_overlay(GTK_OVERLAY(t.frame), t.view);
+    g_signal_connect(t.frame, "get-child-position", callback([](GtkOverlay *, GtkWidget *, GdkRectangle *where, Terminal *t) -> gboolean {
+        t->place(where);
+        return true;
+    }), &t);
+    g_signal_connect_after(t.frame, "draw", callback([](GtkWidget *frame, cairo_t *cr, Terminal *t) -> gboolean {
+        if (!t->held) return false;
+        const int width = gtk_widget_get_allocated_width(frame), height = gtk_widget_get_allocated_height(frame);
+        cairo_rectangle(cr, 0, 0, width, height);
+        cairo_clip(cr);
+        const GdkRGBA back = rgba(theme::now.page.back);
+        gdk_cairo_set_source_rgba(cr, &back);
+        cairo_paint(cr);
+        double x = 0, y = 0, right = 0, high = 0;  // The bottom stays where it was.
+        cairo_t *of = cairo_create(t->held);
+        cairo_clip_extents(of, &x, &y, &right, &high);
+        cairo_destroy(of);
+        cairo_set_source_surface(cr, t->held, 0, height - high);
+        cairo_paint(cr);
+        return false;
+    }), &t);
+    gtk_box_pack_start(GTK_BOX(t.page), t.frame, true, true, 0);
     auto *bar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(t.view)));
     gtk_widget_set_name(bar, "vbar");
     gtk_box_pack_start(GTK_BOX(t.page), bar, false, false, 0);
@@ -324,6 +422,7 @@ Window::Terminal &Window::add_terminal(const fs::path &folder, const std::string
     // Output comes after a change of folder or program: then the name is looked at, a few times a second.
     t.watch_line();
     g_signal_connect(t.view, "contents-changed", callback([](GtkWidget *, Terminal *t) {
+        t->settle();
         if (t->look) return;
         t->look = g_timeout_add_full(G_PRIORITY_LOW, 250, [](gpointer data) -> gboolean {
             auto *t = static_cast<Terminal *>(data);

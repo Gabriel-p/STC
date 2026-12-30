@@ -594,6 +594,50 @@ def built_after_restart(v, home):
     print("built_after_restart: with the text that was not saved")
 
 
+def local_package(v, home):
+    """Ctrl+B saves the style file of the document, and one that this loads, from either tab."""
+    from projects import focus
+
+    proj = home / "style"
+    proj.mkdir()
+    main, style, more = proj / "main.tex", proj / "paperdefs.sty", proj / "more.sty"
+    latex_settings(home, "view_after_build=false\nbuild_panel=never\n")
+    main.write_text("\\documentclass{article}\n\\usepackage{paperdefs}\n\\begin{document}\n\\mytitle\\mymore\n\\end{document}\n")
+    style.write_text("%\n% !TEX root = main.tex\n\\RequirePackage{more}\n\\newcommand{\\mytitle}{fore}\n")
+    more.write_text("%\n\\newcommand{\\mymore}{hind}\n")
+
+    def pdf():
+        return sp.run(["pdftotext", proj / "main.pdf", "-"], capture_output=True, text=True, check=True).stdout
+
+    def add(line, letters):
+        goto_line(v, line)
+        v.key("End")
+        v.key("Left")
+        for _ in range(4):
+            v.key("Left")
+        type_tex(v, letters)
+
+    with start(v, home, [more, style, main], "main.tex", fresh=True) as app:
+        app.wait("menus filled")
+        for tab, name, line, letters in (("1", "more.sty", 2, "be"), ("2", "paperdefs.sty", 4, "be")):
+            v.key(ALT, tab)
+            focus(v, name)
+            add(line, letters)
+        v.key(ALT, "3")
+        focus(v, "main.tex")
+        v.key(CTRL, "b")
+        app.wait("latex build done", 60)
+        assert "beforebehind" in pdf(), (pdf(), style.read_text(), more.read_text())
+        v.key(ALT, "2")
+        focus(v, "paperdefs.sty")
+        type_tex(v, "ca")
+        v.key(CTRL, "b")
+        app.wait("latex build done", 60, count=2)
+        assert "becaforebehind" in pdf(), (pdf(), style.read_text())
+        app.process.kill()
+    print("local_package: built with the unsaved text of both, also from the style's tab")
+
+
 def queued_build(v, home):
     """Ctrl+B during a build saves then; the rerun builds that text, not later typing."""
     proj = home / "queued"
@@ -637,7 +681,7 @@ def run():
             failed_bibliography,
             problems_without_panel,
             snippets_and_navigation,
-            built_from_disk, build_what_was_asked, built_after_restart, queued_build,
+            built_from_disk, build_what_was_asked, built_after_restart, local_package, queued_build,
         ]
         only = sys.argv[1:]
         for test in tests:

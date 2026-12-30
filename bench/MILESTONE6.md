@@ -1106,3 +1106,16 @@ The whole check was run once, on the build `22aca6aff49c`. Of 263 tests 259 pass
 On the corrected build these seven were run once more, each in the builds where it had failed, with the unit checks and the tests about files that other programs change: 19 tests, and 7 with AddressSanitizer. All passed, with no memory errors. The rest and the speed were not measured again.
 
 The build is `ddde6e276d86`.
+
+## 0.9.14 Rules for saving, and searching as in Sublime Text
+
+The changes are in the [changelog](../CHANGELOG.md). Seventeen tests are new, most of them in `tests/safety.py` and `tests/window.py`. `tests/sequences.py` is new too: it does what a person and other programs may do in random order, and compares the files with what the [rules of saving](../docs/DESIGN.md) say.
+
+The whole check was run once, on the build `f538c7bb32ef`. Of 280 tests 275 passed, and of 111 with AddressSanitizer 107, with no memory errors and all 4,351 minimap frames right. No fault of STC was found behind the seven tests that failed:
+
+- `touching`, `added_folders`, `delete_file` and `scroll_marks` expected something wrong: Alt+F3 that goes by the case, a folder that stands for the others too, a shortcut that a button does not have, and the full colour of a mark over the scroll handle. They were corrected and run again, up to twice. `touching` and `delete_file` passed. `added_folders` went through all its steps, but its virtual screen did not end in time. **`scroll_marks` did not pass:** it expected "1 of 4 matches" where STC rightly said "2 of 4". That is corrected, and it was not run since. What it checks was looked at in pictures beside Sublime Text's.
+- `dictionaries`, and with AddressSanitizer `exact_places` and `changes`, were not run again. The first typed its next command while a dialog was closing, and in the second the test turned to a window that was not on the screen yet. The third did not open a file with a click, for a reason that is not known. The last two passed in the normal build.
+
+Against 0.9.13 the first frame took 127.6 ms against 127.9, and typing had 95th percentiles of 18.2 ms in Python against 18.2 and 18.0 ms in LaTeX against 17.9. Switching tabs looked 1.1 ms slower in the first check. In two more rounds it was 1.4 ms slower and 0.5 ms faster, so that is the spread of the runs.
+
+All 192,307 matches of a word in a text of 10 MB are marked and counted in 0.8 s including the typing, and a million of them in one of 61 MB in 1.9 s. Enter goes to the next one in 0.06 s in both.

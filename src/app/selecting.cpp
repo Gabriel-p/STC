@@ -1,4 +1,4 @@
-// Expand Selection, and pasting at the right level or from what was copied before.
+// Expand Selection, Undo Selection, and pasting at the right level or from what was copied before.
 #include "app/window.hpp"
 #include "tools/blocks.hpp"
 
@@ -11,6 +11,7 @@
 namespace stc {
 namespace {
 constexpr size_t kCopies = 25, kLargestCopy = 1u << 20;
+constexpr size_t kPicked = 500000;  // Places kept for Undo Selection, 16 bytes each.
 
 blocks::Kind kind_of(const Buffer &b) {
     switch (b.lang) {
@@ -80,6 +81,44 @@ void Window::shrink_selection() {
     v.edit.send(SCI_SETFIRSTVISIBLELINE, top);
     v.grown.pop_back();
     v.grown_to = selections_of(v.edit);
+}
+
+void Window::pick(const std::function<void(Editor &)> &run) {
+    Group &g = current();
+    View &v = *g.view;
+    Editor &e = v.edit;
+    if (!g.shown) return run(e);
+    const uint64_t serial = g.shown->serial;
+    const size_t revision = g.shown->revision;
+    View::Picked before{selections_of(e), e.send(SCI_GETMAINSELECTION), !e.word_spans.empty() && e.word_spans == e.spans(), e.word_mode};
+    if (v.picked_serial != serial || v.picked_revision != revision || v.picked_to != before.places) v.picked.clear();
+    run(e);
+    // The command may have asked something, and the tab be another one now.
+    if (&current() != &g || g.view != &v || !g.shown || g.shown->serial != serial || g.shown->revision != revision) return;
+    View::Selections after = selections_of(e);
+    if (after == before.places) return;
+    v.picked.push_back(std::move(before));
+    size_t kept = 0, first = v.picked.size();
+    while (first > 0 && (kept += v.picked[first - 1].places.size()) <= kPicked) --first;
+    v.picked.erase(v.picked.begin(), v.picked.begin() + static_cast<std::ptrdiff_t>(std::min(first, v.picked.size() - 1)));
+    v.picked_to = std::move(after);
+    v.picked_revision = revision;
+    v.picked_serial = serial;
+}
+
+void Window::undo_selection() {
+    Group &g = current();
+    View &v = *g.view;
+    if (!g.shown || v.picked.empty() || v.picked_serial != g.shown->serial || v.picked_revision != g.shown->revision || v.picked_to != selections_of(v.edit))
+        return message("There is no earlier selection to go back to.");
+    const View::Picked back = std::move(v.picked.back());
+    v.picked.pop_back();
+    select_all_of(v.edit, back.places);
+    v.edit.send(SCI_SETMAINSELECTION, static_cast<uptr_t>(back.main));
+    v.edit.send(SCI_SCROLLCARET);
+    v.edit.word_spans = back.known ? v.edit.spans() : Editor::Spans{};
+    v.edit.word_mode = back.words;
+    v.picked_to = selections_of(v.edit);
 }
 
 // Only in memory, and only what was copied in STC: other programs put

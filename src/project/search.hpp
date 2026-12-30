@@ -117,16 +117,21 @@ private:
 struct WhereFilter {
     std::vector<std::string> folders;           // In the project: "src/".
     std::vector<std::string> include, exclude;  // Globs.
-    std::vector<fs::path> places;               // Absolute folders and files, from "/…" or "~/…".
-    std::vector<std::string> missing;           // Absolute paths that are not there.
+    std::vector<fs::path> places;               // Absolute files, and folders outside the project, from "/…" or "~/…".
+    // Folders of the project named by their place, as "/…", "~/…" or "./src/". Only
+    // those are meant, and not others of the same name as with "src/".
+    std::vector<std::string> inside;
+    std::vector<std::string> left_out;          // Files and folders named so after '-'.
+    std::vector<std::string> missing;           // Places that are not there.
     bool open_files = false, current_file = false;  // "<open files>", "<current file>"
     bool project = false;                       // "<open folders>": the project, beside the places.
     // The project's folder, to place absolute paths inside it.
     explicit WhereFilter(const std::string &text, const fs::path &project_root = {});
-    bool accepts(std::string_view rel) const;   // A path in the project.
-    bool matches(std::string_view rel) const;   // The globs alone, for files elsewhere.
+    // base: the folder that rel is in.
+    bool accepts(std::string_view rel, std::string_view base = {}) const;  // A path in the project.
+    bool matches(std::string_view rel, std::string_view base = {}) const;  // The globs alone, for files elsewhere.
     // Whether the project's own files are searched at all.
-    bool whole_project() const { return project || !folders.empty() || (places.empty() && !open_files && !current_file); }
+    bool whole_project() const { return project || !folders.empty() || !inside.empty() || (places.empty() && !open_files && !current_file); }
 };
 
 }  // namespace stc

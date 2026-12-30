@@ -1,5 +1,6 @@
 #include "tools/lint.hpp"
 
+#include <glib.h>
 #include <yaml.h>
 
 #include <algorithm>
@@ -300,16 +301,73 @@ private:
     size_t seen = 0, at = 0;
 };
 
-// Whether text without quotes is a number, a date, a truth value or null to some
-// version of YAML.
-bool not_text(std::string_view s) {
-    if (s.empty() || s == "~" || digit(s[0])) return true;
-    if (std::strchr("+-.", s[0]) && s.size() > 1 && (digit(s[1]) || s[1] == '.')) return true;
+// What a value without quotes is to every version of YAML: "int 1", "float 0.5",
+// "bool true", "null", or its own text. A value that is text to one version and a
+// number, a date or a truth value to another has a kind of its own, "other", so
+// that it is the same as no other way of writing it.
+std::string plain_value(const std::string &s) {
+    const auto text = [&] { return std::string("text") + '\0' + s; };
+    const auto other = [&] { return std::string("other") + '\0' + s; };
     std::string w = lower(s);
-    if (w[0] == '+' || w[0] == '-') w.erase(0, 1);
-    for (const char *one : {"null", "true", "false", "yes", "no", "on", "off", "y", "n", ".inf", ".nan"})
-        if (w == one) return true;
-    return false;
+    if (w.empty() || w == "~" || w == "null") return "null";
+    if (w == "true" || w == "false") return "bool " + w;
+    for (const char *one : {"yes", "no", "on", "off", "y", "n"})
+        if (w == one) return other();
+    const bool minus = w[0] == '-';
+    if (minus || w[0] == '+') w.erase(0, 1);
+    if (w == ".inf") return minus ? "float -.inf" : "float .inf";
+    if (w == ".nan") return w.size() == s.size() ? "float .nan" : text();
+    if (w.empty() || !(digit(w[0]) || (w[0] == '.' && w.size() > 1 && digit(w[1])))) return text();
+    size_t at = 0;
+    const auto digits = [&] {
+        const size_t from = at;
+        while (at < w.size() && (digit(w[at]) || w[at] == '_')) ++at;
+        return at - from;
+    };
+    const auto based = [&](size_t from, int base) {
+        size_t used = 0;
+        unsigned long long n = 0;
+        try {
+            n = std::stoull(w.substr(from), &used, base);
+        } catch (const std::exception &) {
+            return text();
+        }
+        return used == w.size() - from && w[from] != '+' && w[from] != '-' ? "int " + std::string(minus && n ? "-" : "") + std::to_string(n) : text();
+    };
+    if (w.starts_with("0x") && w.size() > 2) return w.find('_') == w.npos ? based(2, 16) : other();
+    if ((w.starts_with("0o") || w.starts_with("0b")) && w.size() > 2) return other();
+    const size_t whole = digits();
+    if (at == w.size()) {
+        if (w.find('_') != w.npos || (whole > 1 && w[0] == '0')) return other();  // Octal to some.
+        return "int " + std::string(minus && w != "0" ? "-" : "") + w;
+    }
+    // 12:30 is a number to base 60, and 2026-01-31 a date with or without a time.
+    if (whole && w[at] == ':') {
+        while (at < w.size() && w[at] == ':' && (++at, digits())) {}
+        if (at < w.size() && w[at] == '.') ++at, digits();
+        return at == w.size() ? other() : text();
+    }
+    if (whole == 4 && w[4] == '-' && w.size() == s.size()) {
+        const auto part = [&] {
+            const size_t from = ++at;
+            const size_t n = digits();
+            return n && n < 3 && w.find('_', from) >= at;
+        };
+        if (part() && at < w.size() && w[at] == '-' && part() && (at == w.size() || std::strchr("t \t", w[at]))) return other();
+        return text();
+    }
+    if (w[at] == '.') ++at, digits();
+    if (at < w.size() && w[at] == 'e') {
+        ++at;
+        if (at < w.size() && (w[at] == '+' || w[at] == '-')) ++at;
+        else if (at < w.size()) return digits() && at == w.size() ? other() : text();  // 1e3 is text to some.
+        if (!digits()) return text();
+    }
+    if (at != w.size()) return text();
+    if (w.find('_') != w.npos) return other();
+    char out[48];
+    std::snprintf(out, sizeof out, "float %.17g", g_ascii_strtod(w.c_str(), nullptr) * (minus ? -1 : 1));
+    return out;
 }
 
 // The key 1 is not the key "1", so what kind of value it is goes first.
@@ -318,9 +376,13 @@ std::string as_key(const yaml_event_t &event) {
     const std::string value(reinterpret_cast<const char *>(s.value), s.length);
     if (s.tag) {
         const std::string tag(reinterpret_cast<const char *>(s.tag));
-        return (tag == "!" || tag == "tag:yaml.org,2002:str" ? "text" : tag) + '\0' + value;
+        if (tag == "!" || tag == "tag:yaml.org,2002:str") return std::string("text") + '\0' + value;
+        for (const char *kind : {"int", "float", "bool", "null"})
+            if (tag == std::string("tag:yaml.org,2002:") + kind)
+                if (const std::string known = plain_value(value); known.starts_with(kind)) return known;
+        return tag + '\0' + value;
     }
-    return std::string(s.style == YAML_PLAIN_SCALAR_STYLE && not_text(value) ? "other" : "text") + '\0' + value;
+    return s.style == YAML_PLAIN_SCALAR_STYLE ? plain_value(value) : std::string("text") + '\0' + value;
 }
 
 std::string explained(const yaml_parser_t &p, char c) {

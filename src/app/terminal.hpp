@@ -28,6 +28,7 @@ struct Vte {
     glong (*cell_width)(GtkWidget *);
     glong (*cell_height)(GtkWidget *);
     glong (*columns)(GtkWidget *);
+    glong (*rows)(GtkWidget *);
     void (*feed)(GtkWidget *, const char *, gssize);
     const PangoFontDescription *(*font_of)(GtkWidget *);
 };
@@ -44,6 +45,14 @@ struct Window::Terminal {
     std::string given;  // A name the user chose, instead of the folder and program.
     bool started = false;  // Its shell was asked for.
     guint look = 0;
+
+    // Its place in the page, for a change of size without jumps.
+    GtkWidget *frame = nullptr;
+    bool low = false;          // Its text reaches the last row, so it stays at the bottom edge.
+    cairo_surface_t *held = nullptr;  // How it looked before, shown until its program has drawn for the new size.
+    bool drawn = false;        // It has, at least in part.
+    guint held_timer = 0;
+    gint64 held_until = 0;     // At the latest.
 
     // The command being typed, for suggestions (suggest.cpp).
     struct Line {
@@ -66,6 +75,11 @@ struct Window::Terminal {
     ~Terminal();
     int front() const;         // The process group in the foreground, or -1.
     std::string running() const;  // The program in the foreground, unless that is the shell.
+    void place(GdkRectangle *where);
+    void settle();             // Its text changed: does it reach the last row, and has the program drawn?
+    void hold();
+    void release_after(int ms);
+    void release();
     void rename();             // Shows where the shell is and what it runs.
     void find_folder();
 

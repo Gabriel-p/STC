@@ -192,6 +192,36 @@ FileFacts scan(std::string_view text) {
     return facts;
 }
 
+std::vector<std::string> loaded_packages(std::string_view text) {
+    static constexpr std::pair<std::string_view, const char *> commands[] = {
+        {"usepackage", ".sty"}, {"RequirePackage", ".sty"}, {"RequirePackageWithOptions", ".sty"},
+        {"documentclass", ".cls"}, {"LoadClass", ".cls"}, {"LoadClassWithOptions", ".cls"}};
+    std::string code;  // Their arguments may go on in the next lines.
+    for (size_t pos = 0; pos < text.size();) {
+        const size_t end = std::min(text.find('\n', pos), text.size());
+        code += strip_comment(text.substr(pos, end - pos));
+        code += ' ';
+        pos = end + 1;
+    }
+    std::vector<std::string> out;
+    for (size_t at = 0; (at = code.find('\\', at)) != std::string::npos;) {
+        size_t end = ++at;
+        while (end < code.size() && is_letter(code[end])) ++end;
+        const std::string_view name = std::string_view(code).substr(at, end - at);
+        if (name.empty()) ++at;  // "\\\\" is a control symbol.
+        const auto *command = std::find_if(std::begin(commands), std::end(commands), [&](const auto &c) { return c.first == name; });
+        if (command == std::end(commands)) continue;
+        std::string option, names;
+        skip_spaces(code, end);
+        if (end < code.size() && code[end] == '[') group(code, end, '[', ']', option);
+        skip_spaces(code, end);
+        if (!group(code, end, '{', '}', names)) continue;
+        for (const auto &n : split_list(names)) out.push_back(n + command->second);
+        at = end;
+    }
+    return out;
+}
+
 std::vector<BibEntry> scan_bib(std::string_view text) {
     std::vector<BibEntry> out;
     size_t line = 0, counted = 0;

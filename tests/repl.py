@@ -4,6 +4,7 @@ Run with `python3 tests/repl.py [test ...]`. Each test starts STC in a private
 home and reads a REPL tab by selecting all of it and copying.
 """
 
+import os
 import re
 import shutil
 import sys
@@ -115,6 +116,36 @@ def run_file(v, home):
         app.wait(f"repl location {proj / 'main.py'}:4")
         display.wait_window(v, "main.py")
     print("run_file: saves all, runs in a tab with python -u, read-only at the end, traceback")
+
+
+def saving_off(v, home):
+    """With save_all_on_run off F5 saves only the file that it runs, and F4 nothing. By default F4 saves too."""
+    proj = home / "off"
+    proj.mkdir()
+    main, notes = proj / "main.py", proj / "notes.md"
+    for all_of_them in (False, True):
+        settings(home, save_all_on_run=str(all_of_them).lower())
+        main.write_text("print(\"ran\", 1)\n")
+        notes.write_text("notes\n")
+        with start(v, home, [main, notes], "notes.md", fresh=True) as app:
+            app.wait("menus filled")
+            type_text(v, "x")
+            v.key(ALT, "1")
+            display.wait_window(v, "main.py")
+            type_text(v, "a = 1\n")
+            v.key("F4")
+            started(app)
+            sleep(0.5)
+            want = ("a = 1\nprint(\"ran\", 1)\n", "xnotes\n") if all_of_them else ("print(\"ran\", 1)\n", "notes\n")
+            assert (main.read_text(), notes.read_text()) == want, (all_of_them, main.read_text(), notes.read_text())
+            v.key(ALT, "1")
+            display.wait_window(v, "main.py")
+            v.key("F5")
+            started(app, 2)
+            shows(v, "ran 1")
+            assert (main.read_text(), notes.read_text()) == ("a = 1\nprint(\"ran\", 1)\n", want[1]), (main.read_text(), notes.read_text())
+            app.process.kill()
+    print("saving_off: the file that runs alone, and all of them by default")
 
 
 def changed_outside(v, home):
@@ -726,6 +757,29 @@ def unsent(v, home):
     print("unsent: kept as it was, and not run")
 
 
+def draft_kept(v, home):
+    """What was typed at a prompt and not sent stays when Python has ended, start after start."""
+    settings(home)
+
+    def quit_stc(app):
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+
+    with start(v, home, [], fresh=True) as app:
+        v.key(CTRL, "F4")
+        pid = started(app)[0]
+        shows(v, lambda t: t.endswith(PROMPT))
+        type_text(v, "b = 222")
+        os.kill(pid, 9)
+        app.wait("repl ended")
+        quit_stc(app)
+    for name in ("first", "second"):
+        with start(v, home, [], "Python >>", name=name) as app:
+            shows(v, lambda t: t.endswith("***\nb = 222"))
+            quit_stc(app)
+    print("draft_kept: there after two more starts")
+
+
 def queued_prompt(v, home):
     """F9 starts the Python of a prompt from the last session at once, though its tab is behind the file's."""
     settings(home, open_repl_in_group="false")
@@ -814,7 +868,7 @@ def cells(v, home):
         assert f.read_text().endswith("c = b / 0\n")
 
 
-TESTS = [run_file, changed_outside, run_what_was_asked, prompt, discovery, panes, options, output, follows, kept, unsent, queued_prompt, cells]
+TESTS = [run_file, saving_off, changed_outside, run_what_was_asked, prompt, discovery, panes, options, output, follows, kept, unsent, draft_kept, queued_prompt, cells]
 
 
 def run():

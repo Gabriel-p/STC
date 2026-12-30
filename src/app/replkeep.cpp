@@ -35,7 +35,7 @@ void Window::keep_repls(bool all) {
     for (auto &b : buffers) {
         if (!b->repl || !b->repl->kept.empty()) continue;
         Repl &r = *b->repl;
-        const std::string input = r.interactive && !r.ended ? repl_input(b.get()) : std::string();
+        const std::string input = r.interactive ? repl_input(b.get()) : std::string();  // It stays there when Python ends.
         if (!r.unkept && input == r.kept_input) continue;
         const fs::path file = repl_text_file(b->id);
         if (!all && fs::exists(file, ec)) continue;
@@ -103,17 +103,18 @@ void Window::fill_repl(const BufferPtr &b) {
     repl_write(b.get(), text);
     r.unkept = r.ran_on;
     if (trace) std::fprintf(stderr, "repl back prompt=%d again=%d bytes=%zu\n", int(r.interactive), int(again), text.size());
-    if (!again) return;
-    if (!input.empty()) {  // As it was left: to be changed or sent by you.
+    if (!input.empty()) {  // As it was left: to be changed or sent by you, or only copied if no Python starts.
         with_doc(b.get(), [&](Editor &e) {
             r.writing = true;
             e.send(SCI_SETREADONLY, 0);
             e.send(SCI_INSERTTEXT, e.send(SCI_GETLENGTH), input);
             e.send(SCI_EMPTYUNDOBUFFER);
+            if (!again) e.send(SCI_SETREADONLY, 1);
             r.writing = false;
         });
         r.kept_input = input;
     }
+    if (!again) return;
     launch_repl(b, {}, r.cwd);
     if (last_repl.expired()) last_repl = b;
 }

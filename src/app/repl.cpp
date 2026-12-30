@@ -50,57 +50,62 @@ View::Seen seen_now(const Editor &e) {
 // ── Starting ────────────────────────────────────────────────────────────
 
 // Runs the current file, or opens a prompt when it is not asked to or the tab
-// has no file. Every changed file is saved first.
+// has no file. Every changed file is saved first, unless save_all_on_run is off.
 void Window::python_run(bool interactive) {
     BufferPtr b;
     for (auto &open : buffers)
         if (open.get() == active_buffer()) b = open;
-    const bool runs = !interactive && b && (!b->path.empty() || b->saving);
-    if (!runs) {
-        save_before_run(b, [this, interactive, file = b ? b->path : fs::path(), from = focus] { open_repl(interactive, file, from); });
-        return;
+    const bool named_soon = b && b->saving && b->saving_to != b->path;  // By Save As.
+    const bool runs = !interactive && b && (!b->path.empty() || named_soon), all = settings.python.save_all_on_run;
+    if (replacing && (runs || all)) return message("Not run: files are still being replaced. Try again once that is done.");
+    const auto not_python = [this](const BufferPtr &b) {
+        if (b->lang == Language::Python) return false;
+        message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
+        return true;
+    };
+    if (runs && !named_soon && not_python(b)) return;
+    // All that is unsaved, or only the file that runs, as it is now, whatever is
+    // typed until it runs. A tab without a mark may be on its way to the disk as well.
+    std::vector<BufferPtr> of;
+    for (auto &other : buffers) {
+        const bool saved = all || (runs && other == b);
+        if (!other->preview && (!other->path.empty() || (other == b && named_soon)) && ((saved && (other->dirty || unread(other.get()))) || under_way(other.get())))
+            of.push_back(other);
     }
-    when_named(b, "Not run: ", [this, from = focus](const BufferPtr &b) {
-        if (b->lang != Language::Python)
-            return message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
-        save_before_run(b, [this, from, name = b->name(), weak = std::weak_ptr<Buffer>(b)] {
+    std::vector<Taken> texts;  // What is typed in the others stays unsaved.
+    if (!all) {
+        texts = take_unsaved();
+        std::erase_if(texts, [&](const Taken &t) { return !runs || t.of.lock() != b; });
+    }
+    once_saved(of, [this, interactive, runs, from = focus, name = b ? b->name() : "", weak = std::weak_ptr<Buffer>(b)](const std::string &problem) {
+        if (!problem.empty()) return message("Run cancelled: " + problem + ".");
+        if (runs) return python_start(weak, name, from);
+        when_read(weak.lock().get(), [this, interactive, weak, from] {
             const BufferPtr b = weak.lock();
-            if (!is_open(b)) return message("Not run: " + name + " was closed.");
-            if (b->dirty && b->conflict)  // Typed and changed since the save.
-                return message("Not run: " + name + " changed on disk, and you have changes too. Save it first.");
-            open_repl(false, b->path, from);
+            open_repl(interactive, is_open(b) ? b->path : fs::path(), from);
         });
-    });
+    }, all ? nullptr : &texts);
 }
 
-// The disk is looked at once more after the saves, as they can take a while.
-void Window::save_before_run(const BufferPtr &b, std::function<void()> then) {
-    std::vector<BufferPtr> unread;  // Unsaved since the last session, and not shown yet.
-    for (auto &other : buffers)
-        if (other->dirty && !other->ready && !other->path.empty()) unread.push_back(other);
-    if (!unread.empty())
-        return when_recovered(unread, [this, then, weak = std::weak_ptr<Buffer>(b)](const std::string &failed) {
-            if (!failed.empty()) return message("Run cancelled: the text of " + failed + " could not be recovered.");
-            save_before_run(weak.lock(), then);
-        });
-    std::vector<BufferPtr> changed;
-    for (auto &other : buffers)
-        if (other->dirty && other->ready && !other->path.empty() && !other->preview) changed.push_back(other);
-    struct Wait {
-        size_t left;
-        std::string failed;
-    };
-    auto wait = std::make_shared<Wait>(Wait{changed.size(), {}});
-    if (changed.empty()) return then();
-    for (auto &other : changed) {
-        other->after_save.push_back([this, wait, then, weak = std::weak_ptr<Buffer>(b), name = other->name()](bool ok) {
-            if (!ok && wait->failed.empty()) wait->failed = name;
-            if (--wait->left || closed || quitting) return;
-            if (!wait->failed.empty()) return message("Run cancelled: " + wait->failed + " was not saved.");
-            when_read(weak.lock().get(), then);
-        });
-    }
-    for (auto &other : changed) save(other);
+// The saves can have taken a while, so the disk is looked at after them. So it is
+// if you saved it again meanwhile.
+void Window::python_start(const std::weak_ptr<Buffer> &of, const std::string &name, int from) {
+    when_read(of.lock().get(), [this, of, name, from] {
+        const BufferPtr b = of.lock();
+        if (!is_open(b)) return message("Not run: " + name + " was closed.");
+        if (under_way(b.get())) {
+            const std::vector<Taken> none;
+            return once_saved({b}, [this, of, name, from](const std::string &problem) {
+                if (!problem.empty()) return message("Run cancelled: " + problem + ".");
+                python_start(of, name, from);
+            }, &none);
+        }
+        if (b->lang != Language::Python)
+            return message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
+        if (b->dirty && b->conflict)  // Typed and changed since the save.
+            return message("Not run: " + b->name() + " changed on disk, and you have changes too. Save it first.");
+        open_repl(false, b->path, from);
+    });
 }
 
 // The group for a new REPL tab: the next pane on the screen, as pythonREPL

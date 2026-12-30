@@ -393,6 +393,10 @@ python_venv_path=
 # Where tabs that run Python open: true for the next pane, if there is one, false for
 # the current pane, or a pane's number counted from 0.
 open_repl_in_group=true
+# Save every changed file before a file runs (F5) and before a prompt opens (F4),
+# so that Python imports what the tabs show. false: F5 saves only the file that
+# it runs, and F4 saves nothing.
+save_all_on_run=true
 # Close a tab that runs Python as soon as it ends.
 view_auto_close=false
 # Up and Down step through a prompt's history. false: Alt+P and Alt+N do.
@@ -668,6 +672,7 @@ std::vector<IniProblem> Settings::load(const std::vector<IniLine> &lines) {
         python.open_repl_in_group = v;
         return std::string();
     });
+    in.flag("Python", "save_all_on_run", python.save_all_on_run);
     in.flag("Python", "view_auto_close", python.view_auto_close);
     in.flag("Python", "history_arrows", python.history_arrows);
 

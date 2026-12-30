@@ -777,6 +777,62 @@ def sizes(v, home):
     print("sizes: the height, and the division with the messages, after a restart, a hidden part and a wider window")
 
 
+FULL = """import os, signal, sys
+def draw(*_):
+    wide, high = os.get_terminal_size()
+    bar = "\\x1b[48;2;220;30;30m" + " " * wide + "\\x1b[0m"
+    rows = [f"\\x1b[{n};1Hrow {n}\\x1b[K" for n in range(2, high)]
+    sys.stdout.write(f"\\x1b[1;1H{bar}" + "".join(rows) + f"\\x1b[{high};1H{bar}")
+    sys.stdout.flush()
+signal.signal(signal.SIGWINCH, draw)
+sys.stdout.write("\\x1b[?1049h\\x1b[?25l")
+draw()
+while True:
+    signal.pause()
+"""
+
+
+def steady(v, home):
+    """A full-screen program keeps its place while the terminal gets lower: its last line stays, and its first does not blink."""
+    configure(home)
+    shell(home)
+    proj = make(home)
+    (home / "full.py").write_text(FULL)
+    with start(v, home, [proj, proj / "b.txt"], "b.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(CTRL, "t")
+        app.wait("terminal started")
+        sleep(0.3)
+        width, height = geometry(v, "b.txt")
+
+        def bars():
+            """Where the first pixel rows of the red bars are, by a column in the middle of the terminal."""
+            p = v.pixels((width - 200, 0, 1, height))
+            red = [p[4 * y + 2] > 180 and p[4 * y + 1] < 80 for y in range(height)]
+            return [y for y in range(1, height) if red[y] and not red[y - 1]]
+
+        type_text(v, f"python3 {home}/full.py\n")
+        wait_for(lambda: len(bars()) == 2, lambda: f"bars at {bars()}")
+        sleep(0.3)
+        last = bars()[-1]
+        top = int(re.findall(r"terminal tab at x=\d+ y=(\d+)", app.text())[-1]) - 17
+        v.move(600, top)
+        display.button(v.d, 1, 1, 0)
+        seen = []
+        for y in range(top, top + 90, 2):
+            v.move(600, y)
+            sleep(0.025)
+            seen.append(bars())
+        display.button(v.d, 1, 0, 0)
+        display.sync(v.d, 0)
+        assert all(s and s[-1] == last for s in seen), (last, seen)
+        # A slow computer may show a frame before the program has drawn.
+        assert sum(len(s) < 2 for s in seen) <= 2, seen
+        sleep(0.3)
+        assert len(bars()) == 2 and bars()[-1] == last, (last, bars())
+    print("steady: a full-screen program does not jump while the terminal is resized")
+
+
 def late_size(v, home):
     """The window changes its size while the terminal comes back, as when a maximized one gets its place late."""
     from display import resize, sync, wait_window
@@ -910,7 +966,7 @@ def messages(v, home):
 
 
 def run():
-    tests = [folders, keys, closing, flood, build, counts, changes_a_file, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, late_size, first_frame, messages]
+    tests = [folders, keys, closing, flood, build, counts, changes_a_file, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, steady, late_size, first_frame, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

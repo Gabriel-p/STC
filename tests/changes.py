@@ -301,6 +301,8 @@ def history_limits(v, home):
 
 def history_labels(v, home):
     """Which version is the one of now is told for large files and for those with a byte order mark; what cannot be read is said."""
+    from display import wait_window
+
     configure(home)
     row = "one two three four\n"
     cases = (("big.txt", row.encode() * 115000, ["as it is now", "2,2 MB"]),
@@ -325,7 +327,11 @@ def history_labels(v, home):
         sleep(0.3)
         f.chmod(0o200)
         type_text(v, "x")
-        app.save()
+        v.key(CTRL, "s")
+        app.wait("dialog “closed.txt” cannot be read any more")
+        wait_window(v, "STC")
+        sleep(0.3)
+        v.key(ALT, "o")
         app.wait("message closed.txt is saved, but the local history lacks the text from before: permission denied.")
         app.wait("history kept closed.txt")
         f.chmod(0o600)

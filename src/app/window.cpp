@@ -617,7 +617,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
 void Window::stop_timers() {
     for (guint *source : {&lsp_flush_timer, &status_idle, &completion_timer, &track_idle, &diagnostics_timer, &signature_timer,
                           &detail_timer, &name_timer, &hover_watch, &ruff_timer, &config_timer, &latex_idle, &inverse_timer,
-                          &latex_settle_timer, &search_timer, &search_idle, &replace_idle, &save_replaced_idle, &highlight_timer, &word_idle, &occurrence_timer,
+                          &latex_settle_timer, &search_timer, &search_idle, &replace_idle, &highlight_timer, &find_idle, &word_idle, &occurrence_timer,
                           &spell_timer, &slot_leave, &slant_timer, &line_scan_timer, &preview_timer, &changes_timer,
                           &branch_timer, &git_timer, &monitor_timer, &tree_timer, &rescan_timer, &follow_timer, &marks_timer,
                           &open_files_timer, &settings_timer, &settings_watch_timer, &lint_timer, &repl_timer, &editors_timer, &alert_timer,
@@ -773,6 +773,7 @@ Group &Window::ensure_group(int index) {
         g->vbar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, g->vadj);
         gtk_widget_set_name(g->vbar, "vbar");
         gtk_box_pack_start(GTK_BOX(row), g->vbar, false, false, 0);
+        build_scroll_marks(*g);
         g_signal_connect(g->vadj, "value-changed", callback([](GtkAdjustment *adj, Group *grp) {
             if (grp->vbar_busy) return;
             const auto line = static_cast<sptr_t>(gtk_adjustment_get_value(adj) + 0.5);
@@ -1430,7 +1431,7 @@ bool Window::close_tab(Group &g, int index) {
     // First what was asked for before: the tab would take the text with it, and
     // whether the save works decides if there is anything to ask.
     const bool reads = b->reloading && b->dirty;  // Its text was discarded.
-    if (views == 1 && (b->saving || b->held || reads || wished(Wish::SaveAs, b.get()) || wished(Wish::Revert, b.get()))) {
+    if (views == 1 && (under_way(b.get()) || reads || wished(Wish::SaveAs, b.get()) || wished(Wish::Revert, b.get()))) {
         wish(Wish::Close, b);
         message(b->name() + (reads ? " closes once it is read from the disk." : " closes once it is saved."));
         return true;
@@ -1605,6 +1606,11 @@ void set_shrinking(GtkWidget *label, const std::string &text, int least) {
 
 void Window::message(const std::string &text) {
     note("", text, sounds_wrong(text));
+    brief_message(text);
+}
+
+// One that the list of messages does not keep.
+void Window::brief_message(const std::string &text) {
     set_shrinking(status, text, 16);
     gtk_widget_set_tooltip_text(status, (text + "\nClick to list the messages before it.").c_str());
     message_shown = true;
@@ -1727,13 +1733,14 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         if (n->updated & (SC_UPDATE_V_SCROLL | SC_UPDATE_CONTENT)) {
             minimap_sync(g);
             sync_vbar(g);
+            if ((n->updated & SC_UPDATE_CONTENT) && g.shown && g.shown->highlighted) gtk_widget_queue_draw(g.vbar);
         }
         if (n->updated & SC_UPDATE_SELECTION) {
             view.edit.check_words();
             show_folded_caret(g);
             minimap_selection(g);
             if (g.index == focus) mark_words(g);
-            check_match(g);
+            check_selected(g);
         }
         if (n->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) match_brackets(view);
         if (signature_open >= 0 && g.index == focus) {
@@ -1775,6 +1782,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             // Results streaming into Find Results are not typing; leave the key trace to the edit.
             if (!b->results) changed = true;
             journal_record(b, n);
+            matches_edited(g);
             last_typed_us = g_get_monotonic_time();
             if (b->base || !b->open_hunks.empty()) schedule_changes(false);
             if (b->user_settings || (b->lang == Language::Csv && !b->diagnostics.empty())) recheck_soon();
@@ -2001,7 +2009,10 @@ bool Window::key(GdkEventKey *event) {
     }
     if (hover_card && !event->is_modifier) {
         hide_hover();
-        if (event->keyval == GDK_KEY_Escape) return true;
+        // The mouse may have brought the card up during a search: the same Escape
+        // closes the bar too.
+        const auto open = [](GtkWidget *bar) { return bar && gtk_widget_get_visible(bar); };
+        if (event->keyval == GDK_KEY_Escape && (terminal_focused() || !(open(find_bar) || open(search_bar)))) return true;
     }
     const bool after_dead_key = dead_key;
     if (!event->is_modifier) dead_key = event->keyval >= GDK_KEY_dead_grave && event->keyval <= GDK_KEY_dead_longsolidusoverlay;

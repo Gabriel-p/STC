@@ -346,7 +346,11 @@ void Window::close_folder() {
     main_files.reset();
     goto_cache.clear();
     tree_rules.clear();
-    if (tree_store) gtk_tree_store_clear(tree_store);
+    if (tree_store) {
+        tree_selecting = true;
+        gtk_tree_store_clear(tree_store);
+        tree_selecting = false;
+    }
     project_root.clear();
     tree_root.clear();
     show_sidebar(!sidebar_hidden);
@@ -973,6 +977,19 @@ void Window::refresh_dir(const std::string &rel) {
             gboolean loaded = false;
             gtk_tree_model_get(model, &parent, kLoaded, &loaded, -1);
             if (!loaded) return;
+            // When the selected row goes, GTK selects the next one. That must not
+            // preview it, and it does not stay selected, as a click would do nothing.
+            const auto selected = [&] {
+                GtkTreeIter row;
+                gchar *of = nullptr;
+                if (gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), nullptr, &row))
+                    gtk_tree_model_get(model, &row, kRel, &of, -1);
+                const std::string text = of ? of : "";
+                g_free(of);
+                return text;
+            };
+            const std::string chosen = selected();
+            tree_selecting = true;
             // Both lists are sorted the same way: merge them.
             GtkTreeIter child;
             bool valid = gtk_tree_model_iter_children(model, &child, &parent);
@@ -1004,6 +1021,8 @@ void Window::refresh_dir(const std::string &rel) {
                     insert_entry(tree_store, &parent, &child, rel, (*entries)[k++]);
                 }
             }
+            if (selected() != chosen) gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)));
+            tree_selecting = false;
             if (trace)
                 std::fprintf(stderr, "tree refresh rel=%s rows=%zu after_us=%ld merge_us=%ld\n", rel.c_str(),
                              entries->size(), long(merging - began), long(g_get_monotonic_time() - merging));
@@ -1270,7 +1289,13 @@ void Window::close_preview(Group &g, Buffer *b) {
 // A tab with changes stays with its name here, as nobody asks for each file.
 BufferPtr Window::open_hidden(const fs::path &where, Group &g) {
     const fs::path path = normalize(where);
-    if (BufferPtr b = text_of(path)) return b;
+    if (BufferPtr b = text_of(path)) {
+        if (!b->ready && !b->loading) {  // Its tab came back at the start, and was not shown yet.
+            b->failed = false;
+            load(b);
+        }
+        return b;
+    }
     if (BufferPtr moved = moved_to(path); moved && !moved->dirty) return take_along(moved, path), moved;
     auto b = make_buffer();
     b->path = path;
@@ -1377,9 +1402,19 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
         if (trace) std::fprintf(stderr, "tree renamed %s to %s\n", where.filename().c_str(), to.filename().c_str());
     }, !top);
     action(menu, dir ? "Delete Folder" : "Delete File", [this, where, rel, dir] {
-        if (dir && !confirm("Delete Folder", "Move “" + where.filename().string() + "” and everything in it to the trash?",
-                            "Move to Trash"))
-            return;
+        if (being_written(where)) return;
+        std::string lost;
+        for (const auto &b : open_under(where))
+            if (b->dirty) lost += (lost.empty() ? "" : ", ") + b->name();
+        if (!lost.empty()) lost = "Unsaved changes will be lost: " + lost + ".";
+        if (dir || !lost.empty()) {
+            std::string detail = "Move “" + where.filename().string() + "”" + (dir ? " and everything in it" : "") + " to the trash?";
+            if (!lost.empty()) detail += "\n\n" + lost;
+            dialog_open = true;  // Nothing else asks meanwhile.
+            const bool agreed = confirm(dir ? "Delete Folder" : "Delete File", detail, "Move to Trash");
+            dialog_open = false;
+            if (!agreed || being_written(where)) return;
+        }
         GFile *file = g_file_new_for_path(where.c_str());
         GError *error = nullptr;
         const bool ok = g_file_trash(file, nullptr, &error);
@@ -1389,9 +1424,10 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
             g_clear_error(&error);
             return;
         }
-        message("Moved " + where.filename().string() + " to the trash.");
+        close_deleted(where);
         refresh_dir(parent_rel(rel));
         check_disk();
+        message("Moved " + where.filename().string() + " to the trash.");
         if (trace) std::fprintf(stderr, "tree trashed %s\n", where.filename().c_str());
     }, !top);
     rule(menu);
@@ -1416,7 +1452,7 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
     action(menu, "Open Terminal Here", [this, folder] { open_terminal(folder); });
     action(menu, "Find in Folder…", [this, folder] {
         show_search();
-        gtk_entry_set_text(GTK_ENTRY(where_entry), folder == project_root ? "" : where_text(folder).c_str());
+        gtk_entry_set_text(GTK_ENTRY(where_entry), where_text(folder).c_str());
     });
     if (dir) {
         rule(menu);
@@ -1485,10 +1521,47 @@ bool Window::confirm(const std::string &title, const std::string &detail, const 
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s", detail.c_str());
     gtk_dialog_add_buttons(GTK_DIALOG(dialog), "_Cancel", GTK_RESPONSE_CANCEL, action_label, GTK_RESPONSE_OK, nullptr);
     gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
+    gtk_window_set_title(GTK_WINDOW(dialog), "STC");
     if (trace) std::fprintf(stderr, "confirm %s\n", title.c_str());
     const bool ok = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(dialog);
     return ok;
+}
+
+// The open files at a path or below it.
+std::vector<BufferPtr> Window::open_under(const fs::path &where) const {
+    std::vector<BufferPtr> out;
+    for (const auto &b : buffers)
+        if (!b->path.empty() && within(b->path, where)) out.push_back(b);
+    return out;
+}
+
+// A save that ends after the file went to the trash would make it again.
+bool Window::being_written(const fs::path &where) {
+    for (const auto &b : open_under(where))
+        if (under_way(b.get()) || (b->reloading && b->dirty) || being_replaced(b.get()) || wished(Wish::SaveAs, b.get())) {
+            message(b->name() + " is still being saved or read. Delete it once that is done.");
+            return true;
+        }
+    return false;
+}
+
+// Deleted in the side bar: its tabs go in every pane, without a question, as
+// that came before. "Reopen Closed Tab" does not offer them.
+void Window::close_deleted(const fs::path &where) {
+    const auto gone = open_under(where);
+    for (auto &g : groups) {
+        const auto drop = [&](bool shown) {
+            for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
+                if ((i == g->active) == shown && std::find(gone.begin(), gone.end(), g->tabs[i].buf) != gone.end()) drop_tab(*g, i);
+        };
+        drop(false);  // First, so that none of them is shown when the one in front goes.
+        drop(true);
+    }
+    for (const auto &b : gone) {
+        if (trace) std::fprintf(stderr, "closed deleted %s\n", b->name().c_str());
+        forget(b.get());
+    }
 }
 
 // A file or folder was renamed in the side bar: open files follow it.

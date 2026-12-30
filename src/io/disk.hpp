@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
@@ -36,9 +37,11 @@ bool same_file(const fs::path &a, const fs::path &b);
 bool holds(const fs::path &path, const Stamp &version);
 // Whether that file, whose stamp is `now`, still is this version. A program can
 // write a file and put its time back, but not the change time. If that is another
-// one the bytes tell, so this can take a while. A file that may not be read any
-// more has a new mode, which explains the change time.
+// one the bytes tell, so this can take a while.
 bool unchanged(const fs::path &path, const Stamp &now, const Stamp &version);
+// Whether nobody can tell, as the file may not be read any more. Its new mode
+// would explain the change time, and hides a new text just as well.
+bool unverified(const fs::path &path, const Stamp &now, const Stamp &version);
 
 uint64_t content_hash(std::string_view data);  // Fast, and never 0.
 uint64_t fnv1a(std::string_view data, uint64_t hash = 1469598103934665603ull);
@@ -93,13 +96,20 @@ private:
 // Atomically replaces a file: sibling temporary file, flush, external-change
 // check, rename and directory flush. The original is untouched on failure.
 struct SaveJob {
-    enum Status { Ok, Conflict, Exists, HardLinked, Failed };
+    enum Status {
+        Ok, Conflict, Exists, HardLinked, Failed,
+        Unread,   // Whether it changed is not known, as it may not be read.
+        Partial,  // Given by whoever has the text: it lacks the last edits.
+    };
     fs::path target;
     std::string bytes;    // UTF-8, with any byte order mark.
     std::string charset;  // What to write them as; cleared when it lacks a character.
     Stamp expected;
     bool overwrite = false, break_links = false;
     Status status = Failed;
+    // Called just before a file goes that is not the version seen.
+    Stamp seen;
+    std::function<void()> changed;
     Stamp result;
     fs::path written;
     std::string error, warning;

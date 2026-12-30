@@ -416,6 +416,72 @@ def folder_tree(v, home):
     print("folder_tree: menu without preview, rename, new file, up, back and restore")
 
 
+def delete_file(v, home):
+    """Delete File closes the file's tabs and opens no other file; unsaved changes are asked about."""
+    configure(home)
+    proj = home / "proj"
+    proj.mkdir(parents=True)
+    for name in "abcd":
+        (proj / f"{name}.py").write_text(f"print('{name}')\n")
+
+    def delete(name, count):
+        v.click(80, 63, which=3)  # The first file.
+        app.wait(f"tree menu file {name}", count=count)
+        for _ in range(6):  # Open, Open in New Pane Right, New File, New Folder, Rename, Delete File.
+            v.key("Down")
+            sleep(0.05)
+        v.key("Return")
+
+    with start(v, home, [proj, proj / "d.py", proj / "a.py"], "a.py (proj)", fresh=True) as app:
+        app.wait("menus filled")
+        app.wait(f"tree root={proj} project=1")
+        sleep(0.3)
+        since = len(app.text())
+        delete("a.py", 1)
+        app.wait("closed deleted a.py")
+        app.wait("tree trashed a.py")
+        app.wait("tree refresh rel= rows=3")
+        display.wait_window(v, "d.py (proj)")
+        sleep(0.5)
+        assert not (proj / "a.py").exists()
+        assert "preview " not in app.text()[since:], app.text()[since:]
+        # The row that took its place is not selected, so a click previews it.
+        v.click(80, 63)
+        app.wait("preview b.py")
+        display.wait_window(v, "b.py (proj)")
+        # Unsaved changes: Cancel keeps the file and the tab.
+        v.click(600, 300)
+        type_text(v, "x")
+        sleep(0.3)
+        delete("b.py", 1)
+        app.wait("confirm Delete File")
+        sleep(0.3)
+        display.wait_window(v, "STC")
+        v.key("Escape")
+        sleep(0.3)
+        assert (proj / "b.py").exists() and "closed deleted b.py" not in app.text()
+        since = len(app.text())
+        delete("b.py", 2)
+        app.wait("confirm Delete File", count=2)
+        sleep(0.3)
+        display.wait_window(v, "STC")  # The keys go to the question.
+        v.click(494, 353)  # Move to Trash.
+        app.wait("closed deleted b.py")
+        app.wait("tree refresh rel= rows=2")
+        sleep(0.3)
+        assert not (proj / "b.py").exists()
+        # Another program deletes the selected file: nothing opens.
+        v.click(80, 63)
+        app.wait("preview c.py")
+        sleep(0.3)
+        since = len(app.text())
+        (proj / "c.py").unlink()
+        wait_for(lambda: "tree refresh rel= rows=1" in app.text(), "c.py is still listed", 8)
+        sleep(0.3)
+        assert "preview " not in app.text()[since:], app.text()[since:]
+    print("delete_file: tabs close, nothing opens, unsaved changes ask")
+
+
 def dialog_shown(v):
     """The About dialog is light, over the dark editor in the middle of the window."""
     return sum(luminance(c) > 200 for c in overview_row(v, 300, 440, 200)) > 150
@@ -811,6 +877,9 @@ def overview_row(v, x, y, width=100):
     return [(data[i + 2], data[i + 1], data[i]) for i in range(0, len(data), 4)]
 
 
+TEAL, GOLD = (0x5F, 0xB4, 0xB4), (0xFA, 0xC7, 0x61)  # The matches of a search, and those selected.
+
+
 def near(colour, target, slack=40):
     return all(abs(a - b) <= slack for a, b in zip(colour, target))
 
@@ -847,7 +916,7 @@ def marks(v, home):
         v.key(CTRL, "f")
         sleep(0.3)
         type_text(v, "compute(1")
-        found = lambda n: sum(near(c, amber) for c in overview_row(v, x + 6, y + n * 3))  # noqa: E731
+        found = lambda n: sum(near(c, TEAL, 25) for c in overview_row(v, x + 6, y + n * 3))  # noqa: E731
         wait_for(lambda: found(13) >= 6, lambda: f"no highlight on line 13: {overview_row(v, x + 6, y + 39)}")
         assert found(1) >= 6 and found(2) < 3, (found(1), found(2))
         v.key("Escape")
@@ -859,11 +928,10 @@ def find_leftovers(v, home):
     """Closing the find bar clears the tabs left while it searched, and a wrong pattern replaces nothing and says so."""
     for name in ("a.py", "b.py"):
         (home / name).write_text("\n".join(f"value_{i} = compute({i})" for i in range(60)) + "\n")
-    amber = (0xF9, 0xAE, 0x58)
     with start(v, home, [home / "a.py", home / "b.py"], "b.py", fresh=True) as app:
         app.wait("minimap group=0 b.py at")
         x, y = map(int, re.findall(r"minimap group=0 b\.py at x=(\d+) y=(\d+)", app.text())[-1])
-        found = lambda: sum(near(c, amber) for c in overview_row(v, x + 6, y + 13 * 3)) >= 6  # noqa: E731
+        found = lambda: sum(near(c, TEAL, 25) for c in overview_row(v, x + 6, y + 13 * 3)) >= 6  # noqa: E731
         v.key(CTRL, "f")
         sleep(0.3)
         type_text(v, "compute(1")
@@ -1110,11 +1178,8 @@ def many_carets(v, home):
         sleep(0.2)
         assert "message 21000 selections" not in app.text()
         v.key("Escape")
-        # Alt+F3, whose first press takes the word, and Split into Lines ask
-        # too, and go on when told to.
+        # Alt+F3 and Split into Lines ask too, and go on when told to.
         v.key(CTRL, "Home")
-        v.key(ALT, "F3")
-        sleep(0.2)
         v.key(ALT, "F3")
         app.wait("dialog Edit in 21,000 places at once?", count=2)
         sleep(0.2)
@@ -1144,7 +1209,7 @@ def many_carets(v, home):
         assert file.read_text() == "a b c d\n" * 21000, file.read_text()[-40:]
         # Alt+F3 accepted. The text stays where it is.
         v.key(CTRL, "Home")
-        v.key(ALT, "F3")
+        v.key(SHIFT, "Right")
         sleep(0.3)
         shown = v.pixels((326, 100, 300, 300))
         v.key(ALT, "F3")
@@ -1173,41 +1238,36 @@ def many_carets(v, home):
 
 
 def counted_places(v, home):
-    """STC asks about all the places there will be, also those that Alt+F3 leaves as they are."""
+    """STC asks about the places there will be, which are those of the last selection only."""
     configure(home)
     file = home / "both.txt"
-    for dogs, cats, asked in ((10000, 10001, "Edit in 20,001 places at once?"), (25999, 26000, "51,999 places are too many")):
-        file.write_text("dog\n" * dogs + "cat\n" * cats)
+    for cats, asked in ((20001, "Edit in 20,001 places at once?"), (50001, "50,001 places are too many")):
+        file.write_text("dog\n" * 100 + "cat\n" * cats)
         with start(v, home, [file], "both.txt", fresh=True) as app:
             app.wait("menus filled")
             v.key(CTRL, "g")
             sleep(0.2)
-            type_text(v, str(dogs + 2))
+            type_text(v, "102")
             v.key("Return")
             sleep(0.3)
             v.key("Home")
             v.key(CTRL, SHIFT, "Home")
-            v.key(CTRL, SHIFT, "l")  # All dogs and one cat, which is the main one.
-            if dogs > 20000:
-                app.wait("dialog Edit in 26,000 places at once?")
-                sleep(0.2)
-                v.key(ALT, "e")
-            app.wait(f"| {dogs + 1} selections")
-            questions = app.text().count("dialog ")
+            v.key(CTRL, SHIFT, "l")  # All dogs and one cat, which is the last.
+            app.wait("| 101 selections")
             v.key(ALT, "F3")
             app.wait(f"dialog {asked}")
-            assert app.text().count("dialog ") == questions + 1, re.findall("dialog.*", app.text())
+            assert app.text().count("dialog ") == 1, re.findall("dialog.*", app.text())
             sleep(0.2)
             v.key("Escape")  # Nothing changes.
             sleep(0.3)
-            assert re.findall(r"\| (\d+) selections", app.text())[-1] == str(dogs + 1)
-            if dogs < 20000:
+            assert re.findall(r"\| (\d+) selections", app.text())[-1] == "101"
+            if cats < 50000:
                 v.key(ALT, "F3")
                 app.wait(f"dialog {asked}", count=2)
                 sleep(0.2)
                 v.key(ALT, "e")
                 app.wait("| 20001 selections")
-    print("counted_places: 20,001 of two kinds are asked about, and 51,999 refused")
+    print("counted_places: 20,001 are asked about, and 50,001 refused")
 
 
 def dense_carets(v, home):
@@ -1392,14 +1452,14 @@ def word_marks(v, home):
         lines[i] = "value = value + 1"
     lines[40] = "values = revalue"  # Not the word.
     (home / "w.py").write_text("\n".join(lines) + "\n")
-    word, amber = (0xF2, 0xF5, 0xF9), (0xF9, 0xAE, 0x58)
+    word = (0xF2, 0xF5, 0xF9)
     with start(v, home, [home / "w.py"], "w.py", fresh=True) as app:
         app.wait("minimap group=0 w.py at")
         app.wait("italics on")
         sleep(0.4)
         x, y = map(int, re.findall(r"minimap group=0 w\.py at x=(\d+) y=(\d+)", app.text())[-1])
         row = y + 2 * ROW + 12
-        count = lambda n, colour: sum(near(c, colour, 40 if colour == amber else 14) for c in overview_row(v, x + 4, y + n * 3))  # noqa: E731
+        count = lambda n, colour: sum(near(c, colour, 25 if colour == TEAL else 14) for c in overview_row(v, x + 4, y + n * 3))  # noqa: E731
         second = (326 + 8 * 9 - 1, y + 20 * ROW + 3, 45, 18)  # The second "value" of line 21.
         before = v.pixels(second)
         assert count(60, word) == 0
@@ -1413,10 +1473,10 @@ def word_marks(v, home):
         v.key(CTRL, "f")
         sleep(0.3)
         type_text(v, "other_7")
-        wait_for(lambda: count(70, amber) >= 5, lambda: f"no search highlight: {overview_row(v, x + 4, y + 210)}")
+        wait_for(lambda: count(70, TEAL) >= 5, lambda: f"no search highlight: {overview_row(v, x + 4, y + 210)}")
         assert count(60, word) == 0, "the word is still marked during a search"
         v.key("Escape")
-        wait_for(lambda: count(70, amber) == 0, "search highlight not cleared")
+        wait_for(lambda: count(70, TEAL) == 0, "search highlight not cleared")
         # Nothing selected, nothing marked.
         v.click(330, row)
         v.key("Down")
@@ -1557,10 +1617,16 @@ def added_folders(v, home):
         type_text(v, "needle")
         v.key("Return")
         app.wait("search done files=2 matches=2 ")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.4)
+        v.key("Tab")  # Where: everything again.
+        v.key(CTRL, "a")
+        v.key("BackSpace")
         v.key("Escape")
+        sleep(0.4)
         # Remove the first folder: the next one takes its place.
-        v.click(60, 88, which=3)
-        app.wait("tree menu folder ")
+        v.click(60, 88 + 22, which=3)  # Below z.py and Find Results.
+        app.wait("tree menu folder .")
         for _ in range(3):  # Over Hidden Files and Refresh.
             v.key("Up")
             sleep(0.1)
@@ -2415,7 +2481,7 @@ def copy_selections(v, home):
 
 
 def touching(v, home):
-    """Selections that touch are pasted over one by one, and Alt+F3 keeps those that only touch a match."""
+    """Selections that touch are pasted over one by one, and Alt+F3 goes by the last of them."""
     configure(home)
     a, b = home / "a.txt", home / "b.txt"
     many = "".join(f"{i:03}\n" for i in range(100))
@@ -2449,7 +2515,7 @@ def touching(v, home):
         # The same at touching places with Paste and Indent.
         v.key(CTRL, "a")
         v.key("BackSpace")
-        put(v, "x XXX")
+        put(v, "y XXX")
         v.key(CTRL, "v")
         sleep(0.2)
         v.key(SHIFT, "Left")
@@ -2459,14 +2525,14 @@ def touching(v, home):
         v.key(CTRL, SHIFT, "v")
         app.wait("pasted indented")
         app.save()
-        assert b.read_text() == "x ppp", b.read_text()
+        assert b.read_text() == "y ppp", b.read_text()
         # Alt+F3 with what Find has selected.
         v.key(CTRL, "f")
         sleep(0.2)
         v.key(SHIFT, "Tab")
         v.key(SHIFT, "Tab")
         v.key("space")  # Regular expression.
-        for there, want in (("fooBar", "xx"), ("foo Bar", "x x"), ("fooBar Bar", "xx x"), ("Barfoofoo", "xxx")):
+        for there, want in (("fooBar", "foox"), ("foo Bar", "foo x"), ("fooBar Bar", "foox x"), ("Barfoofoo", "Barxx")):
             v.key("Escape")
             v.key(CTRL, "a")
             put(v, there)
@@ -2489,82 +2555,110 @@ def touching(v, home):
 
 
 def whole_words(v, home):
-    """What is selected as a whole word is looked for as one, however it was selected; a part of a word is not."""
+    """Alt+F3 and Ctrl+D select what Sublime Text 4215 does: whole words from a caret, the text everywhere from a selection."""
     configure(home)
     path = home / "w.txt"
-    text = "cat catalog bobcat cat catapult cat_1 cat\n"
-    words, parts = "x catalog bobcat x catapult cat_1 x\n", "xt xtalog bobxt xt xtapult xt_1 xt\n"
+    text = "cat catalog bobcat Cat catapult cat_1 cat\n"
+    words, everywhere = "x catalog bobcat x catapult cat_1 x\n", "x xalog bobx x xapult x_1 x\n"
+    by_case = "x catalog bobcat Cat catapult cat_1 x\n"
     path.write_text(text)
+    word, f3, d = [(SHIFT, "Right")] * 3, (ALT, "F3"), (CTRL, "d")
+    skip = [(CTRL, "k"), d]
     with start(v, home, [path], "w.txt", fresh=True) as app:
         app.wait("menus filled")
-        ways = {
-            "caret, Alt+F3 twice": ([], [(ALT, "F3")] * 2, words),
-            "word, Alt+F3": ([(SHIFT, "Right")] * 3, [(ALT, "F3")], words),
-            "backwards, Alt+F3": ([("Right",)] * 3 + [(SHIFT, "Left")] * 3, [(ALT, "F3")], words),
-            "Ctrl+D from a caret": ([], [(CTRL, "d")] * 3, words),
-            "Ctrl+D from a word": ([(SHIFT, "Right")] * 3, [(CTRL, "d")] * 2, words),
-            "part, Alt+F3": ([(SHIFT, "Right")] * 2, [(ALT, "F3")], parts),
-            "part, Ctrl+D": ([(SHIFT, "Right")] * 2, [(CTRL, "d")] * 6, parts),
-            "two of them, then Alt+F3": ([(SHIFT, "Right")] * 3, [(CTRL, "d"), (ALT, "F3")], words),
-        }
-        for name, (before, then, want) in ways.items():
+
+        def check(name, keys, want, content=text):
+            put(v, content)
+            v.key(CTRL, "a")
+            v.key(CTRL, "v")
+            sleep(0.1)
             v.key(CTRL, "Home")
-            for keys in before + then:
-                v.key(*keys)
+            for k in keys:
+                v.key(*k)
                 sleep(0.05)
             v.key("x")
             app.save()
             assert path.read_text() == want, (name, path.read_text())
-            v.key(CTRL, "z")
-            app.save()
-            assert path.read_text() == text, (name, path.read_text())
             v.key("Escape")
-        # What Ctrl+D did before does not count for selections made in another way.
-        mixed = "dog\ncat\ncatalog bobcat cat dog dogma\n"
-        for before in ([], [(CTRL, "d"), ("Escape",)], [(SHIFT, "Right"), (CTRL, "d"), ("Escape",)]):
-            v.key(CTRL, "a")
-            put(v, mixed)
-            v.key(CTRL, "v")
-            sleep(0.2)
-            v.key(CTRL, "Home")
-            for keys in before + [(CTRL, "Home"), (SHIFT, "Down"), (SHIFT, "Down"), (CTRL, SHIFT, "l"), (ALT, "F3")]:
-                v.key(*keys)
-                sleep(0.05)
-            v.key("x")
-            app.save()
-            assert path.read_text() == "x\nx\ncatalog bobcat x dog dogma\n", (before, path.read_text())
-            v.key("Escape")
-        # Nor when the text has changed since, and they are at the same places.
-        for before in ([], [(SHIFT, "Right")] * 3 + [(CTRL, "d"), ("Escape",)]):
-            v.key(CTRL, "a")
-            put(v, "cat_cat\ncatalog bobcat cat\n")
-            v.key(CTRL, "v")
-            sleep(0.2)
-            v.key(CTRL, "Home")
-            for keys in before + [(CTRL, "Home")] + [("Right",)] * 3 + [("Delete",), ("Return",), (CTRL, "Home"), (SHIFT, "Down"), (SHIFT, "Down"), (CTRL, SHIFT, "l"), (ALT, "F3")]:
-                v.key(*keys)
-                sleep(0.05)
-            v.key("x")
-            app.save()
-            assert path.read_text() == "x\nx\ncatalog bobcat x\n", (before, path.read_text())
-            v.key("Escape")
-        v.key(CTRL, "a")
-        put(v, text)
-        v.key(CTRL, "v")
+
+        lines = [(SHIFT, "Down"), (SHIFT, "Down"), (CTRL, SHIFT, "l")]
+        mixed = "cat\ndog\ncatdog cat dog\n"
+        for case in (
+            ("caret", [f3], words), ("caret in a word", [("Right",), f3], words), ("twice", [f3, f3], everywhere),
+            ("word", [*word, f3], everywhere), ("backwards", [("Right",)] * 3 + [(SHIFT, "Left")] * 3 + [f3], everywhere),
+            ("part", [*word[1:], f3], everywhere.replace("x", "xt")), ("after Ctrl+D", [d, d, f3], everywhere),
+            ("Ctrl+D from a caret", [d] * 5, words), ("Ctrl+D from a word", [*word] + [d] * 9, everywhere),
+            ("part, Ctrl+D", [*word[1:]] + [d] * 6, everywhere.replace("x", "xt")), ("Ctrl+D, Escape, Ctrl+D", [d, ("Escape",)] + [d] * 5, words),
+            ("only whole at first", [d, d, ("Escape",)] + [d] * 7, everywhere),
+            # It goes round at the end, and skips the newest.
+            ("round", [("Right",)] * 8 + [d] * 3, "x red x red_1 redo x\n", "red red Red red_1 redo red\n"),
+            ("round, skip", [("Right",)] * 8 + [d] * 3 + skip, "red x x red_1 redo x\n", "red red Red red_1 redo red\n"),
+            ("round, skip twice", [("Right",)] * 8 + [d] * 3 + skip * 2, "x red x red_1 redo x\n", "red red Red red_1 redo red\n"),
+            ("skip from a caret", skip, "red x red\n", "red red red\n"), ("skip the last one", [d, d, *skip], "x red\n", "red red\n"), ("skip the only one", [d, *skip], "x x\n", "red x\n"),
+            # Carets take their words first, and the last one goes on.
+            ("carets, Ctrl+D", [(ALT, SHIFT, "Down"), d], "x\nx\ncatdog cat dog\n", mixed), ("carets, Ctrl+D twice", [(ALT, SHIFT, "Down"), d, d], "x\nx\ncatdog cat x\n", mixed),
+            ("lines, Ctrl+D", [*lines, d], "x\nx\ncatx cat dog\n", mixed), ("overlapping, Ctrl+D", [*word[1:], d, d, d], "xx xa\n", "aaaa aaa\n"),
+            ("blanks, Ctrl+D", [("Right",)] * 2 + [d, d], "axbxc  d\n", "a  b  c  d\n"), ("signs, Ctrl+D", [("Right",)] * 3 + [d], "a x b == c\n", "a == b == c\n"),
+            ("signs on both sides", [("Right",)] * 2 + [d], "axb) (c)\n", "a (b) (c)\n"), ("line end, Ctrl+D", [("End",), d], "abxcd\n", "ab  \ncd\n"),
+            # The last of several decides, and the others go.
+            ("two carets", [(ALT, SHIFT, "Down"), f3], "cat\nx\ncatdog cat x\n", mixed),
+            ("the other way", [("Down",), (ALT, SHIFT, "Up"), f3], "cat\nx\ncatdog cat x\n", mixed),
+            ("two selections", [*lines, f3], "cat\nx\ncatx cat x\n", mixed),
+            # Between words, a caret takes the blanks or the signs that part two words.
+            ("blanks", [("Right",)] * 2 + [f3], "axbxc\n", "a  b  c\n"), ("signs", [("Right",)] * 2 + [f3], "axbxc == d\n", "a==b==c == d\n"),
+            ("signs alone", [("Right",)] * 3 + [f3], "a =x= b == c\n", "a == b == c\n"), ("empty line", [f3], "x\n\nab\n", "\n\nab\n"),
+            ("overlapping", [("Right",), *word[1:], f3], "xa b xa\n", "aaa b aaa\n"),
+        ):
+            check(*case)
+        # The find bar's Aa makes it go by the case.
+        v.key(CTRL, "f")
         sleep(0.2)
-        v.key(CTRL, "Home")
-        sleep(0.6)
-        # A double click selects a word too.
-        marked = app.text().count("word marks cat: 3")
-        y = 12 + int(re.findall(r"minimap group=0 w\.txt at x=\d+ y=(\d+)", app.text())[-1])
-        v.click(318, y)
-        v.click(318, y)
-        app.wait("word marks cat: 3", count=marked + 1)
-        v.key(ALT, "F3")
-        v.key("x")
-        app.save()
-        assert path.read_text() == words, path.read_text()
-    print("whole_words: Ctrl+D and Alt+F3 take what the marks show")
+        for _ in range(3):
+            v.key(SHIFT, "Tab")
+        v.key("space")
+        v.key("Escape")
+        check("case, caret", [f3], by_case)
+        check("case, word", [*word, f3], everywhere.replace(" x ", " Cat "))
+        check("case, Ctrl+D", [d] * 4, by_case)
+    print("whole_words: Alt+F3 and Ctrl+D as Sublime Text")
+
+
+def undo_selection(v, home):
+    """Ctrl+U takes back Ctrl+D and the other commands that add places, one at a time, and Ctrl+Shift+D goes to the copy below."""
+    configure(home)
+    path = home / "u.txt"
+    path.write_text("\n")
+    d, u, below, dup = (CTRL, "d"), (CTRL, "u"), (ALT, SHIFT, "Down"), (CTRL, SHIFT, "d")
+    right, reds = ("Right",), "red red red red\n"
+    three = "ab\ncd\nef\n"
+    with start(v, home, [path], "u.txt", fresh=True) as app:
+        app.wait("menus filled")
+        for text, keys, want in (
+            (reds, [d, d, d, u], "x x red red\n"), (reds, [right, d, d, d, u, u, u], "rxed red red red\n"), (reds, [d, d, d, u, d], "x x x red\n"),
+            (reds, [d, d, (CTRL, "k"), d, u], "x x red red\n"), (reds, [right, (ALT, "F3"), u], "rxed red red red\n"),
+            (three, [below, below, u], "xab\nxcd\nef\n"), (three, [(CTRL, "a"), (CTRL, SHIFT, "l"), u], "x"), (three, [(CTRL, "l"), (CTRL, "l"), u], "xcd\nef\n"),
+            # After a move there is nothing to go back to, and whole words still are.
+            (reds, [d, d, ("Escape",), ("End",), u], "red red red redx\n"), ("red red redo red\n", [d, d, d, u, d], "x x redo x\n"),
+            ("abcd\nef\n", [right, dup], "abcd\naxbcd\nef\n"), ("abcd\nef\n", [dup], "abcd\nxabcd\nef\n"), ("abcd", [right, dup], "abcd\naxbcd"),
+            ("abcd\n", [(CTRL, "End"), dup], "abcd\n\nx"), ("abcd\n", [right, (SHIFT, "Right"), (SHIFT, "Right"), dup], "abcxd\n"),
+            (three, [(SHIFT, "Down"), dup], "ab\nxcd\nef\n"), (three, [right, below, dup], "ab\naxb\ncd\ncxd\nef\n"),
+            ("red red\n", [d, d, right, dup], "red red\nredx red\nred redx\n"), ("abab\n", [(SHIFT, "Right"), (SHIFT, "Right"), d, dup], "abxabx\n"),
+            ("abcd\n", [right, dup, (CTRL, "z")], "axbcd\n"),
+        ):
+            put(v, text)
+            v.key(CTRL, "a")
+            v.key(CTRL, "v")
+            sleep(0.1)
+            v.key(CTRL, "Home")
+            for k in keys:
+                v.key(*k)
+                sleep(0.05)
+            v.key("x")
+            app.save()
+            assert path.read_text() == want, (text, keys, path.read_text())
+            v.key("Escape")
+        app.wait("message There is no earlier selection to go back to.")
+    print("undo_selection: Ctrl+U, and copies of lines and selections")
 
 
 def lists(v, home):
@@ -2643,6 +2737,168 @@ def match_look(v, home):
     print("match_look: one filled, the others outlined, none after the search")
 
 
+def scroll_marks(v, home):
+    """As in Sublime Text, the matches are marked on the scrollbar for the whole file, and Ctrl+D and Alt+F3 go into the find bar."""
+    configure(home)
+    lines = [f"value_{i} = {i}" for i in range(2000)]
+    for i in (2, 500, 1000, 1500):
+        lines[i] = "zebra = 1"
+    lines[700] = "zebras = 1"
+    (home / "a.py").write_text("\n".join(lines) + "\n")
+    (home / "b.txt").write_text("alpha beta gamma delta epsilon\n" * 130000)
+    top, height = 37, 532 - 37  # Of the scrollbar, above the find bar.
+
+    def rows(colour):
+        column = v.pixels((796, top, 1, height))
+        return [y for y in range(height) if near(column[4 * y:4 * y + 3][::-1], colour, 50)]  # Fainter over the handle.
+
+    def at(*places):  # 2,001 lines, and the page that may follow the last one.
+        return [int(line * height / 2022) for line in places]
+
+    def shows(teal, gold):
+        def same(seen, want):
+            seen = [y for y in seen if y > 30]  # The handle is over the first ones.
+            return len(seen) == len(want) and all(abs(a - b) <= 1 for a, b in zip(seen, want))
+        wait_for(lambda: same(rows(TEAL), at(*teal)) and same(rows(GOLD), at(*gold)),
+                 lambda: f"marked {rows(TEAL)} {rows(GOLD)}, wanted {at(*teal)} {at(*gold)}", 5)
+
+    with start(v, home, [home / "a.py", home / "b.txt"], "b.txt", fresh=True) as app:
+        v.key(ALT, "1")
+        display.wait_window(v, "a.py")
+        app.wait("minimap group=0 a.py at")
+        shows([], [])
+        v.key(CTRL, "f")
+        sleep(0.3)
+        type_text(v, "zebra")
+        app.wait("find 1 of 5 matches")
+        shows([500, 700, 1000, 1500], [])
+        v.key("Return")
+        shows([700, 1000, 1500], [500])
+        # From a caret in the text: whole words only, in the find bar too.
+        v.click(326 + 9, 47 + 11 * ROW)
+        shows([500, 700, 1000, 1500], [])
+        v.key(CTRL, "d")
+        app.wait("find 2 of 4 matches")
+        shows([1000, 1500], [500])
+        v.key(CTRL, "d")
+        app.wait("find 4 matches")
+        shows([1500], [500, 1000])
+        v.key(CTRL, "u")
+        shows([1000, 1500], [500])
+        v.key(ALT, "F3")  # Now it is selected, so this takes the longer word too.
+        app.wait("find 5 matches")
+        shows([], [500, 700, 1000, 1500])
+        # Another word takes its place in the field.
+        v.key(CTRL, "Home")
+        v.key(CTRL, "d")
+        app.wait("find 1 of 1 match")
+        v.key("Escape")
+        v.key("Escape")
+        shows([], [])
+        # The end of a long file is searched later, while the bar is there.
+        v.key(ALT, "2")
+        display.wait_window(v, "b.txt")
+        v.key(CTRL, "f")
+        sleep(0.3)
+        v.key(CTRL, "a")
+        type_text(v, "gamma")
+        app.wait("find 1 of 130000 matches", timeout=20)
+        wait_for(lambda: len(rows(TEAL)) > height - 60, lambda: f"only {len(rows(TEAL))} rows of {height}", 5)
+    print("scroll_marks: matches on the scrollbar, the selected ones in gold, and the find bar follows Ctrl+D and Alt+F3")
+
+
+def find_shows(v, home):
+    """A match out of view comes to the middle, one in view stays, and a text that is not there leaves nothing marked."""
+    configure(home)
+    lines = [f"value_{i} = {i}\n" for i in range(600)]
+    lines[300] = "house = 1\n"
+    lines[305] = "mouse = 1\n"
+    (home / "a.py").write_text("".join(lines))
+    (home / "b.py").write_text("cat = 1\n")
+    gold = (0xFA, 0xC7, 0x61)
+
+    def ground(row, x):
+        """The colour behind five letters."""
+        data = v.pixels((x, 38 + row * ROW, 45, ROW))
+        pixels = [tuple(data[i:i + 3][::-1]) for i in range(0, len(data), 4)]
+        return max(set(pixels), key=pixels.count)
+
+    with start(v, home, [home / "b.py", home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        v.key(CTRL, "f")
+        sleep(0.3)
+        type_text(v, "house")
+        app.wait("find 1 of 1 match")
+        sleep(0.3)
+        first = first_line(app)
+        assert 286 <= first <= 292, first  # Some 22 lines are in view.
+        assert near(ground(300 - first, 325), gold, 4), ground(300 - first, 325)
+        # One in view does not move the text.
+        v.key(CTRL, "a")
+        type_text(v, "mouse")
+        app.wait("find 1 of 1 match", count=2)
+        sleep(0.3)
+        assert first_line(app) == first, (first_line(app), first)
+        v.key(CTRL, "a")
+        type_text(v, "house")
+        app.wait("find 1 of 1 match", count=3)
+        # Another tab has the next text, and the first one does not.
+        v.key(ALT, "1")
+        display.wait_window(v, "b.py")
+        v.key(CTRL, "f")
+        sleep(0.2)
+        v.key(CTRL, "a")
+        type_text(v, "cat")
+        app.wait("find 1 of 1 match", count=4)
+        v.key(ALT, "2")
+        display.wait_window(v, "a.py")
+        assert "message Unable to find cat" not in app.text()
+        v.key("F3")
+        app.wait("message Unable to find cat")
+        sleep(0.4)
+        assert first_line(app) == first, (first_line(app), first)
+        # Neither filled nor selected: as the empty part of its line.
+        assert ground(300 - first, 325) == ground(300 - first, 500), "house is still marked"
+        # The list of messages is not filled with these.
+        assert "note [] Unable" not in app.text()
+        v.key("Escape")
+    print("find_shows: in the middle, still when in view, and nothing marked for a text that is not there")
+
+
+def one_escape(v, home):
+    """One Escape hides the find bar, also with the card of a name under the mouse, or after Find in Files."""
+    python_settings(home, type_checker="none", ruff="false")
+    (home / "a.py").write_text("def here(x, y=1):\n    return x\n\n\n" + "here(3)\n" * 30)
+    with start(v, home, [home / "a.py"], "a.py", fresh=True) as app:
+        app.wait("minimap group=0 a.py at")
+        app.wait("italics on")
+        sleep(0.6)
+        height = geometry(v, "a.py")[1]
+
+        def bar():
+            return v.pixels((4, height - 48, 1, 1))
+
+        none = bar()
+        v.move(120, 300)
+        for case in "alone", "card", "files":
+            if case == "files":
+                v.move(120, 300)
+                v.key(CTRL, SHIFT, "f")
+                sleep(0.4)
+            v.key(CTRL, "f")
+            sleep(0.3)
+            type_text(v, "x")
+            if case == "card":
+                v.move(326 + 22, 38 + 4 * ROW + 11)
+                sleep(0.05)
+                v.move(326 + 18, 38 + 4 * ROW + 11)
+                app.wait("hover shown")
+            assert bar() != none, case
+            v.key("Escape")
+            wait_for(lambda: bar() == none, f"{case}: the bar is still there", 3)
+    print("one_escape: alone, with a card, and after Find in Files")
+
+
 def tab_minimaps(v, home):
     """The minimap is shown or hidden for one tab, which is remembered; the settings say how a file opens."""
     configure(home, "minimap=true\n\n[LaTeX]\nminimap=false\n")
@@ -2711,7 +2967,7 @@ def lost_selection(v, home):
     print("lost_selection: the colour of the selection stays dark behind the text")
 
 
-TESTS = [match_look, tab_minimaps, lists, lost_selection, copy_selections, touching, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, counted_places, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
+TESTS = [match_look, scroll_marks, find_shows, one_escape, undo_selection, tab_minimaps, lists, lost_selection, copy_selections, touching, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, delete_file, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, counted_places, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

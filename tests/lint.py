@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from editor import CTRL, desktop, sleep, wait_for  # noqa: E402
+import display  # noqa: E402  The one above says where it is.
 from brackets import KEYS, SHIFT  # noqa: E402
 from servers import MORE, command, go, last, section, typed  # noqa: E402
 from workflow import configure, start, type_text  # noqa: E402
@@ -120,6 +121,23 @@ def taken_over(v, home):
     print("taken_over: with a language server only its problems are shown")
 
 
+def corrected(v, home):
+    """Problems go when another program corrects the file, and come when it breaks it."""
+    configure(home)
+    path = home / "data.json"
+    path.write_text('{"a": 1,}\n')
+    with start(v, home, [path], "data.json", fresh=True) as app:
+        app.wait("lint data.json count=1")
+        for text, count, times in (('{"a": 11}\n', 0, 1), ('{"a": 11,}\n', 1, 2)):
+            path.write_text(text)
+            display.focus(v.d, v.root, 1, 0)
+            display.sync(v.d, 0)
+            sleep(0.3)
+            display.wait_window(v, "data.json")
+            app.wait(f"lint data.json count={count}", 10, count=times)
+    print("corrected: as the file on the disk is")
+
+
 def renamed(v, home):
     """After Save As with another ending no problem of before is left, and a server hears that the old file is closed."""
     from projects import focus
@@ -192,7 +210,7 @@ def blocks(v, home):
     print("blocks: JSON, YAML, JavaScript, CSS and HTML fold, and a line of each can be commented")
 
 
-TESTS = [problems, unchecked, taken_over, renamed, blocks]
+TESTS = [problems, unchecked, taken_over, corrected, renamed, blocks]
 
 
 def run():

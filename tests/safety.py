@@ -1584,6 +1584,128 @@ def same_time(v, home):
     print("same_time: told and kept before a save, and read again before F5; a new mode is no change")
 
 
+def answer(v, app, dialog, key):
+    app.wait(f"dialog {dialog}", 10)
+    wait_window(v, "STC")
+    sleep(0.3)
+    v.key(*key)
+
+
+def unsaved_edits(v, home, texts, front):
+    """Leaves an "a" in the checkpoint of each file and a "b" in its log, as a start finds them."""
+    for name, text in texts.items():
+        (home / name).write_text(text)
+    with start(v, home, [home / n for n in texts], front, fresh=True) as app:
+        app.wait("menus filled")
+        for letter in "ab":
+            for n, name in enumerate(texts):
+                if name == front:
+                    continue
+                v.key(ALT, str(n + 1))
+                focus(v, name)
+                v.key(letter)
+            sleep(1.4)
+        v.key(ALT, str(len(texts)))
+        focus(v, front)
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+
+
+def partly_recovered(v, home):
+    """Text without its last edits replaces a file only if you say so, also at the start after that."""
+    configure(home)
+    path = home / "notes.txt"
+    unsaved_edits(v, home, {"notes.txt": "one\n", "z.txt": "z\n"}, "z.txt")
+    (log,) = (home / ".local/state/stc/recovery").rglob("*.log")
+    log.unlink()
+    question = "The last edits of “notes.txt” could not be recovered"
+    with start(v, home, [], "z.txt") as app:
+        app.wait("menus filled")
+        command(v, "save all")
+        answer(v, app, question, ["Escape"])
+        sleep(0.3)
+        assert path.read_text() == "one\n"
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, [], "z.txt") as app:
+        app.wait("menus filled")
+        command(v, "save all")
+        answer(v, app, question, [ALT, "s"])
+        wait_for(lambda: path.read_text() == "aone\n", lambda: path.read_text(), 10)
+        v.key(ALT, "1")
+        focus(v, "notes.txt")
+        v.key(CTRL, "Home")
+        type_text(v, "c")
+        app.save()  # Nothing is asked any more.
+        assert path.read_text() == "caone\n", path.read_text()
+        app.process.kill()
+    print("partly_recovered: saved once that was asked for, in the second start")
+
+
+def unread_run(v, home):
+    """F5 does not run while the unsaved text of a tab cannot be read, however often, and does afterwards."""
+    configure(home)
+    result = home / "result.txt"
+    unsaved_edits(v, home, {"values.txt": "1\n", "main.py": "from pathlib import Path\nh = Path(__file__).parent\n(h / 'result.txt').write_text((h / 'values.txt').read_text())\n"}, "main.py")
+    (log,) = (home / ".local/state/stc/recovery").rglob("*.log")
+    log.chmod(0)
+    with start(v, home, [], "main.py") as app:
+        app.wait("menus filled")
+        for n in (1, 2):
+            v.key("F5")
+            app.wait("message Run cancelled: the text of values.txt could not be recovered.", 10, count=n)
+        assert not result.exists() and (home / "values.txt").read_text() == "1\n"
+        next((home / ".local/state/stc/recovery").rglob("*.log")).chmod(0o600)
+        v.key("F5")
+        wait_for(lambda: result.exists() and result.read_text(), lambda: app.text()[-2000:], 15)
+        assert result.read_text() == (home / "values.txt").read_text() == "ba1\n" or result.read_text() == "ab1\n", result.read_text()
+        app.process.kill()
+    print("unread_run: cancelled twice, and run with the text once that could be read")
+
+
+def write_only(v, home):
+    """A file that STC may write and not read any more can have another text, so a save asks."""
+    configure(home)
+    path = home / "notes.txt"
+    path.write_text("OLD\n")
+    with start(v, home, [path], "notes.txt", fresh=True) as app:
+        app.wait("menus filled")
+        type_text(v, "x")
+        was = path.stat()
+        with path.open("r+") as f:
+            f.write("NEW\n")
+        os.utime(path, ns=(was.st_atime_ns, was.st_mtime_ns))
+        path.chmod(0o200)
+        v.key(CTRL, "s")
+        answer(v, app, "“notes.txt” cannot be read any more", ["Escape"])
+        sleep(0.3)
+        path.chmod(0o600)
+        assert path.read_text() == "NEW\n"
+        v.key(CTRL, "s")
+        answer(v, app, "“notes.txt” changed on disk", [ALT, "o"])
+        wait_for(lambda: path.read_text() == "xOLD\n", lambda: path.read_text(), 10)
+        app.wait("history kept notes.txt")
+        kept = sorted(gzip.open(p).read() for p in (home / ".local/state/stc/history").rglob("*.gz"))
+        assert b"NEW\n" in kept, kept
+        app.process.kill()
+    print("write_only: asked first, and the other text is in the local history")
+
+
+def quit_in_recovery(v, home):
+    """Quit right after Save All waits until large unsaved texts are read and saved."""
+    configure(home)
+    path, line = home / "large.txt", "a line of text\n"
+    unsaved_edits(v, home, {"large.txt": line * 1500000, "z.txt": "z\n"}, "z.txt")
+    with start(v, home, [], "z.txt") as app:
+        app.wait("menus filled")
+        command(v, "save all")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=30) == 0
+    with path.open() as f:
+        assert len(f.readline()) == len(line) + 2
+    print("quit_in_recovery: saved before the end")
+
+
 def lookalikes(v, home):
     configure(home)
     path = home / "draft.txt"
@@ -1602,7 +1724,7 @@ def lookalikes(v, home):
 
 def run():
     only = sys.argv[1:]
-    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, one_text, replaced_while_saved, through_links, recovered_tabs, same_time, lookalikes):
+    for test in (undo_in_save, failed_save, no_folder, locked_log, unread_log, no_memory, low_memory, low_replace, low_find_all, queued_saves, closing_in_save, one_at_a_time, quit_as_answered, reread_first, discarded_text, asked_in_save, marked, long_names, one_text, replaced_while_saved, through_links, recovered_tabs, partly_recovered, unread_run, write_only, quit_in_recovery, same_time, lookalikes):
         if only and test.__name__ not in only:
             continue
         with desktop() as (v, home):

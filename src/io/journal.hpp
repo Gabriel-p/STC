@@ -21,6 +21,7 @@ struct JournalMeta {
     std::string charset;
     int eol = 0;
     Stamp disk;  // Disk version the unsaved text started from.
+    std::string partial;  // Why its last edits were lost at an earlier start, until you decide on it.
     uint64_t gen = 0;
     uint64_t base_size = 0, base_hash = 0;
 };

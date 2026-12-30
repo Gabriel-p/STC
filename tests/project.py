@@ -643,6 +643,139 @@ def save_while_replacing(v, home):
     print("save_while_replacing: all 800 files")
 
 
+def hidden_tabs(v, home):
+    """Find in Files knows unsaved text that came back and was not shown yet, and Replace changes those tabs too."""
+    configure(home)
+    work = home / "hidden"
+    work.mkdir()
+    names = [f"{c}.txt" for c in "abc"]
+    for name in names:
+        (work / name).write_text(f"foo {name}\n")
+    with start(v, home, [work, *(work / n for n in names)], "c.txt", fresh=True) as app:
+        app.wait("menus filled")
+        v.key(ALT, "1")
+        wait_window(v, "a.txt")
+        type_text(v, "needle ")
+        v.key(ALT, "3")
+        wait_window(v, "c.txt")
+        v.key(CTRL, "q")
+        assert app.process.wait(timeout=10) == 0
+    with start(v, home, [], "c.txt") as app:
+        app.wait("index files=3 ")
+        for find, put_in, matches in (("needle", "thread", 1), ("foo", "bar", 3)):
+            v.key(CTRL, SHIFT, "f")
+            sleep(0.4)
+            for word in (find, put_in):
+                put(v, word)
+                v.key(CTRL, "a")
+                v.key(CTRL, "v")
+                sleep(0.15)
+                if word == find:
+                    v.key("Tab")
+                    v.key("Tab")
+            v.key("Return")
+            plural = "matches in 3 files" if matches > 1 else "match in 1 file"
+            app.wait(f"dialog Replace {matches} {plural}?", 10)
+            sleep(0.3)
+            v.key(ALT, "r")
+            app.wait(f"replaced {matches} skipped=0", 10)
+        command(v, "save all")
+        want = {"a.txt": "thread bar a.txt\n", "b.txt": "bar b.txt\n", "c.txt": "bar c.txt\n"}
+        wait_for(lambda: {n: (work / n).read_text() for n in names} == want, lambda: {n: (work / n).read_text() for n in names}, 10)
+        app.process.kill()
+    print("hidden_tabs: found in the unsaved text, and replaced in all three")
+
+
+def exact_places(v, home):
+    """Replace changes only the folder or file that Where names by its place, and not others of the same name."""
+    configure(home)
+    proj = home / "places"
+    names = ("src/a.py", "examples/src/b.py", "README.md", "examples/README.md")
+    for name in names:
+        (proj / name).parent.mkdir(parents=True, exist_ok=True)
+        (proj / name).write_text("blue\n")
+    cases = ((f"{proj}/src", ["src/a.py"]), ("./src/", ["src/a.py"]), (f"{proj}/README.md", ["README.md"]),
+             (f"-{proj}/src", ["README.md", "examples/README.md", "examples/src/b.py"]), ("src/", ["src/a.py", "examples/src/b.py"]))
+
+    def texts():
+        return {name: (proj / name).read_text() for name in names}
+
+    def fill(where):
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.4)
+        for word in ("blue", where, "green"):
+            v.key(CTRL, "a")
+            if word:
+                put(v, word)
+                v.key(CTRL, "v")
+            else:
+                v.key("BackSpace")
+            sleep(0.15)
+            if word != "green":
+                v.key("Tab")
+        v.key("Return")
+
+    for where, changed in cases:
+        for name in names:
+            (proj / name).write_text("blue\n")
+        with start(v, home, [proj, proj / "README.md"], "README.md", fresh=True) as app:
+            app.wait("index files=4 ")
+            fill(where)
+            many = f"{len(changed)} matches in {len(changed)} files" if len(changed) > 1 else "1 match in 1 file"
+            app.wait(f"dialog Replace {many}?", 10)
+            sleep(0.3)
+            v.key(ALT, "r")
+            app.wait(f"replaced {len(changed)} skipped=0", 10)
+            command(v, "save all")
+            want = {name: "green\n" if name in changed else "blue\n" for name in names}
+            wait_for(lambda: texts() == want, lambda: (where, texts()), 10)
+            app.process.kill()
+    # The first of two folders is only that one too, however it is chosen.
+    one, two = home / "one", home / "two"
+    for folder in (one, two):
+        folder.mkdir()
+    for where, changed in ((f"{one}", [one]), ("./", [one]), (f"{two}", [two]), ("", [one, two])):
+        for folder in (one, two):
+            (folder / "a.txt").write_text("blue\n")
+        with start(v, home, [one, one / "a.txt"], "a.txt", fresh=True) as app:
+            app.wait("index files=1 ")
+            command(v, "add folder to project")
+            app.wait("dialog folder Add Folder to Project")
+            wait_window(v, "Add Folder to Project")
+            sleep(0.5)
+            v.key(CTRL, "l")  # The box for a path.
+            sleep(0.5)
+            v.key(CTRL, "a")
+            type_text(v, str(two))
+            sleep(0.5)
+            v.key("Delete")  # What the box completed.
+            v.key("Return")
+            app.wait(f"index folder={two} files=1")
+            fill(where)
+            app.wait(f"dialog Replace {'1 match in 1 file' if len(changed) == 1 else '2 matches in 2 files'}?", 10)
+            sleep(0.3)
+            v.key(ALT, "r")
+            app.wait(f"replaced {len(changed)} skipped=0", 10)
+            command(v, "save all")
+            wait_for(lambda: [f for f in (one, two) if (f / "a.txt").read_text() == "green\n"] == changed, where, 10)  # noqa: B023
+            app.process.kill()
+    # A place that is not there any more is not looked for elsewhere.
+    for name in names:
+        (proj / name).write_text("blue\n")
+    shutil.move(proj / "src", proj / "lib")
+    (proj / "README.md").rename(proj / "OTHER.md")
+    with start(v, home, [proj, proj / "OTHER.md"], "OTHER.md", fresh=True) as app:
+        app.wait("index files=4 ")
+        for where in ("./src/", "./README.md"):
+            fill(where)
+            app.wait(f"message Find in Files: there is no {where}.")
+            sleep(0.3)
+            assert "search done" not in app.text() and "dialog Replace" not in app.text()
+            v.key("Escape")
+        app.process.kill()
+    print("exact_places: folders and files by their paths, one left out, a name anywhere, one of two folders, and what is gone")
+
+
 def replace_as_typed(v, home):
     """A backslash in the replacement is only a letter, unless regular expressions are on."""
     configure(home)
@@ -788,7 +921,7 @@ def quit_while_streaming(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, right_file, looked_at, replace_in_many, save_while_replacing, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
+        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, right_file, looked_at, replace_in_many, save_while_replacing, hidden_tabs, exact_places, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
                  quit_while_streaming)
         for test in tests:
             if not sys.argv[1:] or test.__name__ in sys.argv[1:]:

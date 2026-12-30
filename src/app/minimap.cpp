@@ -244,7 +244,7 @@ void draw_lines(Group *g, cairo_t *cr, int width, sptr_t top, sptr_t first, sptr
     // characters show. Diagnostics underline their text in the gap below the
     // line and mark the line at the left edge, errors drawn last.
     runs_of(find_indicator, [&](sptr_t a, sptr_t b) { span(a, b, 0, kInk, 2); });
-    source(cr, m.match, 0.9);
+    source(cr, uint32_t(main.send(SCI_INDICGETFORE, find_indicator)), 0.9);
     cairo_fill(cr);
     const std::pair<int, uint32_t> diagnostics[] = {{info_indicator, m.info}, {warning_indicator, m.warning}, {error_indicator, m.error}};
     for (const auto &[indicator, colour] : diagnostics) {

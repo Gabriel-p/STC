@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.9.13-alpha](https://img.shields.io/badge/version-0.9.13--alpha-3f9c8f)
+![Version 0.9.14-alpha](https://img.shields.io/badge/version-0.9.14--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -157,7 +157,7 @@ The gear button at the bottom left, or F10, opens the menu. Preferences > Settin
 | Ctrl+Shift+P | Command palette |
 | Ctrl+P | Go to a file, `@symbol` or `:line` |
 | Alt+- / Alt+Shift+- | Back to where the cursor was before, and forward |
-| Ctrl+D / Alt+F3 | Select the next match / all matches |
+| Ctrl+D / Ctrl+U / Alt+F3 | Select the next match / take it back / select all matches |
 | Ctrl+Shift+L | One cursor on each selected line |
 | Ctrl+Shift+F, then F6 | Find in files, then step through the results |
 | Ctrl+K, then Ctrl+arrow | New pane on that side |

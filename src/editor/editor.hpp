@@ -65,7 +65,8 @@ struct Look {
 // lexer, indentation) moves with the document between views.
 struct Editor {
     GtkWidget *widget = scintilla_object_new();
-    using Spans = std::vector<std::pair<sptr_t, sptr_t>>;
+    using Span = std::pair<sptr_t, sptr_t>;
+    using Spans = std::vector<Span>;
     bool word_mode = false;  // Whether the selections in word_spans were looked for as whole words.
     Spans word_spans;
     int removal_shape = 0;  // Line height the marks were made for.
@@ -103,15 +104,18 @@ struct Editor {
     sptr_t line_of(sptr_t pos) const { return send(SCI_LINEFROMPOSITION, pos); }
 
     // Editing commands. Each is a single undo step.
-    void select_next(bool skip);
-    void select_all_matches();
-    size_t matches_of_selection() const;  // How many selections there are after that.
-    // Calls found with the caret and the anchor of each, in order. They are not
+    void select_next(bool skip, bool match_case);
+    void select_all_matches(bool match_case);
+    size_t matches_of_selection(bool match_case) const;  // How many that selects.
+    // Calls found with the start and the end of each, in order. They are not
     // listed, as there can be millions.
-    void each_place(const std::function<void(sptr_t, sptr_t)> &found) const;
+    void each_match(bool match_case, const std::function<void(sptr_t, sptr_t)> &found) const;
+    Span around(sptr_t at) const;
+    bool parted(sptr_t at) const;  // Whether a word is on one side only.
+    Span next_match(const std::string &text, bool whole, bool match_case, sptr_t pos, sptr_t end) const;
+    void duplicate();  // The selections, and the lines of carets.
     Spans spans() const;  // Start and end of each selection.
     bool whole_word(sptr_t from, sptr_t to) const;  // As the marks of a selected word have it.
-    bool words_only() const;  // Whether the commands above look for whole words.
     void check_words();       // Forgets it once the selections are others.
     size_t lines_selected();
     bool single_selection();

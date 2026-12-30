@@ -487,20 +487,34 @@ void Window::latex_trust() {
     });
 }
 
-// Files that take part in a build: the include graph and the bibliographies.
+// Files that take part in a build: the include graph, the bibliographies, and the
+// packages and classes in the main document's folder, with what those load.
 std::vector<fs::path> Window::latex_participants(const LatexRoot &r, tex::FileFacts *merged,
                                                  std::vector<std::string> *missing) {
     const tex::Graph graph = tex::include_graph(r.main, [this](const fs::path &p) { return latex_read(p); });
     std::vector<fs::path> files = graph.files;
     if (missing) *missing = graph.missing;
-    for (const auto &f : graph.files) {
+    const auto take = [&](const fs::path &p) {
+        if (std::find(files.begin(), files.end(), p) == files.end()) files.push_back(p);
+    };
+    std::vector<fs::path> bibliographies;
+    for (size_t i = 0; i < files.size(); ++i) {  // It grows meanwhile.
+        const fs::path f = files[i];
         auto text = latex_read(f);
         if (!text) continue;
         tex::FileFacts facts = tex::scan(*text);
-        for (const auto &bib : facts.bibliographies) {
-            fs::path p = bibliography_path(r, bib);
-            if (std::find(files.begin(), files.end(), p) == files.end()) files.push_back(p);
+        for (const auto &bib : facts.bibliographies) bibliographies.push_back(bibliography_path(r, bib));
+        for (const auto &name : tex::loaded_packages(*text)) {
+            const fs::path p = (r.dir() / name).lexically_normal();  // TeX runs there.
+            if (find_buffer(p) || is_file(p)) take(p);
         }
+        if (i >= graph.files.size())
+            for (const auto &inc : facts.includes)
+                for (const auto &p : tex::include_candidates(inc, f.parent_path(), r.dir()))
+                    if (find_buffer(p) || is_file(p)) {
+                        take(p);
+                        break;
+                    }
         if (merged) {
             if (f == r.main) {
                 merged->magic_program = facts.magic_program;
@@ -511,6 +525,7 @@ std::vector<fs::path> Window::latex_participants(const LatexRoot &r, tex::FileFa
             for (auto &b : facts.bibliographies) merged->bibliographies.push_back(b);
         }
     }
+    for (const auto &p : bibliographies) take(p);
     return files;
 }
 
@@ -521,65 +536,91 @@ void Window::latex_build() {
     for (auto &open : buffers)
         if (open.get() == current().shown) shown = open;
     if (!shown) return latex_with_root(nullptr, true, {});
-    when_named(shown, "Not building: ", [this](const BufferPtr &b) {
-        latex_with_root(b.get(), true, [this, from = b->serial](LatexRoot &r) {
-            r.view_from = from;
-            latex_request_build(r);
+    if (replacing) return message("Not building: files are still being replaced. Try again once that is done.");
+    auto wanted = std::make_shared<BuildWish>();
+    wanted->from = shown;
+    wanted->name = shown->name();
+    const auto go = [this, wanted] {
+        latex_with_root(wanted->from.lock().get(), true, [this, wanted](LatexRoot &r) {
+            if (const BufferPtr b = wanted->from.lock()) r.view_from = b->serial;
+            latex_request_build(r, wanted);
         });
+    };
+    if (!shown->saving || shown->saving_to == shown->path) return go();
+    // Its name, which tells of the main document, comes once Save As has ended.
+    wanted->texts = take_unsaved();
+    wanted->taken = true;
+    once_saved({shown}, [this, wanted, go](const std::string &problem) {
+        if (!problem.empty()) return message("Not building: " + problem + ".");
+        if (!is_open(wanted->from.lock())) return message("Not building: " + wanted->name + " was closed.");
+        go();
     });
 }
 
-void Window::latex_request_build(LatexRoot &r) {
+// Saves the files that take part now, so a build that runs later uses the text
+// as it was when it was asked for, not text typed since.
+void Window::latex_request_build(LatexRoot &r, const std::shared_ptr<BuildWish> &wanted) {
     last_latex_root = &r;
     const auto files = latex_participants(r, nullptr, nullptr);
-    const auto takes_part = [&](const BufferPtr &b) { return std::find(files.begin(), files.end(), b->path) != files.end(); };
-    std::vector<BufferPtr> unread;  // Unsaved since the last session, and not shown yet.
-    for (auto &b : buffers)
-        if (b->dirty && !b->ready && takes_part(b)) unread.push_back(b);
-    if (!unread.empty())  // Their texts may name more files.
-        return when_recovered(unread, [this, root = &r](const std::string &failed) {
-            if (!failed.empty()) return message("Not building: the text of " + failed + " could not be recovered.");
-            latex_request_build(*root);
-        });
+    const auto text_of_then = [&](const BufferPtr &b) {
+        return std::find_if(wanted->texts.begin(), wanted->texts.end(), [&](const Taken &t) { return t.of.lock() == b; });
+    };
+    std::vector<BufferPtr> to_save;
+    bool hidden = false;  // What is recovered may name more files.
+    for (auto &b : buffers) {
+        if (b->preview || std::find(files.begin(), files.end(), b->path) == files.end()) continue;
+        const bool changed = b->dirty && (!wanted->taken || text_of_then(b) != wanted->texts.end());
+        if (!changed && !unread(b.get()) && !under_way(b.get())) continue;
+        to_save.push_back(b);
+        hidden = hidden || !b->ready;
+    }
+    if (hidden && !std::exchange(wanted->taken, true)) wanted->texts = take_unsaved();
     const bool running = r.process && r.process->running();
     if (running || r.saving) {
         if (!r.again) message("A build of " + r.main.filename().string() + " is running; it will run again when it ends.");
         r.again = true;
         schedule_python_status();
     }
-    // Save the files that take part now, so a build that runs later uses the
-    // text as it was when it was asked for, not text typed since.
-    std::vector<BufferPtr> to_save;
-    for (auto &b : buffers)
-        if (b->dirty && b->ready && !b->preview && takes_part(b))
-            to_save.push_back(b);
+    LatexRoot *root = &r;
+    const auto start = [this, root, wanted] {
+        const auto main = std::find_if(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->lang == Language::LaTeX; });
+        when_read(main == buffers.end() ? nullptr : main->get(), [this, root, wanted] {
+            const BufferPtr from = wanted->from.lock();
+            if (!is_open(from)) return message("Not building: " + wanted->name + " was closed.");
+            if (under_way(from.get())) {  // You saved it again meanwhile.
+                const std::vector<Taken> none;
+                return once_saved({from}, [this, root, wanted](const std::string &problem) {
+                    if (!problem.empty()) return message("Not building: " + problem + ".");
+                    wanted->texts.clear();  // They are saved, and what was typed since then is not part of it.
+                    wanted->taken = true;
+                    latex_request_build(*root, wanted);
+                }, &none);
+            }
+            // Another build that began meanwhile has the same texts.
+            if (!(root->process && root->process->running())) latex_start(*root);
+        });
+    };
     if (to_save.empty()) {
-        if (!running && !r.saving) latex_start(r);
+        if (!running && !r.saving) start();
         return;
     }
     if (!r.saving) r.save_failed = false;
-    r.saving += static_cast<int>(to_save.size());
-    LatexRoot *root = &r;
-    for (auto &b : to_save) {
-        b->after_save.push_back([this, root, name = b->name()](bool ok) {
-            if (!ok) {
-                root->save_failed = true;
-                message("Not building: " + name + " was not saved.");
-            }
-            if (--root->saving > 0 || closed) return;
-            if (root->save_failed) {
-                root->again = false;
-                schedule_python_status();
-            } else if (!(root->process && root->process->running())) {
-                root->again = false;
-                const auto main = std::find_if(buffers.begin(), buffers.end(), [](const BufferPtr &b) { return b->lang == Language::LaTeX; });
-                when_read(main == buffers.end() ? nullptr : main->get(), [this, root] {  // Another build that began meanwhile has the same texts.
-                    if (!(root->process && root->process->running())) latex_start(*root);
-                });
-            }  // Otherwise the running build starts the next one when it ends.
-        });
-        save(b);
-    }
+    ++r.saving;
+    once_saved(to_save, [this, root, wanted, start, hidden](const std::string &problem) {
+        if (!problem.empty()) {
+            root->save_failed = true;
+            message("Not building: " + problem + ".");
+        }
+        if (--root->saving > 0) return;
+        if (root->save_failed) {
+            root->again = false;
+            schedule_python_status();
+        } else if (!(root->process && root->process->running())) {
+            root->again = false;
+            if (hidden) latex_request_build(*root, wanted);
+            else start();
+        }  // Otherwise the running build starts the next one when it ends.
+    }, wanted->taken ? &wanted->texts : nullptr);
 }
 
 // The one its comment names, the one chosen for it, or that of the settings.

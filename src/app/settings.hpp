@@ -46,6 +46,7 @@ struct PythonPrefs {
     // REPL tabs and interpreter discovery, as in the pythonREPL package.
     std::string python_venv_path;            // An environment to use instead of the nearest .venv.
     std::string open_repl_in_group = "true";  // true (the next pane), false (this one) or a pane, from 0.
+    bool save_all_on_run = true;             // F5 and F4 save every changed file first, or F5 only the one that it runs.
     bool view_auto_close = false;            // Close the tab when its process ends.
     bool history_arrows = true;              // Up and Down for history, or Alt+P and Alt+N.
     std::string venv_tools = "ask";          // ask per project, or always run ty and Ruff from its .venv.

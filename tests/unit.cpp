@@ -209,8 +209,8 @@ void test_stamp(const fs::path &dir) {
     std::ofstream(file, std::ios::in | std::ios::out) << "abd";
     CHECK(!::utimensat(AT_FDCWD, file.c_str(), times, 0));
     CHECK(Stamp::of(file).same(was) && !unchanged(file, Stamp::of(file), was));
-    ::chmod(file.c_str(), 0200);  // Not to be read any more: that is its mode, and not its text.
-    if (::access(file.c_str(), R_OK)) CHECK(unchanged(file, Stamp::of(file), was) && !holds(file, was));
+    ::chmod(file.c_str(), 0200);  // Not to be read any more, so nobody can tell.
+    if (::access(file.c_str(), R_OK)) CHECK(!unchanged(file, Stamp::of(file), was) && unverified(file, Stamp::of(file), was) && !holds(file, was));
     ::chmod(file.c_str(), 0600);
     was.content = 0;  // From an STC that did not read the bytes.
     CHECK(unchanged(file, Stamp::of(file), was));
@@ -411,6 +411,7 @@ void test_journal(const fs::path &dir) {
     meta.id = Journal::new_id();
     meta.path = dir / "notes.tex";
     meta.gen = 1;
+    meta.partial = "the file with them is damaged and kept as /a b/ü.log";
     {
         Journal crashed(root);
         CHECK(crashed.ok());
@@ -429,7 +430,7 @@ void test_journal(const fs::path &dir) {
     auto orphans = next.adopt();
     CHECK(orphans.size() == 1);
     if (orphans.size() != 1) return;
-    CHECK(orphans[0].crashed && orphans[0].meta.path == meta.path);
+    CHECK(orphans[0].crashed && orphans[0].meta.path == meta.path && orphans[0].meta.partial == meta.partial);
     FakeLoader loader;
     bool done = false;
     std::string error = "pending";
@@ -1665,10 +1666,40 @@ void test_search(const fs::path &dir) {
     // Absolute folders: inside the project, outside it, and not there.
     const fs::path project = root / "where";
     fs::create_directories(project / "src");
+    fs::create_directories(project / "data [1]");
+    touch(project / "README.md", "x\n");
     touch(root / "elsewhere/one.py", "x\n");
     const fs::path out = (root / "elsewhere").lexically_normal();
     WhereFilter places((project / "src").string() + "/, " + out.string() + ", /src, /nowhere, *.py", project);
-    CHECK((places.folders == std::vector<std::string>{"src/", "src"}) || places.folders == std::vector<std::string>{"src/"});
+    CHECK(places.folders.empty() && places.inside == std::vector<std::string>(2, (project / "src").string()));
+    // Named by its place a folder is that one alone, and by its name any of that name.
+    const std::string top = project.string(), added = (root / "added").string();
+    for (const std::string &one : {top + "/src", top + "/src/", std::string("./src/"), std::string("/src")}) {
+        const WhereFilter exact(one, project), but("-" + one, project);
+        CHECK(exact.whole_project() && exact.accepts("src/a.py", top) && exact.accepts("src/x/a.py", top));
+        CHECK(!exact.accepts("examples/src/a.py", top) && !exact.accepts("src2/a.py", top) && !exact.accepts("src/a.py", added));
+        CHECK(!but.accepts("src/a.py", top) && but.accepts("examples/src/a.py", top) && but.accepts("src/a.py", added));
+    }
+    CHECK(WhereFilter("src/", project).accepts("examples/src/a.py", top) && WhereFilter("src/", project).accepts("src/a.py", added));
+    CHECK(WhereFilter("./data [1]/", project).accepts("data [1]/a", top) && !WhereFilter("./data [1]/", project).accepts("data 1/a", top));
+    CHECK(WhereFilter("./src/, *.py", project).accepts("src/a.py", top) && !WhereFilter("./src/, *.py", project).accepts("src/a.txt", top));
+    // Also the first folder of several, and what is not there is said and not looked for elsewhere.
+    for (const std::string &one : {top, top + "/", std::string("./")}) {
+        const WhereFilter exact(one, project);
+        CHECK(exact.whole_project() && !exact.project && exact.accepts("src/a.py", top) && !exact.accepts("src/a.py", added) && !exact.accepts(added + "/a.py"));
+    }
+    for (const std::string gone : {"./gone/", "./gone.md", "./src/gone.py"}) {
+        const WhereFilter none(gone, project), but("-" + gone, project), homeless(gone);
+        CHECK(none.missing == std::vector<std::string>{gone} && none.include.empty() && none.folders.empty());
+        CHECK(homeless.missing == std::vector<std::string>{gone});
+        CHECK(but.missing.empty() && but.exclude.empty() && but.accepts("a/gone/x", top) && but.accepts("a/gone.md", top));
+    }
+    CHECK(WhereFilter("./*.py", project).accepts("a.py", top) && !WhereFilter("./*.py", project).accepts("src/a.py", top));
+    CHECK(WhereFilter("./s*/", project).accepts("src/a.py", top) && !WhereFilter("./s*/", project).accepts("x/src/a.py", top));
+    CHECK(WhereFilter("*.py", project).accepts("src/a.py", top) && !WhereFilter("-./*.py", project).accepts("a.py", top));
+    const WhereFilter readme(top + "/README.md", project);
+    CHECK(!readme.whole_project() && readme.places == std::vector<fs::path>{project / "README.md"});
+    CHECK(!WhereFilter("~/x, -" + out.string() + "/one.py", project).matches("one.py", out.string()));
     CHECK(places.places == std::vector<fs::path>{out} && places.missing == std::vector<std::string>{"/nowhere"});
     CHECK(places.whole_project() && places.matches("one.py") && !places.matches("one.txt"));
     WhereFilter outside(out.string());
@@ -1762,6 +1793,8 @@ void test_tex_scan() {
     CHECK((f.environments == std::vector<std::string>{"lemma", "proofsketch"}));
     CHECK(!scan("% \\documentclass{article}\n").document);
     CHECK(scan("\\usepackage{biblatex}").bib_backend == "biber");
+    const std::vector<std::string> loaded{"mine.cls", "a.sty", "styles/b.sty", "c.sty"};
+    CHECK(loaded_packages("\\documentclass[\n  12pt, % \\usepackage{no}\n]{mine}\n% \\usepackage{old}\n\\usepackage {a,\n styles/b}\\\\usepackage{x\n\\RequirePackage{c}[2020/01/01]\\usepackage") == loaded);
     CHECK(strip_comment("a\\%b%c") == "a\\%b" && strip_comment("a\\\\%c") == "a\\\\");
 
     const auto entries = scan_bib("@Comment{ignored, author = {X}}\n"
@@ -3416,6 +3449,14 @@ void test_lint() {
     CHECK(is(yaml("a: 1\nb: 2\na: 3\n"), "a ? This key is in the") && is(yaml("- a: 1\n- a: 2\n"), ""));
     // A number is not the text with its digits.
     CHECK(is(yaml("1: a\n\"1\": b\n"), "") && is(yaml("yes: a\n'yes': b\n"), "") && is(yaml("!!str 1: a\n1: b\n"), ""));
+    // The same key written in two ways, and two keys that only look alike to some version of YAML.
+    for (const char *twice : {"123abc: a\n\"123abc\": b\n", "2026-report: a\n'2026-report': b\n", "!!int 1: a\n1: b\n", "0x10: a\n16: b\n", "+5: a\n5: b\n",
+                              "1.50: a\n1.5: b\n", "True: a\ntrue: b\n", "~: a\nnull: b\n", "2026-01-02: a\n2026-01-02: b\n", "12:30: a\n12:30: b\n",
+                              "1.2.3: a\n\"1.2.3\": b\n"})
+        CHECK(yaml(twice).find("This key is in the") != std::string::npos);
+    for (const char *apart : {"1.5: a\n\"1.5\": b\n", "2026-01-02: a\n\"2026-01-02\": b\n", "010: a\n8: b\n", "010: a\n\"010\": b\n", "12:30: a\n\"12:30\": b\n",
+                              "1_000: a\n\"1_000\": b\n", "1e3: a\n\"1e3\": b\n", "1: a\n1.0: b\n", "-1: a\n1: b\n", "yes: a\ntrue: b\n", "null: a\n\"null\": b\n"})
+        CHECK(is(yaml(apart), ""));
     CHECK(is(yaml("a: 1\n\"a\": 2\n"), "\"a\" ? This key is in the") && is(yaml("1: a\n1: b\n"), "1 ? This key is in the") && is(yaml("\"1\": a\n!!str 1: b\n").substr(0, 7), "!!str 1"));
     CHECK(is(yaml("a: \"open\nb: 2\n"), "\"open ! The closing quote ") && is(yaml("a: [1, 2\nb: 3\n").substr(0, 5), ": 3 !"));
     CHECK(is(yaml("a: *no\n"), "*no ! Nothing above is c") && is(yaml("a: @x\n"), "@x ! Text that starts w"));
