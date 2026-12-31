@@ -340,7 +340,8 @@ void check_picture(Group *g) {
 }
 #endif
 
-gboolean draw(GtkWidget *w, cairo_t *cr, Group *g) {
+gboolean draw(GtkWidget *w, cairo_t *cr, Sheet *sheet) {
+    Group *g = sheet->group;
     Minimap &m = *g->map;
     Editor &main = g->view->edit;
     const theme::Page &page = page_for(g->view->paper);
@@ -405,17 +406,20 @@ void Window::build_minimap(Group &g) {
                                       GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK | GDK_ENTER_NOTIFY_MASK |
                                       GDK_LEAVE_NOTIFY_MASK);
     gtk_box_pack_start(GTK_BOX(m.frame), m.area, true, true, 0);
-    Group *grp = &g;
-    g_signal_connect(m.area, "draw", G_CALLBACK(draw), grp);
-    g_signal_connect(m.area, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Group *gr) {
+    Sheet *sheet = g.sheet.get();
+    g_signal_connect(m.area, "draw", G_CALLBACK(draw), sheet);
+    g_signal_connect(m.area, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Sheet *sheet) {
+        Group *gr = sheet->group;
         gr->win->minimap_sync(*gr);
-    }), grp);
-    g_signal_connect(m.area, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Group *gr) -> gboolean {
+    }), sheet);
+    g_signal_connect(m.area, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Sheet *sheet) -> gboolean {
+        Group *gr = sheet->group;
         if (ev->button != 1 || ev->type != GDK_BUTTON_PRESS) return true;
         Window *w = gr->win;
         Minimap &mm = *gr->map;
         if (!live(*gr)) return true;
         if (gr->index != w->focus) w->focus_group(gr->index);
+        gr = sheet->group;
         // Outside the shade, the clicked line moves to the middle first.
         if (ev->y < mm.shade_y || ev->y > mm.shade_y + mm.shade_h) w->minimap_scroll_to(*gr, ev->y);
         const Span s = measure(*gr);
@@ -424,20 +428,23 @@ void Window::build_minimap(Group &g) {
         mm.drag_place = s.place(double(s.first));
         gtk_widget_queue_draw(mm.area);
         return true;
-    }), grp);
-    g_signal_connect(m.area, "button-release-event", callback([](GtkWidget *, GdkEventButton *, Group *gr) -> gboolean {
+    }), sheet);
+    g_signal_connect(m.area, "button-release-event", callback([](GtkWidget *, GdkEventButton *, Sheet *sheet) -> gboolean {
+        Group *gr = sheet->group;
         gr->map->dragging = false;
         gtk_widget_queue_draw(gr->map->area);
         return true;
-    }), grp);
-    g_signal_connect(m.area, "motion-notify-event", callback([](GtkWidget *, GdkEventMotion *ev, Group *gr) -> gboolean {
+    }), sheet);
+    g_signal_connect(m.area, "motion-notify-event", callback([](GtkWidget *, GdkEventMotion *ev, Sheet *sheet) -> gboolean {
+        Group *gr = sheet->group;
         Minimap &mm = *gr->map;
         if (!mm.dragging || !live(*gr)) return true;
         // The shade stays under the pointer.
         scroll_main(*gr, measure(*gr).line_at(mm.drag_place + (ev->y - mm.drag_y) / kLine));
         return true;
-    }), grp);
-    g_signal_connect(m.area, "scroll-event", callback([](GtkWidget *, GdkEventScroll *ev, Group *gr) -> gboolean {
+    }), sheet);
+    g_signal_connect(m.area, "scroll-event", callback([](GtkWidget *, GdkEventScroll *ev, Sheet *sheet) -> gboolean {
+        Group *gr = sheet->group;
         Minimap &mm = *gr->map;
         Editor &main = gr->view->edit;
         double dx = 0, dy = 0;
@@ -452,28 +459,30 @@ void Window::build_minimap(Group &g) {
             main.send(SCI_LINESCROLL, 0, lines);
         }
         return true;
-    }), grp);
+    }), sheet);
     for (const char *signal : {"enter-notify-event", "leave-notify-event"})
-        g_signal_connect(m.area, signal, callback([](GtkWidget *, GdkEventCrossing *ev, Group *gr) -> gboolean {
+        g_signal_connect(m.area, signal, callback([](GtkWidget *, GdkEventCrossing *ev, Sheet *sheet) -> gboolean {
+        Group *gr = sheet->group;
             gr->map->hover = ev->type == GDK_ENTER_NOTIFY;
             gtk_widget_queue_draw(gr->map->area);
             return false;
-        }), grp);
+        }), sheet);
     gtk_widget_set_no_show_all(m.frame, !minimap_on(g));
     // Narrow groups, such as a 2x2 grid in a small window, give the text all their width.
-    g_signal_connect(g.box, "size-allocate", callback([](GtkWidget *, GdkRectangle *a, Group *gr) {
+    g_signal_connect(g.row, "size-allocate", callback([](GtkWidget *, GdkRectangle *a, Sheet *sheet) {
+        Group *gr = sheet->group;
         Minimap &mm = *gr->map;
         if ((a->width < kNarrow) == mm.narrow || mm.narrow_idle) return;
         mm.narrow_idle = g_idle_add([](gpointer data) -> gboolean {
-            auto *grp = static_cast<Group *>(data);
+            Group *grp = static_cast<Sheet *>(data)->group;
             Minimap &map = *grp->map;
             map.narrow_idle = 0;
             if (grp->win->closed) return G_SOURCE_REMOVE;
-            map.narrow = gtk_widget_get_allocated_width(grp->box) < kNarrow;
+            map.narrow = gtk_widget_get_allocated_width(grp->row) < kNarrow;
             grp->win->show_minimaps();
             return G_SOURCE_REMOVE;
-        }, gr);
-    }), grp);
+        }, sheet);
+    }), sheet);
 }
 
 bool Window::minimap_on(const Group &g) const {
@@ -510,15 +519,15 @@ void Window::minimap_after_paint() {
     // Send the editor's frame to the display now: the attach below runs
     // before the main loop would otherwise flush it.
     gdk_display_flush(gtk_widget_get_display(window));
-    for (auto &g : groups) {
+    for (Group *g : every_group()) {
         if (!g->map || !g->map->waiting) continue;
         g->map->waiting = false;
         g->map->idle = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
-            auto *gr = static_cast<Group *>(data);
+            Group *gr = static_cast<Sheet *>(data)->group;
             gr->map->idle = 0;
             if (!gr->win->closed) gr->win->minimap_attach(*gr);
             return G_SOURCE_REMOVE;
-        }, g.get(), nullptr);
+        }, g->sheet.get(), nullptr);
     }
 }
 
@@ -650,7 +659,7 @@ void Window::place_minimap(Group &g) {
 
 void Window::show_minimaps() {
     if (closed) return;
-    for (auto &g : groups) minimap_follow(*g);
+    for (Group *g : every_group()) minimap_follow(*g);
     update_menu_checks();
 }
 

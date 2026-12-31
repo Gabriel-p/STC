@@ -1111,6 +1111,8 @@ The build is `ddde6e276d86`.
 
 The changes are in the [changelog](../CHANGELOG.md). Seventeen tests are new, most of them in `tests/safety.py` and `tests/window.py`. `tests/sequences.py` is new too: it does what a person and other programs may do in random order, and compares the files with what the [rules of saving](../docs/DESIGN.md) say.
 
+**Corrected with 0.9.15:** the program of `tests/sequences.py` was not built again before that check. What passed there was one from the day before the release, so the random test did not check the released code.
+
 The whole check was run once, on the build `f538c7bb32ef`. Of 280 tests 275 passed, and of 111 with AddressSanitizer 107, with no memory errors and all 4,351 minimap frames right. No fault of STC was found behind the seven tests that failed:
 
 - `touching`, `added_folders`, `delete_file` and `scroll_marks` expected something wrong: Alt+F3 that goes by the case, a folder that stands for the others too, a shortcut that a button does not have, and the full colour of a mark over the scroll handle. They were corrected and run again, up to twice. `touching` and `delete_file` passed. `added_folders` went through all its steps, but its virtual screen did not end in time. **`scroll_marks` did not pass:** it expected "1 of 4 matches" where STC rightly said "2 of 4". That is corrected, and it was not run since. What it checks was looked at in pictures beside Sublime Text's.
@@ -1119,3 +1121,17 @@ The whole check was run once, on the build `f538c7bb32ef`. Of 280 tests 275 pass
 Against 0.9.13 the first frame took 127.6 ms against 127.9, and typing had 95th percentiles of 18.2 ms in Python against 18.2 and 18.0 ms in LaTeX against 17.9. Switching tabs looked 1.1 ms slower in the first check. In two more rounds it was 1.4 ms slower and 0.5 ms faster, so that is the spread of the runs.
 
 All 192,307 matches of a word in a text of 10 MB are marked and counted in 0.8 s including the typing, and a million of them in one of 61 MB in 1.9 s. Enter goes to the next one in 0.06 s in both.
+
+## 0.9.15 Side by side, bookmarks and deleted files
+
+The changes are in the [changelog](../CHANGELOG.md). `beside`, `gone_files`, `bookmarks` and `replace_preview` are new tests.
+
+The whole check was run once, on a build before the last change. Of 284 tests 280 passed, and of 111 with AddressSanitizer 109, with no memory errors and all 4,360 minimap frames right. What failed:
+
+- **Switching tabs was slower**, 28.6 ms in a typical switch to a Python tab against 9.6. Setting the kind of a margin makes Scintilla style the whole text again, and STC did so at every switch for the bookmarks. Now it does so only when the kind changes. This is the one change of STC after the whole check.
+- `one_at_a_time`, `suggest` and `slow_server`, and with AddressSanitizer `reread_first` and `unsent`, passed when run once more after that change, and so did `bookmarks`. In `suggest` the test now waits for the shell. In `one_at_a_time` GTK had given a warning of its own about a file dialog, which may come again.
+- `sequences` stopped by a fault of its own, and then did not know the preview of Replace in Files nor that a deleted file counts as unsaved. With that corrected it did 64 random sequences with 145 starts, and none broke a rule. One of them ended early by that warning of GTK, which is now counted apart. The test also refuses to run now if its program is older than the source.
+
+Against 0.9.14, in alternating runs of the final build, switching tabs had a 95th percentile of 12.3 ms against 16.6, and typing 18.5 ms in Python against 19.0 and 18.2 ms in LaTeX against 18.9. The first frame came about 3 ms later.
+
+The build is `5e3d29a9ba99`.

@@ -272,6 +272,7 @@ void Window::place_tab(Group *from, Buffer *b, Group &to, int at) {
 // The pane at a place in a widget, or the one with the focus.
 Group &Window::group_at(GtkWidget *widget, int x, int y) {
     for (auto *g : shown_groups()) {
+        if (g->home) continue;  // Part of a pane.
         int gx = 0, gy = 0;
         if (gtk_widget_translate_coordinates(widget, g->box, x, y, &gx, &gy) && gx >= 0 && gy >= 0 &&
             gx < gtk_widget_get_allocated_width(g->box) && gy < gtk_widget_get_allocated_height(g->box))
@@ -371,6 +372,7 @@ void Window::tab_drop_target(GtkWidget *widget, Group &g, bool editor) {
         const bool files = target == file_atom();
         if (target != tab_atom() && !files) return false;  // Text for Scintilla.
         auto *grp = static_cast<Group *>(g_object_get_data(G_OBJECT(w), "drop-group"));
+        if (grp->home) grp = grp->home;
         Window *win = grp->win;
         gdk_drag_status(ctx, files ? file_action(ctx) : GDK_ACTION_MOVE, time);
         if (win->slot_leave) g_source_remove(std::exchange(win->slot_leave, 0));
@@ -386,6 +388,7 @@ void Window::tab_drop_target(GtkWidget *widget, Group &g, bool editor) {
         if (target != tab_atom() && target != file_atom()) return;
         g_signal_stop_emission_by_name(w, "drag-data-received");  // Not text to insert.
         auto *grp = static_cast<Group *>(g_object_get_data(G_OBJECT(w), "drop-group"));
+        if (grp->home) grp = grp->home;
         Window *win = grp->win;
         if (target == file_atom()) return take_files(win, *grp, win->drop_index(*grp, w, x), data);
         // The dragged tab's widget goes with the move: move after the drag ends.

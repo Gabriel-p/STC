@@ -455,7 +455,71 @@ def symbols(v, home):
         app.wait("paper.tex:2")
 
 
-TESTS = [folding, fold_kinds, selections, at_many_places, pasting, copied_parts, indented_at_many_places, indented_on_blank_lines, symbols]
+def bookmarks(v, home):
+    """They stay with their lines: edited, moved, undone, replaced at once, read again and after a restart."""
+    configure(home)
+    f = home / "a.txt"
+    lines = [f"line {i}" for i in range(1, 13)]
+    f.write_text("\n".join(lines))
+
+    def said(app, want):
+        wait_for(lambda: re.findall(r"^bookmarks (.*)$", app.text(), re.M)[-1:] == [want], lambda: f"{want}: {app.text()[-1500:]}")
+
+    def went(app, want):
+        wait_for(lambda: re.findall(r"^bookmark at (.*)$", app.text(), re.M)[-1:] == [want], lambda: f"{want}: {app.text()[-1500:]}")
+
+    with start(v, home, [f], "a.txt", fresh=True) as app:
+        sleep(0.4)
+        v.key("F2")
+        app.wait("message This file has no bookmarks.")
+        for line, all_of_them in ((3, "3"), (6, "3,6")):
+            goto(v, line)
+            v.key(CTRL, "F2")
+            said(app, all_of_them)
+        for keys, line in ((("F2",), "3"), (("F2",), "6"), ((SHIFT, "F2"), "3"), ((SHIFT, "F2"), "6")):
+            v.key(*keys)
+            went(app, line)
+        goto(v, 3)
+        for keys, want in (((CTRL, SHIFT, "k"), "5"), ((CTRL, "z"), "3,6"), ((CTRL, "y"), "5"), ((CTRL, "z"), "3,6")):
+            v.key(*keys)
+            said(app, want)
+        goto(v, 3)  # Undo leaves the caret after the line it brings back.
+        for keys, want in (((CTRL, SHIFT, "Down"), "4,6"), ((CTRL, SHIFT, "Down"), "5,6"), ((CTRL, "z"), "4,6"), ((CTRL, "z"), "3,6")):
+            v.key(*keys)
+            said(app, want)
+        # The last line has no line end.
+        goto(v, 12)
+        v.key(CTRL, "F2")
+        said(app, "3,6,12")
+        for keys, want in (((CTRL, SHIFT, "Up"), "3,6,11"), ((CTRL, "z"), "3,6,12")):
+            v.key(*keys)
+            said(app, want)
+        goto(v, 11)
+        for keys, want in (((CTRL, SHIFT, "Down"), "3,6,11"), ((CTRL, "z"), "3,6,12")):
+            v.key(*keys)
+            said(app, want)
+        # Another version of the whole text: line 3 changed, two lines more above it and line 5 gone.
+        put(v, "\n".join(["a", "b", *lines[:2], "three", lines[3], *lines[5:]]))
+        v.key(CTRL, "a")
+        v.key(CTRL, "v")
+        said(app, "5,7,13")
+        v.key(CTRL, "z")
+        said(app, "3,6,12")
+        goto(v, 1)
+        type_text(v, "new\n")  # Not saved.
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, [], "a.txt") as app:
+        said(app, "4,7,13")
+        app.save()
+        f.write_text("\n".join(["", "", *lines]))  # Two lines more than before the restart, and no "new".
+        command(v, "revert to disk")
+        said(app, "5,8,14")
+        v.key(CTRL, SHIFT, "F2")
+        said(app, "none")
+
+
+TESTS = [folding, fold_kinds, bookmarks, selections, at_many_places, pasting, copied_parts, indented_at_many_places, indented_on_blank_lines, symbols]
 
 
 def run():

@@ -122,6 +122,7 @@ void TextSearch::search_one(size_t index, Finder *matcher) {
         file->serial = src.buffer;
         file->revision = src.revision;
         ok = match_text(*src.text, *file, matcher);
+        if (ok && options.replace && !options.find_only) join_lines(strip_bom(*src.text), *file);
     } else {
         std::string data;
         const fs::path where = src.path.starts_with("/") ? fs::path(src.path) : root / src.path;
@@ -145,6 +146,7 @@ void TextSearch::search_one(size_t index, Finder *matcher) {
             return;
         if (!wide) to_utf8(data);
         ok = match_text(data, *file, matcher);
+        if (ok && options.replace && !options.find_only) join_lines(strip_bom(data), *file);
         if (ok && file->matches && options.context) add_context(strip_bom(data), *file);
     }
     if (ok && file->matches && options.context && src.text) add_context(strip_bom(*src.text), *file);
@@ -262,6 +264,48 @@ TextSearch::Trouble TextSearch::trouble() const {
     return troubles;
 }
 
+// A match that spans lines changes all of them, also what is left of its last one,
+// where the next match may be. The question before Replace shows these as one.
+void TextSearch::join_lines(std::string_view text, SearchFile &file) const {
+    const auto cut = [&](size_t from, size_t to) {
+        size_t end = std::min(to, from + kShown);
+        while (end < to && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) ++end;
+        return std::string(text.substr(from, end - from)) + (end < to ? "…" : "");
+    };
+    // The lines after the one where it starts. A line end that is there again after it leaves the next alone.
+    const auto more = [](const SearchMatch &m) {
+        const auto ends = static_cast<uint32_t>(std::count(m.text.begin(), m.text.end(), '\n'));
+        return ends && m.text.back() == '\n' && m.replacement.ends_with('\n') ? ends - 1 : ends;
+    };
+    for (size_t i = 0; i < file.lines.size();) {
+        SearchLine &first = file.lines[i];
+        uint32_t last = first.line;
+        size_t next = i;
+        for (; next < file.lines.size() && (next == i || file.lines[next].line <= last); ++next)
+            for (const auto &m : file.lines[next].matches) last = std::max(last, file.lines[next].line + more(m));
+        if (last > first.line) {
+            first.last = last;
+            SearchMatch *before = nullptr;
+            size_t end = 0;
+            for (size_t k = i; k < next; ++k) {
+                file.lines[k].joined = k > i;
+                for (auto &m : file.lines[k].matches) {
+                    const size_t start = file.lines[k].start + m.column;
+                    if (before) before->after = cut(end, std::max(end, start));
+                    before = &m;
+                    end = start + m.length;
+                }
+            }
+            if (!before->text.ends_with('\n') || !before->replacement.ends_with('\n')) {
+                size_t stop = std::min(text.find('\n', end), text.size());
+                if (stop > end && text[stop - 1] == '\r') --stop;
+                before->after = cut(end, stop);
+            }
+        }
+        i = next;
+    }
+}
+
 // Puts up to `context` lines before and after each matching line in the results.
 void TextSearch::add_context(std::string_view text, SearchFile &file) const {
     std::vector<SearchLine> out;
@@ -277,6 +321,7 @@ void TextSearch::add_context(std::string_view text, SearchFile &file) const {
         l.text.assign(text.substr(start, to - start));
         return l;
     };
+    uint32_t last = 0;
     for (size_t i = 0; i < file.lines.size(); ++i) {
         SearchLine &hit = file.lines[i];
         const int64_t above = out.empty() ? -1 : int64_t(out.back().line);
@@ -289,10 +334,13 @@ void TextSearch::add_context(std::string_view text, SearchFile &file) const {
         }
         for (auto l = before.rbegin(); l != before.rend(); ++l) out.push_back(std::move(*l));
         const uint32_t number = hit.line;
-        // A match may span lines; the lines after it follow its first one.
+        // A match may span lines; the lines after it follow its first one, and
+        // for Replace all those that it changes.
+        if (!hit.joined) last = hit.last;
+        const uint32_t most = options.context + (last > number ? last - number : 0);
         size_t next = end_of(hit.start);
         out.push_back(std::move(hit));
-        for (uint32_t n = 1; n <= options.context && next + 1 < text.size(); ++n) {
+        for (uint32_t n = 1; n <= most && next + 1 < text.size(); ++n) {
             if (i + 1 < file.lines.size() && number + n >= file.lines[i + 1].line) break;
             out.push_back(line_at(next + 1, number + n));
             next = end_of(next + 1);

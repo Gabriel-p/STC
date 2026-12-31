@@ -145,7 +145,7 @@ void Window::save_project_as() {
     gtk_file_chooser_set_current_folder(chooser, folder.c_str());
     gtk_file_chooser_set_current_name(chooser, (name + std::string(project_file::extension)).c_str());
     fs::path chosen;
-    if (gtk_dialog_run(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT) {
+    if (run_picker(picker) == GTK_RESPONSE_ACCEPT) {
         char *path = gtk_file_chooser_get_filename(chooser);
         if (path) chosen = path;
         g_free(path);
@@ -300,7 +300,7 @@ void Window::choose_project() {
                           : !project_root.empty() ? project_root : fs::path(g_get_home_dir());
     gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(picker), from.c_str());
     std::optional<fs::path> chosen;
-    if (gtk_dialog_run(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT)
+    if (run_picker(picker) == GTK_RESPONSE_ACCEPT)
         if (char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(picker))) {
             chosen = path;
             g_free(path);

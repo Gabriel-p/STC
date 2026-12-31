@@ -81,8 +81,8 @@ void Window::blame_line() {
             return a.substr(from, a.find('\n', from) - from);
         };
         const std::string commit = a.substr(0, a.find(' ')).substr(0, 8), author = field("author"), what = field("summary");
-        if (index >= columns) return;
-        Group &g = *groups[static_cast<size_t>(index)];
+        if (!group_at_index(index)) return;
+        Group &g = *group_at_index(index);
         if (!g.shown || g.shown->serial != serial || g.shown->revision != revision) return;
         HoverCard card;
         card.docs = author + "\n" + date_text(std::strtoll(field("author-time").c_str(), nullptr, 10)) + "\n\n" + what;

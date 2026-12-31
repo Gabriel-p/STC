@@ -188,6 +188,7 @@ def dictionaries(v, home):
         app.wait("dialog dictionary")
         dialog(v, "Add Dictionary", other / "half.dic")
         app.wait("message half.aff is missing.")
+        sleep(0.5)  # The dialog is still closing.
         command(v, "add dictionary")
         app.wait("dialog dictionary", count=2)
         dialog(v, "Add Dictionary", other / "Deutsch.dic")

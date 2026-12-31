@@ -338,6 +338,9 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `previous_tab` | Tabs: Previous | `ctrl+shift+tab`, `ctrl+page_up` |
 | `move_tab_left` | Tabs: Move Left | `ctrl+shift+page_up` |
 | `move_tab_right` | Tabs: Move Right | `ctrl+shift+page_down` |
+| `show_next_beside` | Tabs: Show Next Tab Side by Side |  |
+| `show_previous_beside` | Tabs: Show Previous Tab Side by Side |  |
+| `show_alone` | Tabs: Show Only This Tab |  |
 | `layout_single` | Layout: Single | `alt+shift+1` |
 | `layout_columns` | Layout: Columns: 2 | `alt+shift+2` |
 | `layout_columns_3` | Layout: Columns: 3 | `alt+shift+3` |
@@ -383,6 +386,10 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `clone_view` | Layout: New View into File (Other Pane) |  |
 | `jump_back` | Go: Back | `alt+-` |
 | `jump_forward` | Go: Forward | `alt+shift+-` |
+| `toggle_bookmark` | Bookmarks: Toggle Bookmark | `ctrl+f2` |
+| `next_bookmark` | Bookmarks: Next Bookmark | `f2` |
+| `previous_bookmark` | Bookmarks: Previous Bookmark | `shift+f2` |
+| `clear_bookmarks` | Bookmarks: Clear Bookmarks | `ctrl+shift+f2` |
 | `undo` | Edit: Undo | `ctrl+z` |
 | `redo` | Edit: Redo | `ctrl+shift+z`, `ctrl+y` |
 | `cut` | Edit: Cut |  |

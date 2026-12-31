@@ -621,7 +621,7 @@ void Window::Copilot::hide() {
             win->with_doc(b.get(), [&](Editor &e) { clear_below(e); });
             win->room_for_old(b.get());
         }
-        for (auto &g : win->groups)
+        for (Group *g : win->every_group())
             if (g->shown == b.get()) {
                 gtk_widget_queue_draw(g->view->edit.widget);
                 win->sync_vbar(*g);

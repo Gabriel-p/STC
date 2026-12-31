@@ -397,6 +397,7 @@ def suggest(v, home, sh="bash"):
         v.key(CTRL, "d")
         app.wait("terminal name proj\n", count=2)
         type_text(v, " echo private\n")
+        sleep(0.4)  # The shell is ready for the next.
         type_text(v, "read -s word\n")
         sleep(0.3)
         type_text(v, "hidden secret\n")

@@ -69,7 +69,7 @@ void Window::register_commands() {
         else close_tab(g, g.active);
     });
     add_command("close_all", "File: Close All Tabs", [this] {
-        for (auto &g : groups)
+        for (Group *g : every_group())
             for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
                 if (!close_tab(*g, i)) return;  // Cancelled.
     });
@@ -80,7 +80,7 @@ void Window::register_commands() {
         close_tabs(g, 0, [keep](const Buffer &b) { return &b != keep; });
     });
     // A running REPL counts as modified: closing it would end its process.
-    auto unmodified = [](const Buffer &b) { return !b.dirty && !(b.repl && !b.repl->ended); };
+    auto unmodified = [](const Buffer &b) { return !b.unsaved() && !(b.repl && !b.repl->ended); };
     add_command("close_to_right", "File: Close Tabs to the Right", [this] {
         close_tabs(current(), current().active + 1, [](const Buffer &) { return true; });
     });
@@ -95,7 +95,12 @@ void Window::register_commands() {
         };
         const auto &tabs = current().tabs;
         if (std::none_of(tabs.begin(), tabs.end(), [&](const Tab &t) { return deleted(*t.buf); })) message("No tab here has a deleted file.");
-        else close_tabs(current(), 0, deleted);
+        else {
+            // That is what was asked for, so only changes of your own bring a question.
+            for (const Tab &t : tabs)
+                if (deleted(*t.buf) && !t.buf->dirty) set_gone(t.buf.get(), false);
+            close_tabs(current(), 0, deleted);
+        }
     });
     add_command("copy_path", "File: Copy Path", [this, active] {
         auto b = active();
@@ -165,6 +170,9 @@ void Window::register_commands() {
         gtk_box_reorder_child(GTK_BOX(g.strip), g.tabs[g.active + 1].box, g.active + 1);
         show(g, g.active + 1);
     });
+    add_command("show_next_beside", "Tabs: Show Next Tab Side by Side", [this] { show_neighbour_beside(1); });
+    add_command("show_previous_beside", "Tabs: Show Previous Tab Side by Side", [this] { show_neighbour_beside(-1); });
+    add_command("show_alone", "Tabs: Show Only This Tab", [this] { show_alone(current()); });
     static const char *select_ids[] = {"select_tab_1", "select_tab_2", "select_tab_3", "select_tab_4",
                                        "select_tab_5", "select_tab_6", "select_tab_7", "select_tab_8",
                                        "select_tab_9"};
@@ -173,6 +181,7 @@ void Window::register_commands() {
             Group &g = current();
             const int n = static_cast<int>(g.tabs.size());
             if (n) show(g, i == 8 ? n - 1 : std::min(i, n - 1));
+            settle_beside(g);
         });
     }
     add_command("layout_single", "Layout: Single", [this] { set_layout(Layout::Columns, 1); });
@@ -240,6 +249,10 @@ void Window::register_commands() {
 
     add_command("jump_back", "Go: Back", [this] { jump(true); });
     add_command("jump_forward", "Go: Forward", [this] { jump(false); });
+    add_command("toggle_bookmark", "Bookmarks: Toggle Bookmark", [this] { toggle_bookmark(); });
+    add_command("next_bookmark", "Bookmarks: Next Bookmark", [this] { next_bookmark(false); });
+    add_command("previous_bookmark", "Bookmarks: Previous Bookmark", [this] { next_bookmark(true); });
+    add_command("clear_bookmarks", "Bookmarks: Clear Bookmarks", [this] { clear_bookmarks(); });
 
     // Editing.
     add_command("undo", "Edit: Undo", [editor] { editor().send(SCI_UNDO); }, true);
@@ -454,14 +467,14 @@ void Window::register_commands() {
         if (!b) return;
         if (b->reduced) return message("Wrap is off for large files.");
         b->wrap = !b->wrap;
-        for (auto &other : groups)
+        for (Group *other : every_group())
             if (other->shown == b) other->view->edit.send(SCI_SETWRAPMODE, b->wrap ? SC_WRAP_WORD : SC_WRAP_NONE);
         message(b->wrap ? "Word wrap on" : "Word wrap off");
         schedule_session();
     });
     auto set_zoom = [this](int level) {
         zoom = std::clamp(level, -10, 20);
-        for (auto &g : groups)
+        for (Group *g : every_group())
             for (auto &v : g->views) {
                 v->edit.send(SCI_SETZOOM, zoom);
                 if (v->edit.removal_shape) v->edit.shape_removals();
@@ -686,7 +699,7 @@ std::vector<fs::path> Window::choose_folders(const char *title, const char *acce
                           : b && !b->path.empty() ? b->path.parent_path() : fs::path(g_get_home_dir());
     gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(picker), from.c_str());
     std::vector<fs::path> chosen;
-    if (gtk_dialog_run(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT) {
+    if (run_picker(picker) == GTK_RESPONSE_ACCEPT) {
         GSList *names = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(picker));
         for (GSList *n = names; n; n = n->next) chosen.emplace_back(static_cast<const char *>(n->data));
         g_slist_free_full(names, g_free);

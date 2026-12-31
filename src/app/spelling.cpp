@@ -365,7 +365,7 @@ void Window::add_dictionary() {
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(picker), filter);
     gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(picker), g_get_home_dir());
     fs::path dic;
-    if (gtk_dialog_run(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT)
+    if (run_picker(picker) == GTK_RESPONSE_ACCEPT)
         if (char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(picker))) {
             dic = path;
             g_free(path);

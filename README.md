@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.9.14-alpha](https://img.shields.io/badge/version-0.9.14--alpha-3f9c8f)
+![Version 0.9.15-alpha](https://img.shields.io/badge/version-0.9.15--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -54,7 +54,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Brackets and quotes close as you type**, and the pair around the cursor is underlined.
 - **Hard Wrap** breaks long lines at the ruler as you type, in Python only comments and docstrings.
 - **Projects in a file of their own**, saved where you like, that bring back folders, tabs and panes. The last one opens with STC, and several can be open at once, each in its window.
-- **Up to eight panes**, split as in the Origami package, with tabs you can drag between them.
+- **Up to eight panes**, split as in the Origami package, with tabs you can drag between them. Ctrl+click on tabs shows them side by side for a while.
 - **A minimap** that marks the selection, search matches and problems.
 - **A terminal** below the editors, which opens in your project or in the folder of any file you right-click, and suggests commands you typed before.
 - **Git at a glance**: marks beside changed lines and on changed files in the side bar, and the branch with its count of them at the bottom. A click there can open the program you choose, such as Sublime Merge.
@@ -157,6 +157,7 @@ The gear button at the bottom left, or F10, opens the menu. Preferences > Settin
 | Ctrl+Shift+P | Command palette |
 | Ctrl+P | Go to a file, `@symbol` or `:line` |
 | Alt+- / Alt+Shift+- | Back to where the cursor was before, and forward |
+| Ctrl+F2, then F2 | Bookmark a line, then step through the bookmarks |
 | Ctrl+D / Ctrl+U / Alt+F3 | Select the next match / take it back / select all matches |
 | Ctrl+Shift+L | One cursor on each selected line |
 | Ctrl+Shift+F, then F6 | Find in files, then step through the results |

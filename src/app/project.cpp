@@ -1217,7 +1217,7 @@ void Window::files_changed() {
 }
 
 void Window::keep_tab(Buffer *b) {
-    for (auto &g : groups)
+    for (Group *g : every_group())
         for (size_t i = 0; i < g->tabs.size(); ++i)
             if (g->tabs[i].buf.get() == b && g->tabs[i].transient) {
                 g->tabs[i].transient = false;
@@ -1228,12 +1228,14 @@ void Window::keep_tab(Buffer *b) {
 void Window::preview_file(const fs::path &where) {
     const fs::path path = normalize(where);
     Group &g = current();
+    const bool palette_open = palette && gtk_widget_get_visible(palette);
     if (trace) std::fprintf(stderr, "preview %s\n", path.filename().c_str());
     if (BufferPtr b = text_of(path)) {
         for (auto *grp : shown_groups(&g)) {
             for (size_t i = 0; i < grp->tabs.size(); ++i)
                 if (grp->tabs[i].buf == b) {
                     if (grp->active != static_cast<int>(i)) show(*grp, static_cast<int>(i));
+                    if (!palette_open) settle_beside(*grp);
                     return;
                 }
         }
@@ -1245,11 +1247,10 @@ void Window::preview_file(const fs::path &where) {
     b->minimap = settings.get(b->lang).minimap;
     // The file that was active when Go to File opened stays, so Escape can
     // return to it even when it is itself a preview.
-    const bool palette_open = palette && gtk_widget_get_visible(palette);
     int t = -1;
     for (size_t i = 0; i < g.tabs.size(); ++i)
         if (g.tabs[i].transient && !(palette_open && g.tabs[i].buf.get() == palette_origin)) t = static_cast<int>(i);
-    if (t >= 0 && !g.tabs[t].buf->dirty) {
+    if (t >= 0 && !g.tabs[t].buf->unsaved()) {
         // Reuse the preview tab: swap its buffer, then drop the old one.
         BufferPtr old = g.tabs[t].buf;
         std::erase(g.recent, old.get());
@@ -1258,7 +1259,7 @@ void Window::preview_file(const fs::path &where) {
         g.tabs[t].placed = false;
         show(g, t);
         int refs = 0;
-        for (auto &grp : groups)
+        for (Group *grp : every_group())
             for (auto &tab : grp->tabs) refs += tab.buf == old;
         if (!refs) forget(old.get());
     } else {
@@ -1270,6 +1271,7 @@ void Window::preview_file(const fs::path &where) {
         g.tabs[t].transient = true;
         show(g, t);
     }
+    if (!palette_open) settle_beside(g);
     update_tab(g, t);
 }
 
@@ -1279,9 +1281,9 @@ void Window::close_preview(Group &g, Buffer *b) {
         BufferPtr keep = g.tabs[i].buf;
         drop_tab(g, static_cast<int>(i));
         int refs = 0;
-        for (auto &grp : groups)
+        for (Group *grp : every_group())
             for (auto &tab : grp->tabs) refs += tab.buf == keep;
-        if (!refs && !keep->dirty) forget(keep.get());
+        if (!refs && !keep->unsaved()) forget(keep.get());
         return;
     }
 }
@@ -1405,13 +1407,13 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
         if (being_written(where)) return;
         std::string lost;
         for (const auto &b : open_under(where))
-            if (b->dirty) lost += (lost.empty() ? "" : ", ") + b->name();
+            if (b->unsaved()) lost += (lost.empty() ? "" : ", ") + b->name();
         if (!lost.empty()) lost = "Unsaved changes will be lost: " + lost + ".";
         if (dir || !lost.empty()) {
             std::string detail = "Move “" + where.filename().string() + "”" + (dir ? " and everything in it" : "") + " to the trash?";
             if (!lost.empty()) detail += "\n\n" + lost;
             dialog_open = true;  // Nothing else asks meanwhile.
-            const bool agreed = confirm(dir ? "Delete Folder" : "Delete File", detail, "Move to Trash");
+            const bool agreed = confirm(dir ? "Delete Folder" : "Delete File", detail, "_Move to Trash");
             dialog_open = false;
             if (!agreed || being_written(where)) return;
         }
@@ -1550,7 +1552,7 @@ bool Window::being_written(const fs::path &where) {
 // that came before. "Reopen Closed Tab" does not offer them.
 void Window::close_deleted(const fs::path &where) {
     const auto gone = open_under(where);
-    for (auto &g : groups) {
+    for (Group *g : every_group()) {
         const auto drop = [&](bool shown) {
             for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
                 if ((i == g->active) == shown && std::find(gone.begin(), gone.end(), g->tabs[i].buf) != gone.end()) drop_tab(*g, i);
@@ -1591,7 +1593,7 @@ void Window::moved_on_disk(const fs::path &from, const fs::path &to) {
             with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
             lint_soon(b.get(), 60);
         }
-        for (auto &g : groups)  // Also a .txt file has its own page.
+        for (Group *g : every_group())  // Also a .txt file has its own page.
             if (g->shown == b.get()) apply_look(*g, false);
         python_track(b.get());
         b->need_base = true;  // Journal metadata must name the new path.

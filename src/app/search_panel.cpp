@@ -22,11 +22,6 @@ GtkWidget *toggle(GtkWidget *box, const char *text, const char *tip) {
 bool active(GtkWidget *t) {
     return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(t));
 }
-
-std::string plural(size_t n, const char *word) {
-    const std::string w = word;
-    return grouped(n) + " " + w + (n == 1 ? "" : w.ends_with("ch") ? "es" : "s");
-}
 }  // namespace
 
 std::string grouped(size_t n) {
@@ -36,6 +31,11 @@ std::string grouped(size_t n) {
         out += digits[i];
     }
     return out;
+}
+
+std::string plural(size_t n, const char *word) {
+    const std::string w = word;
+    return grouped(n) + " " + w + (n == 1 ? "" : w.ends_with("ch") ? "es" : "s");
 }
 
 // Three rows as in Sublime Text: the options, then a named field and its button.
@@ -135,7 +135,7 @@ void Window::add_where_folders() {
     gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(picker), true);
     if (!project_root.empty()) gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(picker), project_root.c_str());
     std::vector<std::string> chosen;
-    if (gtk_dialog_run(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT) {
+    if (run_picker(picker) == GTK_RESPONSE_ACCEPT) {
         GSList *names = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(picker));
         for (GSList *n = names; n; n = n->next) chosen.push_back(static_cast<const char *>(n->data));
         g_slist_free_full(names, g_free);
@@ -377,6 +377,7 @@ void Window::start_search(bool then_replace) {
     search_started = g_get_monotonic_time();
     search_files = search_matches = 0;
     search_found.clear();
+    replace_left_out.clear();
     search_done = false;
     search_replace_after = then_replace;
     result_files.clear();
@@ -401,7 +402,7 @@ void Window::start_search(bool then_replace) {
         // document and starting a new one takes about 1 ms.
         const sptr_t old = results->doc;
         results->doc = util.send(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT);
-        for (auto &grp : groups)
+        for (Group *grp : every_group())
             for (auto &v : grp->views)
                 if (v->buf == results.get()) {
                     v->edit.send(SCI_SETDOCPOINTER, 0, results->doc);
@@ -414,10 +415,10 @@ void Window::start_search(bool then_replace) {
     const gint64 cleared = g_get_monotonic_time();
     int at = -1;
     Group *home = &g;
-    for (auto &grp : groups)
+    for (Group *grp : every_group())
         for (size_t i = 0; i < grp->tabs.size(); ++i)
             if (grp->tabs[i].buf == results) {
-                home = grp.get();
+                home = grp;
                 at = static_cast<int>(i);
             }
     if (at < 0) at = add_tab(g, results);
@@ -634,7 +635,7 @@ void Window::jump_to_result(sptr_t line) {
         const sptr_t at = std::min(start + static_cast<sptr_t>(ref.column), e.send(SCI_GETLINEENDPOSITION, ref.line));
         e.send(SCI_SETSEL, at, std::min(at + static_cast<sptr_t>(ref.length), e.send(SCI_GETLENGTH)));
         e.send(SCI_VERTICALCENTRECARET);
-        if (g->active >= 0) g->tabs[g->active].placed = true;
+        if (Tab *t = tab_of(*g)) t->placed = true;
     };
     if (b->ready) place();
     else b->when_ready.push_back(place);
@@ -693,49 +694,24 @@ void Window::replace_in_files() {
         message("Nothing to replace.");
         return;
     }
-    // What a replacement really writes shows best in one of them.
-    auto shown = [](const std::string &text) {
-        std::string out;
-        size_t letters = 0;
-        for (const char *p = text.c_str(), *end = p + text.size(); p < end; ++letters) {
-            if (letters == 60) return "“" + out + "…”";
-            const gunichar c = g_utf8_get_char_validated(p, end - p);
-            const bool valid = c != static_cast<gunichar>(-1) && c != static_cast<gunichar>(-2);
-            const char *next = valid ? g_utf8_next_char(p) : p + 1;
-            if (!valid) out += "�";
-            else if (c < 32) out += c == '\n' ? "⏎" : c == '\t' ? "⇥" : "\xe2\x90" + std::string(1, static_cast<char>(0x80 + c));  // ␀ to ␟
-            else out.append(p, next);
-            p = next;
-        }
-        return "“" + out + "”";
-    };
-    std::string example;
-    for (const auto &line : search_found.front().lines) {
-        if (line.matches.empty()) continue;
-        const SearchMatch &m = line.matches.front();
-        example = m.replacement.empty() ? shown(m.text) + " is deleted" : shown(m.text) + " becomes " + shown(m.replacement);
-        example += " in " + search_found.front().path + ", line " + std::to_string(line.line + 1) + ".\n\n";
-        break;
-    }
+    std::string notes;
     if (search_trouble.unread)
-        example += plural(search_trouble.unread, "file") + " could not be read and will not change (" + search_trouble.example + ": " +
+        notes += plural(search_trouble.unread, "file") + " could not be read and will not change (" + search_trouble.example + ": " +
             search_trouble.reason + ").\n\n";
-    if (search_cut) example += "The search stopped at " + grouped(search_options.max_matches) + " matches, so others will stay.\n\n";
-    const int answer = ask("Replace " + plural(total, "match") + " in " + plural(search_found.size(), "file") + "?",
-                           example + "Each file opens with the changes unsaved, so you can review them and save (File: Save All). "
-                           "Matches whose text changed since the search are skipped.",
-                           {{"_Cancel", 0}, {"_Replace", 1}}, 0);
-    if (answer != 1) return;
+    if (search_cut) notes += "The search stopped at " + grouped(search_options.max_matches) + " matches, so others will stay.\n\n";
+    if (!choose_replacements(notes)) return;
+    const size_t left_out = std::erase_if(search_found, [&](const SearchFile &f) { return replace_left_out.contains(f.path); });
     struct Progress {
         size_t files = 0;
         int done = 0, skipped = 0;
     };
     // Reports once the last file lets go of it, loaded or not.
-    std::shared_ptr<Progress> progress(new Progress, [this, wanted = search_found.size()](Progress *p) {
+    std::shared_ptr<Progress> progress(new Progress, [this, left_out, wanted = search_found.size()](Progress *p) {
         replacing = save_replaced = false;
         if (!closed) {
             std::string text = "Replaced " + plural(p->done, "match") + " in " + plural(p->files, "file");
             if (p->skipped) text += " · " + grouped(p->skipped) + " skipped because the text changed";
+            if (left_out) text += " · " + plural(left_out, "file") + " left out";
             if (p->files < wanted) text += " · " + plural(wanted - p->files, "file") + " could not be opened";
             message(text + (std::exchange(replaced_saves, false) ? ". Saving…" : ". Review and save the changed files."));
             if (trace) std::fprintf(stderr, "replaced %d skipped=%d\n", p->done, p->skipped);

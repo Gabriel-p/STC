@@ -294,6 +294,11 @@ void Window::build_menu() {
         m.separator(go);
         m.item(go, "Back", "jump_back");
         m.item(go, "Forward", "jump_forward");
+        GtkWidget *bookmarks = m.submenu(go, "Bookmarks");
+        m.item(bookmarks, "Toggle Bookmark", "toggle_bookmark");
+        m.item(bookmarks, "Next Bookmark", "next_bookmark");
+        m.item(bookmarks, "Previous Bookmark", "previous_bookmark");
+        m.item(bookmarks, "Clear Bookmarks", "clear_bookmarks");
         m.separator(go);
         m.item(go, "Next Tab", "next_tab");
         m.item(go, "Previous Tab", "previous_tab");
@@ -590,7 +595,7 @@ void Window::editor_menu(View &v, GdkEventButton *event) {
     const std::shared_ptr<GdkEvent> click(gdk_event_copy(reinterpret_cast<GdkEvent *>(event)), gdk_event_free);
     auto show = std::make_shared<std::function<void(const std::vector<std::string> *)>>([this, &v, serial, click](const std::vector<std::string> *found) {
         const auto has = [&v](const auto &g) { return std::any_of(g->views.begin(), g->views.end(), [&v](const auto &each) { return each.get() == &v; }); };
-        if (closed || serial != menu_serial || std::none_of(groups.begin(), groups.end(), has)) return;
+        if (closed || serial != menu_serial || std::ranges::none_of(every_group(), has)) return;
         ++menu_serial;
         if (menu_wait) g_source_remove(std::exchange(menu_wait, 0));
         show_editor_menu(v, click.get(), "", MenuWord{found != nullptr, found ? *found : std::vector<std::string>{}});

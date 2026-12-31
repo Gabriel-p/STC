@@ -214,9 +214,11 @@ def wait_window(view, title, timeout=6):
                 if fetch(view.d, children[i], c.byref(name)):
                     try:
                         if title.encode() in name.value:
+                            refused.clear()
                             focus(view.d, children[i], 1, 0)
                             sync(view.d, 0)
-                            return children[i]
+                            if not refused:
+                                return children[i]
                     finally:
                         free(name)
         finally:
@@ -241,9 +243,16 @@ class XErrorEvent(c.Structure):
 handler_type = c.CFUNCTYPE(I, P, c.POINTER(XErrorEvent))
 
 
+refused = []  # The windows that did not take the focus.
+
+
 @handler_type
 def handle_xerror(display, event):
     if event.contents.error == 3 and event.contents.request == 20:
+        return 0
+    # A window that has its title but is not on the screen yet, or is gone again, cannot have the focus.
+    if event.contents.error in (3, 8) and event.contents.request == 42:
+        refused.append(event.contents.resource)
         return 0
     return previous_handler(display, event)
 

@@ -2,6 +2,15 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.15-alpha · 31 December 2026
+
+- "Replace" in Find in Files shows what it is about to change: the files, each with a check box, and below them the lines of the chosen one before and after. Take the mark off the files that should stay as they are. Lines that a replacement joins are shown as the one they become. Before, the question showed one match only.
+- Bookmarks, as in Sublime Text: Ctrl+F2 puts one on the line of the caret or takes it off, F2 and Shift+F2 go to the next and the previous one, and Ctrl+Shift+F2 clears them all. They are also in the Goto menu. They stay with their lines while you edit, move lines, format or undo, and come back after a restart.
+- Tabs side by side for a while, as in Sublime Text: Ctrl+click on a tab shows it beside the current one, and once more takes it away. A click in a text goes to it, and a plain click on a tab shows that one alone. Up to eight fit in a pane, and they come back after a restart. The palette has "Tabs: Show Next Tab Side by Side", "Show Previous Tab Side by Side" and "Show Only This Tab", to which you can give keys.
+- A tab whose file was deleted or moved by another program has a red line and a red dot in place of its ×, as in Sublime Text. Closing it asks whether to save the text, and it is kept after a restart. "Save All" does not write such a file again unless you changed its text, so one renamed elsewhere does not come back under its old name. Before, the tab looked as usual, and closing it lost the text without a question.
+- Fixed: in Pantheon, STC's icon went from the dock after a file chooser had been open, such as with Ctrl+O or Save As, until the next one.
+- "Move to Trash" in the question before deleting has a key, Alt+M.
+
 ## 0.9.14-alpha · 30 December 2026
 
 - Fixed: "Delete File" in the side bar opened the next file of the folder in a tab, and the deleted file stayed open. Now its tabs close and nothing else opens. The same goes for the files of a deleted folder. If they have unsaved changes, STC asks first.

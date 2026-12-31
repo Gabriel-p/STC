@@ -213,7 +213,7 @@ void Window::update_changes(Buffer *b) {
 // Touches only the lines whose marks differ. Scintilla moves marks along with
 // their lines while text is edited.
 bool Window::draw_changes(Buffer *b, const std::vector<std::pair<sptr_t, int>> &marks) {
-    for (auto &g : groups)
+    for (Group *g : every_group())
         if (g->shown == b) g->view->edit.shape_removals();
     bool changed = false;
     with_doc(b, [&](Editor &e) {

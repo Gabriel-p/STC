@@ -362,9 +362,10 @@ void Window::hide_palette(bool accept) {
     const bool showed = palette_mode == PaletteMode::Items && std::exchange(palette_moved, false);
     if (!accept && palette_mode == PaletteMode::Goto && goto_kind == GotoKind::Files) {
         // Escape: drop the preview and return to the file that was active.
-        if (palette_preview) close_preview(g, palette_preview);
+        // In this order, as a tab beside it would take the place of a closed one.
         for (size_t i = 0; i < g.tabs.size(); ++i)
             if (g.tabs[i].buf.get() == palette_origin && g.active != static_cast<int>(i)) show(g, static_cast<int>(i));
+        if (palette_preview) close_preview(g, palette_preview);
     } else if (!accept && (moved_caret || showed) && g.shown && g.shown == palette_origin) {
         g.view->edit.select(palette_saved.caret, palette_saved.anchor);
         g.view->edit.send(SCI_SETFIRSTVISIBLELINE, palette_saved.line);
@@ -372,10 +373,11 @@ void Window::hide_palette(bool accept) {
     }
     if (!accept && !std::exchange(theme_tried, "").empty() && apply_theme()) restyle();
     palette_preview = nullptr;
+    settle_beside(g);
     gtk_widget_grab_focus(current().view->edit.widget);
     if (View *kept = std::exchange(palette_kept, nullptr)) {
         // Tell the view it lost focus if focus did not come back to it.
-        for (auto &grp : groups)
+        for (Group *grp : every_group())
             for (auto &v : grp->views)
                 if (v.get() == kept && !gtk_widget_has_focus(kept->edit.widget)) kept->edit.send(SCI_SETFOCUS, 0);
     }

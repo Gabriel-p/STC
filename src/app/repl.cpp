@@ -102,6 +102,7 @@ void Window::python_start(const std::weak_ptr<Buffer> &of, const std::string &na
         }
         if (b->lang != Language::Python)
             return message(way_to("python_run") + " runs Python files; this is " + std::string(language_name(b->lang)) + ".");
+        if (b->gone) return message("Not run: " + b->name() + " was deleted or moved on disk. Save it first.");
         if (b->dirty && b->conflict)  // Typed and changed since the save.
             return message("Not run: " + b->name() + " changed on disk, and you have changes too. Save it first.");
         open_repl(false, b->path, from);
@@ -252,7 +253,7 @@ void Window::repl_output(Buffer *b, const ReplText::Edit &edit) {
         bool caret, anchor;
     };
     std::vector<Place> places;
-    for (auto &g : groups)
+    for (Group *g : every_group())
         for (auto &v : g->views) {
             if (v->buf != b) continue;
             repl_looked(*v);  // One may have scrolled since the last frame.
@@ -379,7 +380,7 @@ void Window::repl_ended(Buffer *b) {
         auto *c = static_cast<Close *>(data);
         BufferPtr b = c->buffer.lock();
         if (!b || c->w->closed) return G_SOURCE_REMOVE;
-        for (auto &g : c->w->groups)
+        for (Group *g : c->w->every_group())
             for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
                 if (g->tabs[i].buf == b) c->w->close_tab(*g, i);
         return G_SOURCE_REMOVE;

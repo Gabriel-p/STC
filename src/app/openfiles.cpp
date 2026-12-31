@@ -124,12 +124,12 @@ void Window::mark_open_files(bool fresh) {
         const bool on = r.pane == focus && r.serial == serial;
         if (on) shown = r.box;
         gtk_widget_set_name(r.box, on ? "open-file-shown" : "open-file");
-        const char *mark = t->buf->dirty ? "●" : "";
+        const char *mark = t->buf->unsaved() ? "●" : "";
         if (std::string_view(gtk_label_get_text(GTK_LABEL(r.mark))) != mark) gtk_label_set_text(GTK_LABEL(r.mark), mark);
         auto *style = gtk_widget_get_style_context(r.label);
         if (t->transient) gtk_style_context_add_class(style, "transient");
         else gtk_style_context_remove_class(style, "transient");
-        list += " " + std::to_string(r.pane + 1) + ":" + r.name + (t->buf->dirty ? "*" : "") + (on ? "<" : "");
+        list += " " + std::to_string(r.pane + 1) + ":" + r.name + (t->buf->unsaved() ? "*" : "") + (on ? "<" : "");
     }
     // At most two fifths of the side bar; the folders have the rest.
     if (open_files) {

@@ -47,6 +47,8 @@ const char *css = R"(
   #tab.dirty {box-shadow: inset 0 -3px @orange;}
   #tab-active.dirty {box-shadow: inset 0 -3px @orange;}
   #tab-current.dirty {box-shadow: inset 0 -3px @orange;}
+  #tab.gone, #tab-active.gone, #tab-current.gone {box-shadow: inset 0 -3px @red;}
+  #tab.gone #close, #tab-active.gone #close, #tab-current.gone #close {color:@red;}
   #tab-slot {background:alpha(@accent_bright,0.28); border-radius:5px 5px 0 0; box-shadow: inset 0 0 0 1px alpha(@accent_bright,0.75);}
   #close {color:@soft; background:none; border:none; box-shadow:none; text-shadow:none;
       -gtk-icon-shadow:none; padding:0 6px; min-height:22px; min-width:14px; border-radius:4px;}
@@ -76,6 +78,7 @@ const char *css = R"(
   #palette entry {background:@field; color:@white; border:1px solid @strip; box-shadow:none;
       min-height:30px; caret-color:@orange;}
   paned > separator {background:@line; min-width:1px;}
+  #sheets {background:@line;}
   #sidebar, #sidebar .view {background:@sidebar; color:@soft;}
   #sidebar .view:selected {background:@row; color:@white;}
   #sidebar .view.expander {color:@faint;}
@@ -100,6 +103,8 @@ const char *css = R"(
   #terminal-side {background:@chrome; color:@soft; padding:4px 6px; border-top:1px solid @line; border-right:1px solid @line;}
   #completion frame {border:1px solid @strip;}
   #completion treeview {background:@chrome; color:@ink;}
+  #replace-files, #replace-text, #replace-text text {background:@canvas; color:@ink;}
+  #replace-files:selected {background:@row; color:@white;}
   #completion treeview:selected {background:@strip; color:@white;}
   menu, .menu, .context-menu {background:@chrome; color:@ink; border:1px solid @strip; padding:4px 0;}
   menu menuitem {padding:4px 12px; min-height:20px; color:@ink; background:none; text-shadow:none;}
@@ -169,7 +174,7 @@ const char *css = R"(
 std::string style_sheet() {
     const theme::Palette &t = theme::now;
     const std::pair<const char *, unsigned> names[] = {
-        {"ink", t.ink}, {"canvas", t.page.back}, {"white", t.white}, {"blue", t.blue}, {"grey", t.grey}, {"orange", t.orange},
+        {"ink", t.ink}, {"canvas", t.page.back}, {"white", t.white}, {"blue", t.blue}, {"grey", t.grey}, {"orange", t.orange}, {"red", t.red},
         {"link", t.link}, {"chrome", t.chrome}, {"sidebar", t.sidebar}, {"strip", t.strip}, {"strip_hover", t.strip_hover},
         {"strip_line", t.strip_line}, {"strip_current", t.strip_current}, {"raised", t.raised}, {"field", t.field},
         {"field_focus", t.field_focus}, {"row", t.row}, {"hover", t.hover}, {"line", t.line}, {"line_soft", t.line_soft},
@@ -280,6 +285,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     util.send(SCI_SETUNDOCOLLECTION, 0);
     // Edits made through the utility view still reach the language servers.
     g_signal_connect(util.widget, SCINTILLA_NOTIFY, callback([](GtkWidget *, gint, SCNotification *n, Window *w) {
+        if (w->util_buffer && n->nmhdr.code == SCN_MODIFIED && (n->modificationType & SC_MOD_BEFOREDELETE)) w->cut_bookmarks(w->util_buffer, w->util, n);
         if (w->util_buffer && n->nmhdr.code == SCN_MODIFIED &&
             (n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT))) {
             w->keep_opened(w->util_buffer, w->util, n);
@@ -287,6 +293,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
             w->note_step(w->util_buffer, w->util, n->modificationType);
             w->schedule_spell(400);
             w->shift_places(w->util_buffer, n);
+            w->shift_bookmarks(w->util_buffer, w->util, n);
             if (w->util_buffer->workspace) w->lsp_record(w->util_buffer, w->util, n);
             else w->shift_positions(w->util_buffer, n);
         }
@@ -623,7 +630,7 @@ void Window::stop_timers() {
                           &open_files_timer, &settings_timer, &settings_watch_timer, &lint_timer, &repl_timer, &editors_timer, &alert_timer,
                           &message_timer, &count_timer, &notes_timer, &kept_timer, &panel_again, &menu_fill_idle, &theme_timer, &settle_timer, &menu_wait, &start_guard_timer, &wish_timer, &recents_timer})
         if (*source) g_source_remove(std::exchange(*source, 0));
-    for (auto &g : groups)
+    for (Group *g : every_group())
         if (g->map)
             for (guint *source : {&g->map->idle, &g->map->narrow_idle})
                 if (*source) g_source_remove(std::exchange(*source, 0));
@@ -668,15 +675,18 @@ Window::~Window() {
         g_object_unref(monitor);
     }
     monitors.clear();
-    for (auto &g : groups)
+    for (Group *g : every_group())
         for (auto &v : g->views)
             if (v->tick) gtk_widget_remove_tick_callback(v->edit.widget, v->tick);
     buffers.clear();
-    for (auto &g : groups) g->tabs.clear();
+    for (Group *g : every_group()) g->tabs.clear();
     // Groups outside the layout have no parent to destroy them.
-    for (auto &g : groups) {
-        if (!gtk_widget_get_parent(g->box)) gtk_widget_destroy(g->box);
-        g_object_unref(g->box);
+    for (Group *g : every_group()) {
+        for (GtkWidget *widget : {g->row, g->box}) {
+            if (!widget) continue;  // Only panes have a box of their own.
+            if (!gtk_widget_get_parent(widget)) gtk_widget_destroy(widget);
+            g_object_unref(widget);
+        }
     }
     util.send(SCI_SETDOCPOINTER, 0, 0);
     if (blank) util.send(SCI_RELEASEDOCUMENT, 0, blank);
@@ -741,55 +751,13 @@ Group &Window::ensure_group(int index) {
         }), g.get());
         gtk_box_pack_start(GTK_BOX(g->box), g->bar, false, false, 0);
         tab_drop_target(g->bar, *g, false);
-        auto *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-        gtk_box_pack_start(GTK_BOX(g->box), row, true, true, 0);
-        // Over the text, the minimap and the scroll bars of a pane that is not
-        // the selected one. Both ways of mixing give the page its other colour
-        // and leave text, which is far from the page's, nearly as it is. New
-        // colours for the styles would wrap a long file again on every change.
-        g_signal_connect_after(row, "draw", callback([](GtkWidget *w, cairo_t *cr, Group *grp) -> gboolean {
-            if (!grp->aside) return false;
-            const theme::Page &page = page_for(grp->view->paper);
-            const unsigned to = theme::unselected(page.back, theme::now.page.back);
-            const auto part = [&](int shift) {
-                const double was = page.back >> shift & 255, is = to >> shift & 255;
-                return page.light() ? is / std::max(was, 1.0) : (is - was) / std::max(255 - was, 1.0);
-            };
-            cairo_set_operator(cr, page.light() ? CAIRO_OPERATOR_MULTIPLY : CAIRO_OPERATOR_SCREEN);
-            cairo_set_source_rgb(cr, part(16), part(8), part(0));
-            cairo_rectangle(cr, 0, 0, gtk_widget_get_allocated_width(w), gtk_widget_get_allocated_height(w));
-            cairo_fill(cr);
-            cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-            return false;
-        }), g.get());
-        g->stack = gtk_stack_new();
-        gtk_box_pack_start(GTK_BOX(row), g->stack, true, true, 0);
-        g->view = &add_view(*g);
-        build_minimap(*g);
-        gtk_box_pack_start(GTK_BOX(row), g->map->frame, false, false, 0);
-        // The editors' own scrollbars are hidden: this one sits right of the
-        // minimap, at the window's edge, as in Sublime.
-        g->vadj = gtk_adjustment_new(0, 0, 1, 1, 1, 1);
-        g->vbar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, g->vadj);
-        gtk_widget_set_name(g->vbar, "vbar");
-        gtk_box_pack_start(GTK_BOX(row), g->vbar, false, false, 0);
-        build_scroll_marks(*g);
-        g_signal_connect(g->vadj, "value-changed", callback([](GtkAdjustment *adj, Group *grp) {
-            if (grp->vbar_busy) return;
-            const auto line = static_cast<sptr_t>(gtk_adjustment_get_value(adj) + 0.5);
-            if (line == grp->view->edit.send(SCI_GETFIRSTVISIBLELINE)) return;
-            grp->view->moved = true;
-            grp->view->edit.send(SCI_SETFIRSTVISIBLELINE, line);
-        }), g.get());
-        g_signal_connect(g->stack, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Group *grp) {
-            // The number of lines on screen changed: follow it once laid out.
-            g_idle_add_full(G_PRIORITY_HIGH_IDLE + 30, [](gpointer data) -> gboolean {
-                auto *gr = static_cast<Group *>(data);
-                if (!gr->win->closed) gr->win->sync_vbar(*gr);
-                return G_SOURCE_REMOVE;
-            }, grp, nullptr);
-        }), g.get());
-        apply_look(*g, true);
+        // One sheet, or several of the same width.
+        g->area = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 1);
+        gtk_widget_set_name(g->area, "sheets");
+        gtk_box_set_homogeneous(GTK_BOX(g->area), true);
+        gtk_box_pack_start(GTK_BOX(g->box), g->area, true, true, 0);
+        build_sheet(*g);
+        gtk_box_pack_start(GTK_BOX(g->area), g->row, true, true, 0);
         g_signal_connect(g->scroller, "scroll-event", callback([](GtkWidget *, GdkEventScroll *ev, Group *grp) -> gboolean {
             double dx = 0, dy = 0;
             int step = ev->direction == GDK_SCROLL_UP || ev->direction == GDK_SCROLL_LEFT ? -1
@@ -807,7 +775,69 @@ Group &Window::ensure_group(int index) {
     return *groups[index];
 }
 
+// The editors, the minimap and the scroll bar of a group.
+void Window::build_sheet(Group &g) {
+    g.sheet = std::make_unique<Sheet>();
+    g.sheet->group = &g;
+    Sheet *sheet = g.sheet.get();
+    GtkWidget *row = g.row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    g_object_ref_sink(row);  // Kept while no pane shows it.
+    // Over the text, the minimap and the scroll bars of a pane that is not
+    // the selected one. Both ways of mixing give the page its other colour
+    // and leave text, which is far from the page's, nearly as it is. New
+    // colours for the styles would wrap a long file again on every change.
+    g_signal_connect_after(row, "draw", callback([](GtkWidget *w, cairo_t *cr, Sheet *sheet) -> gboolean {
+        const Group *grp = sheet->group;
+        if (!grp->aside) return false;
+        const theme::Page &page = page_for(grp->view->paper);
+        const unsigned to = theme::unselected(page.back, theme::now.page.back);
+        const auto part = [&](int shift) {
+            const double was = page.back >> shift & 255, is = to >> shift & 255;
+            return page.light() ? is / std::max(was, 1.0) : (is - was) / std::max(255 - was, 1.0);
+        };
+        cairo_set_operator(cr, page.light() ? CAIRO_OPERATOR_MULTIPLY : CAIRO_OPERATOR_SCREEN);
+        cairo_set_source_rgb(cr, part(16), part(8), part(0));
+        cairo_rectangle(cr, 0, 0, gtk_widget_get_allocated_width(w), gtk_widget_get_allocated_height(w));
+        cairo_fill(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        return false;
+    }), sheet);
+    g.stack = gtk_stack_new();
+    gtk_box_pack_start(GTK_BOX(row), g.stack, true, true, 0);
+    g.view = &add_view(g);
+    build_minimap(g);
+    gtk_box_pack_start(GTK_BOX(row), g.map->frame, false, false, 0);
+    // The editors' own scrollbars are hidden: this one sits right of the
+    // minimap, at the window's edge, as in Sublime.
+    g.vadj = gtk_adjustment_new(0, 0, 1, 1, 1, 1);
+    g.vbar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, g.vadj);
+    gtk_widget_set_name(g.vbar, "vbar");
+    gtk_box_pack_start(GTK_BOX(row), g.vbar, false, false, 0);
+    build_scroll_marks(g);
+    g_signal_connect(g.vadj, "value-changed", callback([](GtkAdjustment *adj, Sheet *sheet) {
+        Group *grp = sheet->group;
+        if (grp->vbar_busy) return;
+        const auto line = static_cast<sptr_t>(gtk_adjustment_get_value(adj) + 0.5);
+        if (line == grp->view->edit.send(SCI_GETFIRSTVISIBLELINE)) return;
+        grp->view->moved = true;
+        grp->view->edit.send(SCI_SETFIRSTVISIBLELINE, line);
+    }), sheet);
+    g_signal_connect(g.stack, "size-allocate", callback([](GtkWidget *, GdkRectangle *, Sheet *sheet) {
+        // The number of lines on screen changed: follow it once laid out.
+        g_idle_add_full(G_PRIORITY_HIGH_IDLE + 30, [](gpointer data) -> gboolean {
+            Group *gr = static_cast<Sheet *>(data)->group;
+            if (!gr->win->closed) gr->win->sync_vbar(*gr);
+            return G_SOURCE_REMOVE;
+        }, sheet, nullptr);
+    }), sheet);
+    apply_look(g, true);
+}
+
 void Window::focus_group(int index) {
+    if (Group *side = group_at_index(index); side && side->home) {
+        bring_forward(*side);
+        index = side->home->index;
+    }
     if (index >= columns || index < 0) return;
     if (index != focus) copilot_hide();
     focus = index;
@@ -846,7 +876,8 @@ void Window::apply_look(Group &g, bool force) {
 void Window::set_margins(Group &g) {
     const Buffer *b = g.shown;
     const bool plain = b && (b->results || b->repl);
-    g.view->edit.show_numbers(!(b && b->results) && settings.get(g.view->style_lang).look.numbers, !plain && settings.mini_diff);
+    g.view->edit.show_numbers(!(b && b->results) && settings.get(g.view->style_lang).look.numbers, !plain && settings.mini_diff,
+                              b && b->bookmarked);
     // Arrows only where a file of this kind can have blocks.
     const bool folds = b && !plain && !b->reduced && settings.fold_buttons && b->lang != Language::Plain && b->lang != Language::Csv;
     g.view->edit.show_folds(settings.fold_buttons, folds && g.view->fold_arrows);
@@ -882,7 +913,7 @@ bool Window::apply_theme() {
 
 void Window::restyle() {
     ++look_version;
-    for (auto &g : groups) {
+    for (Group *g : every_group()) {
         apply_look(*g, true);
         set_margins(*g);
         g->view->edit.removal_shape = 0;  // The font may be another.
@@ -1043,11 +1074,11 @@ bool Window::measure_part() {
     b->widest_line = b->eol == SC_EOL_CR ? 0 : s.best_line;
     b->widest_columns = b->eol == SC_EOL_CR ? 0 : s.best;
     if (trace) std::fprintf(stderr, "widest line %ld columns=%ld in %s\n", long(b->widest_line + 1), long(b->widest_columns), b->name().c_str());
-    for (auto &g : groups)
+    for (Group *g : every_group())
         if (g->shown == b) update_hscroll(*g);
     s = {};
     // A buffer shown elsewhere may have waited for this one.
-    for (auto &g : groups)
+    for (Group *g : every_group())
         if (Buffer *other = g->shown; g->index < columns && other && other->measured != other->revision && !other->wrap) {
             s.serial = other->serial;
             s.revision = other->revision;
@@ -1205,9 +1236,9 @@ bool Window::attach(Group &g, Buffer *b) {
 }
 
 void Window::save_state(Group &g) {
-    if (g.active < 0 || g.active >= static_cast<int>(g.tabs.size())) return;
-    Tab &t = g.tabs[g.active];
-    if (!g.shown || g.shown != t.buf.get()) return;
+    Tab *of = tab_of(g);
+    if (!of || !g.shown || g.shown != of->buf.get()) return;
+    Tab &t = *of;
     t.state.anchor = g.view->edit.send(SCI_GETANCHOR);
     t.state.caret = g.view->edit.send(SCI_GETCURRENTPOS);
     t.state.line = g.view->edit.send(SCI_GETFIRSTVISIBLELINE);
@@ -1249,6 +1280,21 @@ void Window::restore_state(Group &g, Tab &t) {
     g.view->edit.send(SCI_SETXOFFSET, t.state.x);
 }
 
+bool Window::show_tab_in(Group &g) {
+    Tab &t = *tab_of(g);
+    const BufferPtr b = t.buf;
+    if (!b->ready) {
+        attach(g, nullptr);
+        if (!b->loading && !b->failed) load(b);
+        return false;
+    }
+    const bool fresh = attach(g, b.get());
+    if (b->repl && !b->repl->kept.empty()) fill_repl(b);
+    // A cached view kept its caret, selections and scroll position.
+    if (fresh || b->jump || !t.placed) restore_state(g, t);
+    return fresh;
+}
+
 void Window::show(Group &g, int index) {
     if (hover_card) hide_hover();
     hide_signature();
@@ -1256,22 +1302,18 @@ void Window::show(Group &g, int index) {
     copilot_hide();
     save_state(g);
     if (index < 0 || index >= static_cast<int>(g.tabs.size())) {
+        show_alone(g);
         g.active = -1;
         attach(g, nullptr);
+    } else if (Group *side = side_showing(g, g.tabs[index].buf.get())) {
+        return bring_forward(*side);  // It is on the screen already.
     } else {
         g.active = index;
-        BufferPtr b = g.tabs[index].buf;
-        if (!b->ready) {
-            attach(g, nullptr);
-            if (!b->loading && !b->failed) load(b);
-        } else {
-            const bool fresh = attach(g, b.get());
-            if (b->repl && !b->repl->kept.empty()) fill_repl(b);
-            // A cached view kept its caret, selections and scroll position.
-            if (fresh || b->jump || !g.tabs[index].placed) restore_state(g, g.tabs[index]);
-        }
-        std::erase(g.recent, b.get());
-        g.recent.insert(g.recent.begin(), b.get());
+        show_tab_in(g);
+        Buffer *b = g.tabs[index].buf.get();
+        std::erase(g.recent, b);
+        g.recent.insert(g.recent.begin(), b);
+        arrange_sheets(g);
     }
     for (size_t i = 0; i < g.tabs.size(); ++i) update_tab(g, static_cast<int>(i));
     scroll_to_tab(g);
@@ -1289,6 +1331,7 @@ void Window::select(Group &g, int index) {
         mark_pane();
     }
     if (index != g.active || !g.shown) show(g, index);
+    settle_beside(g);
     gtk_widget_grab_focus(g.view->edit.widget);
     title();
     refresh();
@@ -1327,8 +1370,11 @@ int Window::add_tab(Group &g, BufferPtr b, int at) {
                 grp->win->close_tab(*grp, static_cast<int>(i));
             } else if (ev->button == 1 && ev->type == GDK_2BUTTON_PRESS) {
                 grp->win->keep_tab(grp->tabs[i].buf.get());
+            } else if (ev->button == 1 && ev->state & GDK_CONTROL_MASK) {
+                if (ev->type == GDK_BUTTON_PRESS) grp->win->toggle_beside(*grp, static_cast<int>(i));
             } else if (ev->button == 1) {
                 grp->win->select(*grp, static_cast<int>(i));
+                grp->win->show_alone(*grp);
             }
             return true;
         }
@@ -1359,21 +1405,23 @@ void Window::update_tab(Group &g, int index) {
     set_text(t.label, b->name());
     // Shrunk tabs keep enough of the name to tell them apart; then the bar scrolls.
     gtk_label_set_width_chars(GTK_LABEL(t.label), std::min<int>(7, static_cast<int>(g_utf8_strlen(b->name().c_str(), -1))));
-    set_text(gtk_bin_get_child(GTK_BIN(t.close)), b->dirty ? "●" : "×");
+    set_text(gtk_bin_get_child(GTK_BIN(t.close)), b->dirty || b->gone ? "●" : "×");
     const bool active = index == g.active;
-    set_name(t.box, !active ? "tab" : g.index == focus ? "tab-active" : "tab-current");
-    // Unsaved changes underline the tab in orange, selected or not.
+    const bool beside = std::find(g.beside.begin(), g.beside.end(), b) != g.beside.end();
+    set_name(t.box, !active ? beside ? "tab-current" : "tab" : g.index == focus ? "tab-active" : "tab-current");
+    // Unsaved changes underline the tab in orange, selected or not, and a file that is gone in red.
     auto *box_style = gtk_widget_get_style_context(t.box);
-    if (b->dirty != bool(gtk_style_context_has_class(box_style, "dirty"))) {
-        if (b->dirty) gtk_style_context_add_class(box_style, "dirty");
-        else gtk_style_context_remove_class(box_style, "dirty");
+    for (const auto &[name, on] : {std::pair("dirty", b->dirty), {"gone", b->gone}}) {
+        if (on == bool(gtk_style_context_has_class(box_style, name))) continue;
+        if (on) gtk_style_context_add_class(box_style, name);
+        else gtk_style_context_remove_class(box_style, name);
     }
     auto *style = gtk_widget_get_style_context(t.label);
     if (t.transient != bool(gtk_style_context_has_class(style, "transient"))) {
         if (t.transient) gtk_style_context_add_class(style, "transient");
         else gtk_style_context_remove_class(style, "transient");
     }
-    const std::string tip = b->repl ? b->repl->command : b->path.empty() ? b->name() : b->path.string();
+    const std::string tip = b->repl ? b->repl->command : b->path.empty() ? b->name() : b->path.string() + (b->gone ? "\nNot on the disk any more. Save to write it again." : "");
     gchar *old = gtk_widget_get_tooltip_text(t.box);
     if (!old || tip != old) gtk_widget_set_tooltip_text(t.box, tip.c_str());
     g_free(old);
@@ -1382,20 +1430,23 @@ void Window::update_tab(Group &g, int index) {
 // The tabs of the selected pane have the full colours and those of the others
 // are darker. Their pages have another shade too, as in Sublime Text.
 void Window::mark_pane() {
-    for (auto &g : groups) {
-        auto *style = gtk_widget_get_style_context(g->bar);
-        const bool aside = g->index != focus && g->index < columns;
+    for (Group *g : every_group()) {
+        const bool aside = g->home ? g->home->index < columns : g->index != focus && g->index < columns;
         if (aside != std::exchange(g->aside, aside)) {
-            gtk_widget_queue_draw(g->box);
-            if (aside) gtk_style_context_add_class(style, "aside");
-            else gtk_style_context_remove_class(style, "aside");
+            gtk_widget_queue_draw(g->row);
+            if (GtkWidget *bar = g->bar) {
+                gtk_widget_queue_draw(bar);
+                auto *style = gtk_widget_get_style_context(bar);
+                if (aside) gtk_style_context_add_class(style, "aside");
+                else gtk_style_context_remove_class(style, "aside");
+            }
         }
         for (size_t i = 0; i < g->tabs.size(); ++i) update_tab(*g, static_cast<int>(i));
     }
 }
 
 void Window::update_tabs(Buffer *b) {
-    for (auto &g : groups)
+    for (Group *g : every_group())
         for (size_t i = 0; i < g->tabs.size(); ++i)
             if (g->tabs[i].buf.get() == b) update_tab(*g, static_cast<int>(i));
     if (active_buffer() == b) title();
@@ -1426,7 +1477,7 @@ bool Window::close_tab(Group &g, int index) {
         return false;
     }
     int views = 0;
-    for (auto &other : groups)
+    for (Group *other : every_group())
         for (auto &t : other->tabs) views += t.buf == b;
     // First what was asked for before: the tab would take the text with it, and
     // whether the save works decides if there is anything to ask.
@@ -1436,7 +1487,7 @@ bool Window::close_tab(Group &g, int index) {
         message(b->name() + (reads ? " closes once it is read from the disk." : " closes once it is saved."));
         return true;
     }
-    if (views == 1 && b->dirty) {
+    if (views == 1 && b->unsaved()) {
         if (!b->ready) {
             select(g, index);
             message("Review the recovered text in " + b->name() + " before closing it.");
@@ -1463,6 +1514,15 @@ void Window::close_tabs(Group &g, int from, const std::function<bool(const Buffe
 
 void Window::drop_tab(Group &g, int index) {
     if (!tab_slots.empty()) clear_tab_slots();
+    // The others that are side by side with it stay.
+    if (!g.sides.empty()) {
+        const Buffer *b = g.tabs[index].buf.get();
+        if (index == g.active) bring_forward(*last_side(g));
+        if (Group *side = side_showing(g, b)) {
+            leave_beside(*side);
+            beside_changed(g);
+        }
+    }
     const bool was_active = index == g.active;
     if (was_active) save_state(g);
     Buffer *b = g.tabs[index].buf.get();
@@ -1502,6 +1562,7 @@ void Window::reorder_tab(Group &g, int from, int to) {
     for (int i = 0; i < count; ++i)
         if (g.tabs[i].buf.get() == active) g.active = i;
     for (int i = 0; i < count; ++i) update_tab(g, i);
+    arrange_sheets(g);
     schedule_session();
 }
 
@@ -1512,6 +1573,7 @@ void Window::move_tab(int from, int index, int to) {
     Group &target = ensure_group(to);
     BufferPtr b = source.tabs[index].buf;
     save_state(source);
+    for (Group *side : source.sides) save_state(*side);
     const Tab copy = source.tabs[index];
     int at = -1;
     for (size_t i = 0; i < target.tabs.size(); ++i)
@@ -1530,6 +1592,7 @@ void Window::cycle_tab(int step) {
     const int n = static_cast<int>(g.tabs.size());
     if (!n) return;
     show(g, ((g.active < 0 ? 0 : g.active) + step % n + n) % n);
+    settle_beside(g);
 }
 
 Buffer *Window::active_buffer() {
@@ -1539,15 +1602,15 @@ Buffer *Window::active_buffer() {
 }
 
 Group *Window::group_showing(Buffer *b) {
-    for (auto &g : groups)
-        if (g->shown == b) return g.get();
+    for (Group *g : every_group())
+        if (g->shown == b) return g;
     return nullptr;
 }
 
 void Window::title() {
     const Buffer *b = active_buffer();
     std::string text = !b ? "" : b->path.empty() ? b->name() : home_path(b->path);
-    if (b && b->dirty) text = "* " + text;
+    if (b && b->unsaved()) text = "* " + text;
     if (!project_root.empty() || !project_file.empty()) {
         const std::string folder = project_file.empty() ? project_root.filename().string() : project_file::title(project_file);
         text = text.empty() ? folder : text + " (" + folder + ")";
@@ -1665,10 +1728,26 @@ void Window::set_dirty(Buffer *b, bool dirty) {
     update_tabs(b);
     mark_tree_soon();
     if (!dirty) {
-        journal_clean(b);
+        if (!b->gone) journal_clean(b);
     } else if (!b->gen) {
         b->need_base = true;
         schedule_flush();
+    }
+}
+
+// The text of a file that is not on the disk any more is kept like unsaved
+// changes. It is not dirty: if the file comes back, that is what the tab shows.
+void Window::set_gone(Buffer *b, bool gone) {
+    if (b->gone == gone) return;
+    b->gone = gone;
+    if (trace) std::fprintf(stderr, "gone %s %d\n", b->name().c_str(), int(gone));
+    if (gone) keep_tab(b);
+    update_tabs(b);
+    if (gone && !b->preview && !b->gen) {
+        b->need_base = true;
+        schedule_flush();
+    } else if (!gone && !b->dirty) {
+        journal_clean(b);
     }
 }
 
@@ -1753,6 +1832,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         break;
     case SCN_MODIFIED:
         minimap_changed(g, *n);
+        if ((n->modificationType & SC_MOD_BEFOREDELETE) && g.shown && group_showing(g.shown) == &g) cut_bookmarks(g.shown, view.edit, n);
         if ((n->modificationType & SC_MOD_CONTAINER) && g.shown) {
             const auto step = LineEndStep::of(n->token);
             set_line_ends(g.shown, view.edit, n->modificationType & SC_PERFORMED_UNDO ? step.from : step.to);
@@ -1772,6 +1852,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             ++revision;
             note_step(b, view.edit, n->modificationType);
             shift_places(b, n);
+            shift_bookmarks(b, view.edit, n);
             if (Repl *r = b->repl.get()) {
                 if (r->writing) break;
                 // Text dropped or pasted into the output moves the input along.
@@ -1916,7 +1997,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
                 w->slant_timer = 0;
                 w->slanted = true;
                 gtk_style_context_add_class(gtk_widget_get_style_context(w->sidebar), "settled");  // Bold titles.
-                for (auto &g : w->groups)
+                for (Group *g : w->every_group())
                     for (auto &v : g->views)
                         if (v->styled && v->style_lang != Language::Plain) v->edit.italics(v->style_lang);
                 if (w->trace) std::fprintf(stderr, "italics on\n");
@@ -1952,15 +2033,16 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
         }
         break;
     case SCN_FOCUSIN:
-        if (focus != g.index && g.index < columns) {
-            focus = g.index;
+        if (g.home) bring_forward(g);  // Now its view is that of the pane.
+        if (const Group &pane = *view.group; focus != pane.index && pane.index < columns) {
+            focus = pane.index;
             mark_pane();
             title();
             refresh();
         }
-        if (g.shown && g.shown->repl)
+        if (view.buf && view.buf->repl)
             for (auto &b : buffers)
-                if (b.get() == g.shown) last_repl = b;
+                if (b.get() == view.buf) last_repl = b;
         break;
     }
 }

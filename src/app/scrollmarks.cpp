@@ -58,7 +58,8 @@ void paint(cairo_t *cr, const std::vector<int> &rows, const GdkRectangle &bar, s
 }  // namespace
 
 void Window::build_scroll_marks(Group &group) {
-    g_signal_connect_after(group.vbar, "draw", callback([](GtkWidget *bar, cairo_t *cr, Group *g) -> gboolean {
+    g_signal_connect_after(group.vbar, "draw", callback([](GtkWidget *bar, cairo_t *cr, Sheet *sheet) -> gboolean {
+        Group *g = sheet->group;
         const Buffer *b = g->shown;
         if (!b || !b->highlighted || !g->win->find_showing()) return false;
         GdkRectangle area;
@@ -93,12 +94,12 @@ void Window::build_scroll_marks(Group &group) {
             cairo_restore(cr);
         }
         return false;
-    }), &group);
+    }), group.sheet.get());
 }
 
 void Window::marks_changed() {
     ++marks_version;
-    for (auto &g : groups)
+    for (Group *g : every_group())
         if (g->vbar) gtk_widget_queue_draw(g->vbar);
 }
 

@@ -31,6 +31,9 @@ APP = os.environ.get("STC_SEQUENCES", str(HERE.parent / "build/stc-sequences"))
 # What a run should come across, to see that it still does.
 MET = {"saves": "  written: ", "runs": "Python runs ", "builds": "latexmk reads ", "replacements": "STC: Replaced ", "partial texts": "dialog: The last edits of ",
        "unreadable logs": "The last edits cannot be read", "write-only files": " cannot be read any more\n", "crashes": "  STC crashes"}
+# Now and then GTK's own code says this after a file dialog has closed. It ends the
+# sequence, but it is counted on its own, as STC has no part in it.
+OF_GTK = "gtk_tree_view_get_selection: assertion 'GTK_IS_TREE_VIEW (tree_view)' failed"
 LOGS = HERE.parent / "bench/.work/sequences"
 
 
@@ -79,6 +82,9 @@ def one(base, env, seed, known, passed, met):
                 return ("no-end", f"seed {seed}, start {start}: still running after 60 s"), start + 1
             passed.update((kind, seed) for kind in re.findall(r"^KNOWN ([\w-]+)", p.stdout, re.M))
             critical = [line for line in p.stderr.splitlines() if "-CRITICAL **" in line]
+            if p.returncode == -5 and critical and OF_GTK in critical[-1]:
+                passed.add(("gtk-file-dialog", seed))
+                return None, start + 1
             if p.returncode == 3:
                 before = home / "model.log"
                 head, _, rest = p.stdout[p.stdout.index("BROKEN "):].partition("\nseed ")
@@ -108,6 +114,9 @@ def main():
     parser.add_argument("--known", default="")
     parser.add_argument("--log", action="store_true", help="print the whole log of the first of each kind")
     a = parser.parse_args()
+    built = Path(APP).stat().st_mtime
+    if "STC_SEQUENCES" not in os.environ and any(f.stat().st_mtime > built for d in (HERE.parent / "src", HERE) for f in d.rglob("*.[ch]pp")):
+        sys.exit("stc-sequences is older than the source: build it first")
     shutil.rmtree(LOGS, ignore_errors=True)
     LOGS.mkdir(parents=True, exist_ok=True)
     found, passed, met, seeds, starts = collections.defaultdict(list), set(), collections.Counter(), 0, 0

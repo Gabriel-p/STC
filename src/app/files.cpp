@@ -98,14 +98,15 @@ void Window::take_along(const BufferPtr &b, const fs::path &path) {
     const std::string old = b->name();
     moved_on_disk(b->path, path);
     b->conflict = false;
+    set_gone(b.get(), false);
     remember_recent(path);
     message(old + " was moved, and its tab is " + display_path(path) + " now.");
     if (opening) opening->stale = true;
 }
 
 bool Window::only_previewed(const Buffer *b) const {
-    if (b->dirty) return false;
-    for (const auto &g : groups)
+    if (b->unsaved()) return false;
+    for (Group *g : every_group())
         for (const auto &t : g->tabs)
             if (t.buf.get() == b && !t.transient) return false;
     return true;
@@ -144,7 +145,7 @@ bool Window::may_replace(const fs::path &target, const Buffer *b) {
     const auto others = other_texts_of(target, b);
     const auto busy = [](const BufferPtr &o) { return o->saving || o->reloading; };
     auto found = std::find_if(others.begin(), others.end(), busy);
-    if (found == others.end()) found = std::find_if(others.begin(), others.end(), [](const BufferPtr &o) { return o->dirty; });
+    if (found == others.end()) found = std::find_if(others.begin(), others.end(), [](const BufferPtr &o) { return o->unsaved(); });
     if (found == others.end()) return true;
     const BufferPtr other = *found;
     const std::string name = target.filename().string();
@@ -165,7 +166,7 @@ bool Window::may_replace(const fs::path &target, const Buffer *b) {
 std::string Window::take_tabs(const BufferPtr &b) {
     std::string note;
     for (const BufferPtr &other : other_texts_of(b->path, b.get())) {
-        if (other->dirty || other->saving || other->held) {  // Typed while the file was written.
+        if (other->unsaved() || other->saving || other->held) {  // Typed while the file was written.
             const bool wanted = std::exchange(other->held, false);
             if (wanted) other->queued.reset(), other->save_mark.reset();
             with_doc(other.get(), [&](Editor &e) { e.send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(-1)); });  // No step of it is on the disk now.
@@ -175,7 +176,7 @@ std::string Window::take_tabs(const BufferPtr &b) {
             other->label.clear();
             other->untitled = ++untitled_count;
             other->disk = {};
-            other->conflict = false;
+            other->conflict = other->gone = false;
             other->opened.reset();
             other->base_stale = other->need_base = true;
             schedule_flush();
@@ -185,7 +186,7 @@ std::string Window::take_tabs(const BufferPtr &b) {
                 for (auto &fn : std::exchange(other->after_save, {})) fn(false);
             continue;
         }
-        for (auto &g : groups) {
+        for (Group *g : every_group()) {
             const auto at = [&](const BufferPtr &of) {
                 const auto t = std::find_if(g->tabs.begin(), g->tabs.end(), [&](const Tab &t) { return t.buf == of; });
                 return t == g->tabs.end() ? -1 : static_cast<int>(t - g->tabs.begin());
@@ -256,7 +257,7 @@ void Window::open_path(fs::path path, sptr_t line, sptr_t column, int group) {
         select(*where, index);
         if (line > 0 && b->ready && where->shown == b.get()) restore_state(*where, where->tabs[index]);
         if (glanced)  // The preview of the same file.
-            for (auto &each : groups) close_preview(*each, glanced.get());
+            for (Group *each : every_group()) close_preview(*each, glanced.get());
         return;
     }
     b = make_buffer();
@@ -322,7 +323,7 @@ void Window::set_language(Buffer *b, Language lang) {
     if (!b->user_settings) forget_problems(b);
     b->setup_done = false;
     with_doc(b, [&](Editor &e) { setup(e, b); });
-    for (auto &g : groups)
+    for (Group *g : every_group())
         if (g->shown == b) apply_look(*g, false);
     python_track(b);
     lint_soon(b, 60);
@@ -335,6 +336,13 @@ Scintilla::ILoader *Window::make_loader(uint64_t size) {
     if (size > reduced_bytes) options |= SC_DOCUMENTOPTION_STYLES_NONE;
     if (size > 1u << 30) options |= SC_DOCUMENTOPTION_TEXT_LARGE;
     return reinterpret_cast<Scintilla::ILoader *>(util.send(SCI_CREATELOADER, 0, options));
+}
+
+// Whether its text is what its file had when that was last read or saved.
+bool Window::is_disk_text(Buffer *b) {
+    std::string text = b->bom ? "\xef\xbb\xbf" : "";
+    with_doc(b, [&](Editor &e) { text += e.text(); });
+    return from_utf8(text, b->charset) && content_hash(text) == b->disk.content;
 }
 
 void Window::load(const BufferPtr &b) {
@@ -384,13 +392,22 @@ void Window::load(const BufferPtr &b) {
                 if (now.exists) read_opened_soon(b.get());
             }
             loaded(b);
+            set_gone(b.get(), b->disk.exists && !now.exists);
+            // Text that was kept only because its file was gone is not a change of yours.
+            if (b->conflict && !under_way(b.get()) && b->disk.exists && b->disk.content && b->partial.empty() && got.lost.empty() && is_disk_text(b.get())) {
+                b->conflict = b->gone;
+                with_doc(b.get(), [](Editor &e) { e.send(SCI_SETSAVEPOINT); });
+                set_dirty(b.get(), false);
+            }
             auto report_lost = [this, lost = got.lost](const BufferPtr &b) {
                 if (!lost.empty()) message("The last edits of " + b->name() + " could not be recovered: " + lost + ".");
             };
             auto report = [this, report_lost](const BufferPtr &b) {
                 if (trace)
                     std::fprintf(stderr, "recovered %s conflict=%d\n", b->name().c_str(), int(b->conflict));
-                if (b->conflict) {
+                if (b->gone) {
+                    message(b->name() + " was deleted or moved on disk. Save to recreate it.");
+                } else if (b->conflict) {
                     message("Recovered unsaved text for " + b->name()
                             + ". The file on disk changed since; saving will ask before overwriting.");
                     if (b->crashed && b->when_settled.empty()) compare_with_disk(b);  // A save asks by itself.
@@ -462,7 +479,7 @@ void Window::load(const BufferPtr &b) {
             b->failed = true;
             message(b->name() + ": " + job->error);
             if (trace) std::fprintf(stderr, "open failed %s\n", job->error.c_str());
-            for (auto &g : groups)
+            for (Group *g : every_group())
                 for (int i = static_cast<int>(g->tabs.size()) - 1; i >= 0; --i)
                     if (g->tabs[i].buf == b) drop_tab(*g, i);
             forget(b.get());
@@ -534,13 +551,17 @@ void Window::loaded(const BufferPtr &b) {
     lint_soon(b.get(), 60);
     if (b->user_settings) recheck_soon();
     csv_recognize(b.get());
+    put_bookmarks(b.get(), std::exchange(b->kept_bookmarks, {}));
     bool shown = false;
     for (int pass = 0; pass < 2; ++pass) {
-        for (auto &g : groups) {
+        for (Group *g : every_group()) {
             if ((pass == 0) != (g->index == focus)) continue;
             if (g->active >= 0 && g->active < static_cast<int>(g->tabs.size()) && g->tabs[g->active].buf == b) {
                 if (g->index == focus) loaded_time = g_get_monotonic_time();
                 show(*g, g->active);
+                shown = true;
+            } else if (g->home && g->want == b.get()) {
+                show_tab_in(*g);
                 shown = true;
             }
         }
@@ -560,11 +581,19 @@ void Window::forget(Buffer *b) {
     const auto waiting = std::exchange(b->when_settled, {});
     journal_clean(b);
     if (b->repl) journal->remove_file(repl_text_file(b->id));
-    for (auto &g : groups) release_views(*g, b);
-    for (auto &g : groups) std::erase(g->recent, b);
+    for (Group *g : every_group()) release_views(*g, b);
+    for (Group *g : every_group()) std::erase(g->recent, b);
     std::erase_if(buffers, [&](const BufferPtr &p) { return p.get() == b; });
     mark_tree_soon();
     for (auto &fn : waiting) fn();
+}
+
+// Modal before it opens, and not only while gtk_dialog_run has it, as GTK does by
+// itself. Under Wayland that change at its end made Pantheon's compositor count one
+// window of STC less than there are, and the dock showed no icon until the next one.
+int run_picker(GtkWidget *picker) {
+    gtk_window_set_modal(GTK_WINDOW(picker), true);
+    return gtk_dialog_run(GTK_DIALOG(picker));
 }
 
 std::optional<fs::path> Window::choose_path(bool saving, const Buffer *b) {
@@ -585,7 +614,7 @@ std::optional<fs::path> Window::choose_path(bool saving, const Buffer *b) {
         gtk_file_chooser_set_current_name(chooser, name.c_str());
     }
     std::optional<fs::path> result;
-    if (gtk_dialog_run(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT) {
+    if (run_picker(picker) == GTK_RESPONSE_ACCEPT) {
         char *path = gtk_file_chooser_get_filename(chooser);
         if (path) result = fs::path(path);
         g_free(path);
@@ -616,8 +645,9 @@ int Window::ask(const std::string &heading, const std::string &detail,
 }
 
 bool Window::confirm_close(const BufferPtr &b) {
-    const int answer = ask("Save changes to “" + b->name() + "” before closing?",
-                           "Your changes will be lost if you don't save them.",
+    const int answer = ask("Save " + std::string(b->dirty ? "changes to " : "") + "“" + b->name() + "” before closing?",
+                           b->gone ? "Its file was deleted or moved. This text will be lost if you don't save it."
+                                   : "Your changes will be lost if you don't save them.",
                            {{"_Don't Save", 1}, {"_Cancel", 0}, {"_Save", 2}}, 0);
     if (answer == 2) {
         save(b);
@@ -825,7 +855,7 @@ void Window::run_save(const std::shared_ptr<SaveRun> &run) {
             run->job.run();
         }, [this, run] { save_finished(run); });
     };
-    if (journal && journal->ok() && b->dirty) {
+    if (journal && journal->ok() && b->unsaved()) {
         // Edits reach the journal before the file can change, so a crash during
         // the save still recovers the unsaved text.
         flush_journal();
@@ -870,6 +900,7 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
         b->label.clear();
         b->disk = job->result;
         b->conflict = false;
+        set_gone(b.get(), false);
         b->charset = job->charset;
         b->bom = run->format.bom;
         if (job->charset != charset) {
@@ -887,7 +918,7 @@ void Window::save_finished(const std::shared_ptr<SaveRun> &run) {
                 b->setup_done = false;
                 with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
             }
-            for (auto &g : groups)  // Also a .txt file has its own page.
+            for (Group *g : every_group())  // Also a .txt file has its own page.
                 if (g->shown == b.get()) apply_look(*g, false);
             b->untitled = 0;
             python_track(b.get());
@@ -1123,7 +1154,7 @@ void Window::next_wish() {
         wishes.erase(next);
         switch (w.what) {
         case Wish::Save:
-            if (!b->dirty) {  // Undone meanwhile.
+            if (!b->unsaved()) {  // Undone meanwhile.
                 b->agreed.reset();
             } else if (b->agreed && b->agreed->revision != b->revision && !b->path.empty()) {
                 b->queued = std::exchange(b->agreed, std::nullopt);
@@ -1146,7 +1177,7 @@ void Window::next_wish() {
             revert(b);
             break;
         case Wish::Close:
-            for (auto &g : groups) {
+            for (Group *g : every_group()) {
                 const auto tab = std::find_if(g->tabs.begin(), g->tabs.end(), [&](const Tab &t) { return t.buf == b; });
                 if (tab == g->tabs.end()) continue;
                 close_tab(*g, static_cast<int>(tab - g->tabs.begin()));
@@ -1222,9 +1253,42 @@ void Window::save_taken(const BufferPtr &b, const Buffer::Saved &text) {
 
 void Window::save_all() {
     if (replacing) save_replaced = true;  // What it has not changed yet.
+    // A file that was deleted or renamed elsewhere does not come back because of
+    // changes in others. Its text stays in its tab, and this says so after the saves.
+    struct Rest {
+        size_t left = 1;
+        std::vector<std::string> names;
+    };
+    auto rest = std::make_shared<Rest>();
+    const auto ended = [this, rest] {
+        if (--rest->left || rest->names.empty() || closed || quitting) return;
+        const bool one = rest->names.size() == 1;
+        if (trace) std::fprintf(stderr, "save all left out=%zu\n", rest->names.size());
+        message((one ? rest->names.front() + " was" : std::to_string(rest->names.size()) + " files were") +
+                " deleted or moved on disk, so Save All did not write " + (one ? "it. Ctrl+S in its tab does." : "them. Ctrl+S in their tabs does."));
+    };
+    const auto each = [this, rest, ended](const BufferPtr &b) {
+        if (b->gone && !b->dirty) return rest->names.push_back(b->name());
+        ++rest->left;
+        b->after_save.push_back([ended](bool) { ended(); });
+        save(b);
+    };
     for (auto b : std::vector<BufferPtr>(buffers)) {
-        if (is_open(b) && !b->preview && (b->dirty || unread(b.get()))) save(b);
+        if (!is_open(b) || b->preview) continue;
+        if (unread(b.get()) && !under_way(b.get()) && !b->path.empty() && b->meta.disk.exists && !Stamp::of(b->path).exists) {
+            // Only its text tells whether it has changes.
+            ++rest->left;
+            b->when_settled.push_back([this, each, ended, weak = std::weak_ptr<Buffer>(b)] {
+                if (const BufferPtr b = weak.lock(); is_open(b) && b->ready && b->unsaved()) each(b);
+                ended();
+            });
+            b->failed = false;
+            if (!b->loading) load(b);
+        } else if (b->unsaved() || unread(b.get())) {
+            each(b);
+        }
     }
+    ended();
     if (replacing) message("The files that are still being replaced are saved once that is done.");
 }
 
@@ -1274,8 +1338,11 @@ void Window::revert(const BufferPtr &b, bool asked) {
             return kept(b->name() + " was edited while it reloaded. Your edits are kept; saving will ask first.");
         }
         drop_agreed(b.get());
-        for (auto &g : groups)
+        for (Group *g : every_group())
             if (g->shown == b.get()) save_state(*g);
+        const auto bookmarks = bookmarks_of(b.get());
+        std::string before;
+        if (!bookmarks.empty()) with_doc(b.get(), [&](Editor &e) { before = e.text(); });
         const sptr_t old = b->doc;
         b->doc = reinterpret_cast<sptr_t>(job->take());
         b->bom = job->bom;
@@ -1286,6 +1353,7 @@ void Window::revert(const BufferPtr &b, bool asked) {
         b->indent = job->indent;
         b->disk = job->stamp;
         b->conflict = false;
+        set_gone(b.get(), false);
         b->partial.clear();
         ++b->revision;  // Whatever was found out about the old text.
         b->setup_done = false;
@@ -1295,14 +1363,15 @@ void Window::revert(const BufferPtr &b, bool asked) {
         b->base_stale = true;
         b->diffed = SIZE_MAX;
         clear_words();
-        for (auto &g : groups) {
+        for (Group *g : every_group()) {
             if (g->shown != b.get()) continue;
             g->shown = nullptr;
             attach(*g, b.get());
-            if (g->active >= 0) restore_state(*g, g->tabs[g->active]);
+            if (Tab *t = tab_of(*g)) restore_state(*g, *t);
         }
         if (!b->setup_done) with_doc(b.get(), [&](Editor &e) { setup(e, b.get()); });
-        for (auto &g : groups) release_views(*g, b.get());  // Hidden views of the old text.
+        for (Group *g : every_group()) release_views(*g, b.get());  // Hidden views of the old text.
+        follow_bookmarks(b.get(), bookmarks, before);
         python_replaced(b.get());
         lint_soon(b.get(), 60);
         reinterpret_cast<Scintilla::IDocumentEditable *>(old)->Release();
@@ -1342,11 +1411,16 @@ void Window::check_file(const BufferPtr &b) {
     if (!b->ready || b->path.empty() || under_way(b.get()) || b->reloading) return;
     if (b->verifying) return;
     const Stamp now = Stamp::of(b->path);
+    if (b->gone && now.exists) {  // It is back, as after a checkout. Below it counts like any other change.
+        b->conflict = false;
+        set_gone(b.get(), false);
+    }
     if (now.exactly(b->disk) || (!now.exists && !b->disk.exists)) return;
     if (now.same(b->disk)) return verify_file(b, now);
     if (!now.exists) {
         if (!b->conflict) message(b->name() + " was deleted or moved on disk. Save to recreate it.");
         b->conflict = true;
+        set_gone(b.get(), true);
     } else {
         changed_outside(b);
     }
@@ -1435,7 +1509,7 @@ void Window::request_quit(bool signal) {
     if (!quit_signal && (!settings.hot_exit || kind == WindowKind::Settings || !journal_works())) {
         std::vector<BufferPtr> dirty;
         for (auto &b : buffers)
-            if (b->dirty) dirty.push_back(b);
+            if (b->unsaved()) dirty.push_back(b);
         // Their text is read first, so that it can be saved. This goes on after each.
         bool reads = false;
         for (auto &b : dirty)
@@ -1446,7 +1520,7 @@ void Window::request_quit(bool signal) {
         if (reads) return message("Reading the unsaved text of tabs that were not shown yet…");
         if (!dirty.empty()) {
             std::string names;
-            for (size_t i = 0; i < dirty.size() && i < 8; ++i) names += (i ? ", " : "") + dirty[i]->name();
+            for (size_t i = 0; i < dirty.size() && i < 8; ++i) names += (i ? ", " : "") + dirty[i]->name() + (dirty[i]->gone ? " (deleted or moved on disk)" : "");
             const int answer = ask("Save changes to " + std::to_string(dirty.size()) + " file"
                                        + (dirty.size() > 1 ? "s" : "") + " before closing?",
                                    names, {{"_Don't Save", 1}, {"_Cancel", 0}, {"_Save", 2}}, 0);
@@ -1471,7 +1545,7 @@ void Window::request_quit(bool signal) {
             }
             for (auto &b : dirty) {
                 journal_clean(b.get());
-                b->dirty = false;
+                b->dirty = b->gone = false;
             }
         }
     }
@@ -1485,7 +1559,7 @@ void Window::request_quit(bool signal) {
         const auto failed = journal->take_failures();
         for (auto &b : buffers) {
             const bool here = b->need_base || std::any_of(failed.begin(), failed.end(), [&](const auto &f) { return f.id == b->id; });
-            if (here && b->ready && b->dirty && !b->preview && b->setup_done) lost += (lost.empty() ? "" : ", ") + b->name();
+            if (here && b->ready && b->unsaved() && !b->preview && b->setup_done) lost += (lost.empty() ? "" : ", ") + b->name();
         }
         if (!lost.empty()) {
             const int answer = ask("Unsaved changes cannot be kept",
@@ -1495,7 +1569,7 @@ void Window::request_quit(bool signal) {
             if (answer != 1) {
                 cancel_quit();
                 for (auto &b : buffers)
-                    if (b->dirty) b->need_base = true;
+                    if (b->unsaved()) b->need_base = true;
                 schedule_flush();  // Tries again, and marks what it cannot keep.
                 return;
             }
@@ -1589,7 +1663,7 @@ void Window::flush_journal() {
     journal_failures();
     std::vector<std::pair<std::string, uint64_t>> again;  // The texts that could not be kept before.
     for (auto &b : buffers) {
-        if (!b->ready || !b->dirty || b->preview || !b->setup_done) {
+        if (!b->ready || !b->unsaved() || b->preview || !b->setup_done) {
             b->pending.clear();
             continue;
         }

@@ -1415,7 +1415,7 @@ void Window::latex_jump(LatexRoot &r, int index) {
                 Editor &e = g->view->edit;
                 e.send(SCI_SETSEL, d.start, d.end);
                 e.send(SCI_VERTICALCENTRECARET);
-                if (g->active >= 0) g->tabs[g->active].placed = true;
+                if (Tab *t = tab_of(*g)) t->placed = true;
                 gtk_widget_grab_focus(e.widget);
                 if (trace) {
                     // Where the mark is on screen, for the hover test.

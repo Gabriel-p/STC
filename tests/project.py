@@ -296,6 +296,74 @@ def replace_with_recheck(v, home):
         print("replace_with_recheck: replaced 2, skipped the changed match")
 
 
+def replace_preview(v, home):
+    """Replace shows the files and what becomes of their lines, and leaves out those without a mark."""
+    configure(home)
+    proj = home / "pre"
+    shutil.rmtree(proj, ignore_errors=True)
+    proj.mkdir()
+    texts = {"a.py": "foo = foo\n", "b.py": "x = foo\n", "c.py": "foo\nfoo\nfoo\n", "d.py": "nothing\n"}
+    for name, text in texts.items():
+        (proj / name).write_text(text)
+
+    def ask(count):
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        v.key("Tab")
+        v.key("Tab")
+        v.key("Return")
+        app.wait("dialog Replace 6 matches in 3 files?", count=count)
+        app.wait("replace preview a.py lines=1", count=count)
+        wait_window(v, "Replace in Files")
+
+    with start(v, home, [proj, proj / "d.py"], "d.py (pre)", fresh=True) as app:
+        app.wait("index files=4 ")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.2)
+        type_text(v, "foo")
+        v.key("Tab")
+        v.key("Tab")
+        type_text(v, "bar")
+        v.key("Escape")
+        ask(1)
+        app.wait("replace chosen files=3 matches=6")
+        v.key("Down")
+        app.wait("replace preview b.py lines=1")
+        v.key("space")
+        app.wait("replace chosen files=2 matches=5")
+        # None at all leaves nothing to replace.
+        v.key(ALT, "a")
+        app.wait("replace chosen files=3 matches=6", count=2)
+        v.key(ALT, "a")
+        app.wait("replace chosen files=0 matches=0")
+        v.key(ALT, "r")
+        sleep(0.3)
+        assert "answer" not in app.text()
+        v.key(ALT, "a")
+        app.wait("replace chosen files=3 matches=6", count=3)
+        v.key("Tab")  # Alt+A left the focus on the box for all files.
+        v.key("space")
+        app.wait("replace chosen files=2 matches=5", count=2)
+        v.key("Escape")
+        app.wait("answer 0")
+        # What was chosen is kept while the search is the same. Several rows change at once.
+        ask(2)
+        app.wait("replace chosen files=2 matches=5", count=3)
+        v.key(SHIFT, "Down")
+        app.wait("replace preview b.py lines=1", count=2)
+        v.key("space")
+        app.wait("replace chosen files=3 matches=6", count=4)
+        v.key("space")
+        app.wait("replace chosen files=1 matches=3")
+        v.key(ALT, "r")
+        app.wait("answer 1")
+        app.wait("message Replaced 3 matches in 1 file · 2 files left out. Review and save the changed files.")
+        command(v, "save all")
+        wait_for(lambda: (proj / "c.py").read_text() == "bar\nbar\nbar\n", "c.py not replaced", 6)
+        assert all((proj / name).read_text() == texts[name] for name in ("a.py", "b.py", "d.py"))
+    print("replace_preview: files looked at, left out, remembered and replaced")
+
+
 def replace_after_change(v, home):
     """What a pattern asks of the text around a match, or a group in it, is checked again before replacing."""
     configure(home)
@@ -921,7 +989,7 @@ def quit_while_streaming(v, home):
 def run():
     with desktop() as (v, home):
         v.env.update(STC_TRACE="1")
-        tests = (ignore_rules_and_tree, replace_with_recheck, replace_after_change, right_file, looked_at, replace_in_many, save_while_replacing, hidden_tabs, exact_places, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
+        tests = (ignore_rules_and_tree, replace_with_recheck, replace_preview, replace_after_change, right_file, looked_at, replace_in_many, save_while_replacing, hidden_tabs, exact_places, replace_as_typed, navigate_while_indexing, find_and_cancel, search_folders,
                  quit_while_streaming)
         for test in tests:
             if not sys.argv[1:] or test.__name__ in sys.argv[1:]:

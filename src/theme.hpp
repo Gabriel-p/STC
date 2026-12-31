@@ -107,4 +107,14 @@ struct Hex {
     }
 };
 
+// The first colour with a share of the second.
+inline unsigned mixed(unsigned a, unsigned b, double share) {
+    unsigned out = 0;
+    for (int shift = 16; shift >= 0; shift -= 8) {
+        const double x = a >> shift & 255, y = b >> shift & 255;
+        out |= static_cast<unsigned>(x + (y - x) * share + 0.5) << shift;
+    }
+    return out;
+}
+
 }  // namespace stc::theme

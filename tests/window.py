@@ -465,7 +465,7 @@ def delete_file(v, home):
         app.wait("confirm Delete File", count=2)
         sleep(0.3)
         display.wait_window(v, "STC")  # The keys go to the question.
-        v.click(494, 353)  # Move to Trash.
+        v.key(ALT, "m")  # Move to Trash.
         app.wait("closed deleted b.py")
         app.wait("tree refresh rel= rows=2")
         sleep(0.3)
@@ -1648,6 +1648,20 @@ def marks_beside(v, lines):
     return out
 
 
+def rests(app, what, quiet=0.5, timeout=10):
+    """Wait until STC has written no more lines that start with `what` for a while."""
+    end = clock() + timeout
+    count, since = -1, clock()
+    while clock() < end:
+        now = len(re.findall(rf"^{what}", app.text(), re.M))
+        if now != count:
+            count, since = now, clock()
+        elif clock() - since > quiet:
+            return
+        sleep(0.05)
+    raise AssertionError(f"{what!r} never rests: {app.text()[-2000:]}")
+
+
 def changes(v, home):
     """Added, modified and removed lines are marked against git's index, or for a file git does not know as it was opened."""
     configure(home)
@@ -1687,8 +1701,9 @@ def changes(v, home):
         app.wait("changes a.txt against=git added=0 modified=0 removed=0")
         shown("." * 12)
         # Not in git: compared with the file as it was opened, also after saving.
+        rests(app, "tree ")  # A save makes the side bar read the folder again.
         v.click(100, 41 + 22 * 2)
-        display.wait_window(v, "new.txt")
+        wait_for(lambda: any("new.txt" in title for title in display.titles(v)), lambda: app.text()[-3000:], 15)
         v.click(500, 300)
         app.wait("changes new.txt against=disk added=0 modified=0 removed=0")
         v.key(CTRL, "Home")
@@ -2967,7 +2982,127 @@ def lost_selection(v, home):
     print("lost_selection: the colour of the selection stays dark behind the text")
 
 
-TESTS = [match_look, scroll_marks, find_shows, one_escape, undo_selection, tab_minimaps, lists, lost_selection, copy_selections, touching, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, delete_file, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, counted_places, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
+def beside(v, home):
+    """Ctrl+click on tabs shows them side by side, each to type in, until one is chosen alone; they come back after a restart."""
+    configure(home)
+    files = []
+    for name in ("a.txt", "b.txt", "c.txt", "d.txt"):
+        file = home / name
+        file.write_text("".join(f"{name} line {i}\n" for i in range(1, 120)))
+        files.append(file)
+    middles = (25, 105, 185, 262)  # Of the tabs, without the side bar.
+
+    def says(app, want):
+        wait_for(lambda: re.findall(r"^beside (.*)$", app.text(), re.M)[-1:] == [want], lambda: f"{want}: {app.text()[-1500:]}")
+        sleep(0.2)
+
+    def ctrl_click(tab):
+        display.press(v.d, v.codes[CTRL], 1, 0)
+        v.click(middles[tab], 20)
+        display.press(v.d, v.codes[CTRL], 0, 0)
+        display.sync(v.d, 0)
+
+    def saved(app, file, start):
+        v.key(CTRL, "s")
+        wait_for(lambda: file.read_text().startswith(start), lambda: f"{file.name}: {file.read_text()[:30]!r}")
+
+    with start(v, home, files, "d.txt", fresh=True) as app:
+        sleep(0.5)
+        v.key(CTRL, "k")
+        v.key(CTRL, "b")
+        sleep(0.4)
+        ctrl_click(0)
+        says(app, "group=0 tabs=1,4 front=1")
+        type_text(v, "x")
+        saved(app, files[0], "xa.txt")
+        v.click(600, 200)  # Into the text at the right.
+        says(app, "group=0 tabs=1,4 front=4")
+        v.key(CTRL, "Home")
+        type_text(v, "y")
+        saved(app, files[3], "yd.txt")
+        assert files[0].read_text().startswith("xa.txt"), files[0].read_text()[:20]
+        ctrl_click(1)
+        says(app, "group=0 tabs=1,2,4 front=2")
+        ctrl_click(1)  # Takes it away.
+        says(app, "group=0 tabs=1,4 front=4")
+        ctrl_click(2)
+        says(app, "group=0 tabs=1,3,4 front=3")
+        v.key(CTRL, "w")  # The others stay, and the one used last has the focus.
+        says(app, "group=0 tabs=1,4 front=4")  # Written just before the third goes, so with its old number.
+        display.wait_window(v, "d.txt")
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, [], "d.txt") as app:
+        says(app, "group=0 tabs=1,3 front=3")
+        v.click(middles[0], 20)
+        says(app, "group=0 tabs=none front=1")
+    print("beside: tabs side by side take text each, close one by one, come back and end with a click")
+
+
+def gone_files(v, home):
+    """A tab whose file another program deleted says so, asks before it closes and lasts through a restart."""
+    configure(home)
+    proj = home / "proj"
+    proj.mkdir()
+    a, b = proj / "a.txt", proj / "b.txt"
+    a.write_text("text of a\n")
+    b.write_text("text of b\n")
+
+    def gone(app, file, yes):
+        wait_for(lambda: re.findall(rf"^gone {file.name} (\d)", app.text(), re.M)[-1:] == [str(int(yes))], lambda: app.text()[-1500:])
+        sleep(0.3)
+
+    def marked():
+        return any("* " in title for title in display.titles(v))
+
+    with start(v, home, [proj, a, b], "b.txt", fresh=True) as app:
+        app.wait("tree fill rel= rows=2")
+        sleep(0.5)
+        b.unlink()
+        gone(app, b, True)
+        assert marked(), display.titles(v)
+        b.write_text("another\n")  # The tab follows it, as it had no changes.
+        gone(app, b, False)
+        wait_for(lambda: app.clipboard() == b"another\n", lambda: app.clipboard())
+        assert not marked(), display.titles(v)
+        # Save All writes what has changes, and does not bring a file back under its old name.
+        b.rename(proj / "c.txt")
+        gone(app, b, True)
+        v.key(ALT, "1")
+        display.wait_window(v, "a.txt")
+        v.key(CTRL, "Home")
+        type_text(v, "x")
+        command(v, "save all")
+        app.wait("save all left out=1")
+        app.wait("message b.txt was deleted or moved on disk, so Save All did not write it.")
+        assert sorted(f.name for f in proj.iterdir()) == ["a.txt", "c.txt"] and a.read_text() == "xtext of a\n", list(proj.iterdir())
+        v.key(ALT, "2")
+        display.wait_window(v, "b.txt")
+        assert marked(), display.titles(v)
+        app.save()
+        assert b.read_text() == "another\n" and not marked(), display.titles(v)
+        b.unlink()
+        gone(app, b, True)
+        v.key(CTRL, "w")
+        app.wait("dialog Save “b.txt” before closing?")
+        sleep(0.4)
+        v.key("Escape")
+        sleep(0.4)
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, [], "b.txt") as app:
+        gone(app, b, True)
+        assert app.clipboard() == b"another\n", app.clipboard()
+        command(v, "save all")
+        app.wait("save all left out=1")
+        assert not b.exists()
+        command(v, "close tabs with deleted")
+        display.wait_window(v, "a.txt")
+        assert "dialog Save" not in app.text() and not b.exists(), app.text()[-1500:]
+    print("gone_files: marked, followed when they come back, saved again, kept after a restart and closed")
+
+
+TESTS = [beside, gone_files, match_look, scroll_marks, find_shows, one_escape, undo_selection, tab_minimaps, lists, lost_selection, copy_selections, touching, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, delete_file, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, counted_places, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

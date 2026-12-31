@@ -849,7 +849,7 @@ void Window::symbol_room(View &v, const Buffer *b) {
 
 void Window::draw_diagnostics(Buffer *b) {
     if (!b->doc) return;
-    for (auto &g : groups)
+    for (Group *g : every_group())
         for (auto &v : g->views)
             if (v->buf == b) symbol_room(*v, b);
     with_doc(b, [&](Editor &e) {
@@ -1311,8 +1311,8 @@ void Window::show_hover(Group &g, sptr_t pos, bool from_mouse) {
     // Its corrections come with it, unless the server takes long to name them.
     find_fixes(b, pos, pos, true, kHoverFixesMs, [this, b, pos, from_mouse, asked, problems, serial = b->serial, revision = b->revision,
                                                   index = g.index](std::vector<Fix> fixes) mutable {
-        if (asked != hover_asked || index >= columns) return;
-        Group &g = *groups[static_cast<size_t>(index)];
+        if (asked != hover_asked || !group_at_index(index)) return;
+        Group &g = *group_at_index(index);
         if (g.shown != b || b->serial != serial || b->revision != revision) return;
         for (auto &fix : fixes) {
             if (problems.fixes.size() == kMostHoverFixes) break;
@@ -1354,8 +1354,8 @@ void Window::show_hover_text(Group &g, sptr_t pos, const HoverProblems &problems
     }), [this, id, b, s, pos, revision, problems, from_mouse, python, index = g.index](const json::Value &result, const json::Value *error) {
         if (*id != hover_id) return;
         hover_id = 0;
-        if (index >= columns) return;
-        Group &g = *groups[static_cast<size_t>(index)];
+        if (!group_at_index(index)) return;
+        Group &g = *group_at_index(index);
         if (g.shown != b || b->revision != revision) return;
         HoverCard card;
         if (!error) {

@@ -1088,7 +1088,8 @@ void harm_a_log() {
     if (logs.empty()) return;
     const fs::path log = logs[static_cast<size_t>(roll(static_cast<int>(logs.size())))];
     const string id = log.filename().string().substr(0, log.filename().string().find('.'));
-    const int how = roll(3);
+    int how = roll(3);
+    if (how == 1 && slurp(log).size() <= 40) how = 0;  // It cannot be read since an earlier start.
     if (how == 0) {
         fs::remove(log);
     } else if (how == 1) {
@@ -1490,7 +1491,7 @@ int answer_to(const string &heading, const std::vector<uint64_t> &named, const s
             for (Shadow *s : about) excuse(*s);
             cancelled();
         }
-    } else if (has(heading, "Replace ") && has(heading, " match")) {
+    } else if (heading == "Replace in Files") {
         with = pick({0, 1, 1});
         say("  answer: " + string(with ? "Replace" : "Cancel"));
         if (with) replaced_until = now_us() + 100000;
@@ -1510,17 +1511,22 @@ int answer_to(const string &heading, const std::vector<uint64_t> &named, const s
 }
 }  // namespace
 
+// What a dialog asks. The preview of Replace in Files has only a title.
+static string heading_of(GtkDialog *dialog) {
+    if (GTK_IS_FILE_CHOOSER(dialog)) return "the file dialog";
+    char *text = nullptr;
+    if (GTK_IS_MESSAGE_DIALOG(dialog)) g_object_get(dialog, "text", &text, nullptr);
+    else text = g_strdup(gtk_window_get_title(GTK_WINDOW(dialog)));
+    const string heading = text ? text : "";
+    g_free(text);
+    return heading;
+}
+
 extern "C" gint gtk_dialog_run(GtkDialog *dialog) {
     static auto *const real = next<gint(GtkDialog *)>("gtk_dialog_run");
     if (!active || !win) return real(dialog);
     observe();
-    if (dialogs) {
-        char *about = nullptr;
-        if (GTK_IS_FILE_CHOOSER(dialog)) about = g_strdup("the file dialog");
-        else g_object_get(dialog, "text", &about, nullptr);
-        broken("two-dialogs", string("another one was open when this came: ") + (about ? about : ""));
-        g_free(about);
-    }
+    if (dialogs) broken("two-dialogs", "another one was open when this came: " + heading_of(dialog));
     if (GTK_IS_FILE_CHOOSER(dialog)) {
         say("  file dialog");
         std::map<uint64_t, string> open_for;
@@ -1542,14 +1548,11 @@ extern "C" gint gtk_dialog_run(GtkDialog *dialog) {
                 if (!shadows.contains(serial)) strays.emplace_back(plain(chosen_path), text);
         return answer;
     }
-    char *text = nullptr;
-    g_object_get(dialog, "text", &text, nullptr);
-    const string heading = text ? text : "";
-    g_free(text);
+    const string heading = heading_of(dialog);
     say("  dialog: " + heading);
     std::vector<uint64_t> unsaved;
     for (const auto &b : win->buffers)
-        if (b->dirty && shadows.contains(b->serial)) unsaved.push_back(b->serial);
+        if (b->unsaved() && shadows.contains(b->serial)) unsaved.push_back(b->serial);
     const auto named = named_in(heading);
     ++dialogs;
     g_timeout_add(static_cast<guint>(5 + roll(most_delay)), [](gpointer d) -> gboolean {

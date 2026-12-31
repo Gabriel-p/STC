@@ -14,6 +14,19 @@ void set_list(GKeyFile *key, const char *group, const char *name, const std::vec
     g_key_file_set_string_list(key, group, name, raw.data(), raw.size());
 }
 
+std::string numbers(const std::vector<sptr_t> &lines) {
+    std::string out;
+    for (const sptr_t line : lines) out += (out.empty() ? "" : ",") + std::to_string(line + 1);
+    return out;
+}
+
+std::vector<sptr_t> lines_of(const std::string &list) {
+    std::vector<sptr_t> out;
+    for (size_t at = 0; at < list.size(); at = std::min(list.find(',', at), list.size() - 1) + 1)
+        if (const long line = std::strtol(list.c_str() + at, nullptr, 10); line > 0) out.push_back(line - 1);
+    return out;
+}
+
 std::vector<std::string> get_list(GKeyFile *key, const char *group, const char *name) {
     std::vector<std::string> out;
     gsize count = 0;
@@ -68,19 +81,22 @@ std::string Window::session_data(bool with_tabs) {
     for (int gi = 0; with_tabs && gi < columns; ++gi) {
         Group &g = *groups[gi];
         save_state(g);
+        for (Group *side : g.sides) save_state(*side);
+        std::vector<int> beside;
         const std::string section = "group " + std::to_string(gi);
         std::vector<std::string> names, states;
         int active = -1;
         for (size_t i = 0; i < g.tabs.size(); ++i) {
             const Tab &t = g.tabs[i];
             const Buffer *b = t.buf.get();
-            const bool unsaved = b->dirty && b->gen > 0 && settings.hot_exit;
+            const bool unsaved = b->unsaved() && b->gen > 0 && settings.hot_exit;
             const bool python = b->repl && everything;
             if ((!b->label.empty() && !python) || b->failed) continue;
             if (!python && !unsaved && (b->path.empty() || !everything)) continue;
             if (static_cast<int>(i) == g.active) active = static_cast<int>(names.size());
             const auto [entry, first] = written.emplace(b, "buffer " + std::to_string(written.size() + 1));
             const std::string &bs = entry->second;
+            if (std::find(g.beside.begin(), g.beside.end(), b) != g.beside.end()) beside.push_back(static_cast<int>(names.size()));
             names.push_back(bs);
             char state[128];
             std::snprintf(state, sizeof state, "%ld,%ld,%ld,%ld,%d", long(t.state.anchor),
@@ -105,6 +121,7 @@ std::string Window::session_data(bool with_tabs) {
             g_key_file_set_boolean(key, bs.c_str(), "wrap", b->wrap);
             g_key_file_set_boolean(key, bs.c_str(), "minimap", b->minimap);
             if (b->hard_wrap) g_key_file_set_boolean(key, bs.c_str(), "hard_wrap", true);
+            if (const std::string lines = numbers(bookmarks_of(t.buf.get())); !lines.empty()) g_key_file_set_string(key, bs.c_str(), "bookmarks", lines.c_str());
             if (b->table_chosen) g_key_file_set_string(key, bs.c_str(), "separator", b->table.separator.c_str());
             if (unsaved) g_key_file_set_string(key, bs.c_str(), "journal", b->id.c_str());
         }
@@ -118,10 +135,12 @@ std::string Window::session_data(bool with_tabs) {
             g_key_file_set_boolean(key, bs.c_str(), "wrap", t.wrap);
             g_key_file_set_boolean(key, bs.c_str(), "minimap", t.minimap);
             if (t.hard_wrap) g_key_file_set_boolean(key, bs.c_str(), "hard_wrap", true);
+            if (!t.bookmarks.empty()) g_key_file_set_string(key, bs.c_str(), "bookmarks", t.bookmarks.c_str());
         }
         set_list(key, section.c_str(), "tabs", names);
         set_list(key, section.c_str(), "states", states);
         g_key_file_set_integer(key, section.c_str(), "active", active);
+        if (beside.size() > 1) g_key_file_set_integer_list(key, section.c_str(), "beside", beside.data(), beside.size());
         if (g.tabs.empty()) g_key_file_set_boolean(key, section.c_str(), "empty", true);
     }
     std::vector<std::string> recent, closed_list;
@@ -199,6 +218,7 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
         untitled_count = std::max(untitled_count, b->untitled);
         return b;
     };
+    std::map<Group *, std::vector<int>> together;  // Tabs that were side by side.
     int missing = 0, restored = 0, recovered = 0;
     GKeyFile *key = g_key_file_new();
     const bool project = !project_file.empty();
@@ -254,6 +274,7 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
             const auto states = get_list(key, section.c_str(), "states");
             const int active = g_key_file_get_integer(key, section.c_str(), "active", nullptr);
             int chosen = -1;
+            std::vector<std::pair<int, int>> placed_at;  // Tabs by their place in the file.
             if (gi == 0) left_empty = g_key_file_get_boolean(key, section.c_str(), "empty", nullptr);
             for (size_t i = 0; i < names.size(); ++i) {
                 BufferPtr b;
@@ -265,6 +286,9 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                     char *journal_id = g_key_file_get_string(key, bs, "journal", nullptr);
                     const std::string id = journal_id ? journal_id : "";
                     fs::path where = resolve(path ? path : "");
+                    char *marked = g_key_file_get_string(key, bs, "bookmarks", nullptr);
+                    const std::string bookmarks = marked ? marked : "";
+                    g_free(marked);
                     if (where == config_dir / "settings.ini") where = settings_path();  // Its name up to 0.7.3.
                     g_free(path);
                     g_free(journal_id);
@@ -302,11 +326,12 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                         if (project && !fs::is_directory(where.parent_path(), ec))
                             absent_tabs.push_back({gi, where, i < states.size() ? states[i] : "",
                                                    bool(g_key_file_get_boolean(key, bs, "wrap", nullptr)),
-                                                   bool(g_key_file_get_boolean(key, bs, "hard_wrap", nullptr)), minimap_of(bs, true)});
+                                                   bool(g_key_file_get_boolean(key, bs, "hard_wrap", nullptr)), minimap_of(bs, true), bookmarks});
                         continue;
                     }
                     b->wrap = g_key_file_get_boolean(key, bs, "wrap", nullptr);
                     b->minimap = minimap_of(bs, settings.get(b->lang).minimap);
+                    if (!b->repl) b->kept_bookmarks = lines_of(bookmarks);
                     b->hard_wrap = g_key_file_get_boolean(key, bs, "hard_wrap", nullptr);
                     if (char *separator = g_key_file_get_string(key, bs, "separator", nullptr)) {
                         if (*separator) {
@@ -319,6 +344,7 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
                     made[names[i]] = b;
                 }
                 const int index = add_tab(g, b);
+                placed_at.emplace_back(static_cast<int>(i), index);
                 if (i < states.size()) {
                     long a = 0, c = 0, l = 0, x = 0;
                     int placed = 0;
@@ -334,6 +360,13 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
             }
             if (chosen < 0 && !g.tabs.empty()) chosen = 0;
             g.active = chosen;
+            gsize count = 0;
+            if (int *list = g_key_file_get_integer_list(key, section.c_str(), "beside", &count, nullptr)) {
+                for (gsize i = 0; i < count; ++i)
+                    if (const auto it = std::find_if(placed_at.begin(), placed_at.end(), [&](const auto &p) { return p.first == list[i]; }); it != placed_at.end())
+                        together[&g].push_back(it->second);
+                g_free(list);
+            }
         }
         if (wanted > 1) {
             for (int gi = 0; gi < wanted; ++gi) ensure_group(gi);
@@ -402,7 +435,7 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
         if (g.active < 0) g.active = 0;
         ++recovered;
     }
-    for (auto &g : groups) {
+    for (Group *g : every_group()) {
         if (g->index >= columns) continue;
         const int active = g->active;
         g->active = -1;
@@ -410,6 +443,8 @@ void Window::restore_session(std::vector<Journal::Orphan> orphans, bool with_fil
             g->active = active;  // The requested file becomes active instead.
         } else if (active >= 0) {
             show(*g, active);
+            if (const auto it = together.find(g); it != together.end())
+                for (const int index : it->second) show_beside(*g, index);
         }  // A pane without files stays empty.
     }
     mark_pane();

@@ -1583,6 +1583,25 @@ void test_search(const fs::path &dir) {
         CHECK(found[0].lines[1].matches[0].text == "foo_bar");
         CHECK(found[0].lines[1].matches[0].replacement == "goo<bar>");
     }
+    // Lines that a replacement joins are told as one, up to where the last of them ends.
+    touch(root / "join.txt", "read the\r\nmanual, the\r\nmanual now.\r\nthe end\n");
+    r.pattern = "the\\r?\\nmanual";
+    r.replacement = "the guide";
+    r.context = 1;
+    found = run_search(root, {{"join.txt", nullptr}}, r);
+    CHECK(found.size() == 1 && found[0].matches == 2 && found[0].lines.size() == 4);
+    if (found.size() == 1 && found[0].lines.size() == 4) {
+        const auto &lines = found[0].lines;
+        CHECK(lines[0].last == 2 && !lines[0].joined && lines[0].matches[0].after == ", ");
+        CHECK(lines[1].line == 1 && lines[1].joined && lines[1].matches[0].after == " now.");
+        CHECK(lines[2].line == 2 && lines[2].matches.empty() && lines[3].line == 3 && lines[3].text == "the end");
+    }
+    // A line end that stays one leaves the next line out.
+    r.pattern = "now\\.\\r?\\n";
+    r.replacement = "then\\n";
+    found = run_search(root, {{"join.txt", nullptr}}, r);
+    CHECK(found.size() == 1 && found[0].lines[1].line == 2 && found[0].lines[1].last == 0 && found[0].lines[1].matches[0].after.empty());
+    r.context = 0;
     // What is typed is what is written, unless regular expressions are on.
     for (const char *typed : {"\\section", "\\textbf", "\\usepackage", "\\label", "\\1", "\\\\", "C:\\new", "tail\\", ""})
         for (int toggles = 0; toggles < 4; ++toggles) {
@@ -2901,7 +2920,7 @@ void test_settings() {
     CHECK(keys.label("select_next") != "");
     CHECK(odd("duplicate=ctrl+d\n") == "~1 ctrl+d was a key of select_next, which loses it\n" && keys.label("select_next") == "" && keys.label("duplicate") != "");
     CHECK(odd("duplicate=ctrl+d\nselect_next=\n").empty() && odd("duplicate=Ctrl+D\nselect_next=ctrl+shift+d\n").empty());
-    CHECK(odd("duplicate=f11\nselect_next=f2, f11\n") == "~2 f11 never runs select_next: it runs duplicate, on line 2\n");
+    CHECK(odd("duplicate=f11\nselect_next=ctrl+alt+f11, f11\n") == "~2 f11 never runs select_next: it runs duplicate, on line 2\n");
     CHECK(odd("duplicate=f11 a\nselect_next=f11\n") == "~2 f11 a never runs duplicate: f11 runs select_next, on line 3\n");
     CHECK(odd("duplicate=ctrl+g ctrl+x\n") == "~1 ctrl+g ctrl+x was a key of goto_line, which loses it\n");
     CHECK(odd("goto_symbol=ctrl+y\nbuild=ctrl+k\n").find("~1 ctrl+y was a key of redo, which loses it\n~2 ctrl+k was in the keys of travel_to_pane_left and ") == 0);

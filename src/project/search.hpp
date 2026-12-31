@@ -28,6 +28,7 @@ struct SearchMatch {
     uint32_t column = 0, length = 0;  // Bytes from the line start.
     std::string text;                 // The matched text, to recheck before replacing.
     std::string replacement;
+    std::string after;                // What follows it in those lines, if its line has a `last`.
 };
 
 struct SearchLine {
@@ -36,6 +37,8 @@ struct SearchLine {
     uint32_t shown_from = 0;  // Bytes of the line cut from the front of text.
     std::vector<SearchMatch> matches;  // Empty for a line of context.
     size_t start = 0;                  // Of the line, in the text searched.
+    uint32_t last = 0;                 // Where replacing its matches changes more lines, the last of them.
+    bool joined = false;               // It is one of those, and has matches too.
 };
 
 struct SearchFile {
@@ -89,6 +92,7 @@ private:
     void search_one(size_t index, Finder *matcher);
     bool match_text(const std::string &data, SearchFile &file, Finder *matcher);
     void note_trouble(const std::string &path, const std::string &reason, bool partial);
+    void join_lines(std::string_view text, SearchFile &file) const;
     void add_context(std::string_view text, SearchFile &file) const;
 
     fs::path root;

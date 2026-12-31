@@ -73,6 +73,8 @@ std::vector<Group *> Window::shown_groups(Group *first) {
     if (first) out.push_back(first);
     for (int i = 0; i < columns && i < static_cast<int>(groups.size()); ++i)
         if (groups[i].get() != first) out.push_back(groups[i].get());
+    for (auto &g : side_groups)
+        if (g->home && g.get() != first) out.push_back(g.get());
     return out;
 }
 
@@ -250,6 +252,7 @@ Group *Window::create_pane(Group &from, Direction d, bool with_tab) {
 // Takes `from` out of the tree: its tabs join `into`, its sibling takes its
 // space, and it moves past the shown groups.
 void Window::merge_group(Group &from, Group &into) {
+    show_alone(from);
     save_state(from);
     while (!from.tabs.empty()) {
         BufferPtr b = from.tabs.front().buf;

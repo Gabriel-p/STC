@@ -331,8 +331,8 @@ void Window::ask_preview(PreviewAsk ask) {
 void Window::answer_preview() {
     const PreviewAsk &ask = *preview_ask;
     const auto it = previews.find(ask.key);
-    if (it == previews.end() || ask.group >= columns) return;
-    Group &g = *groups[static_cast<size_t>(ask.group)];
+    if (it == previews.end() || !group_at_index(ask.group)) return;
+    Group &g = *group_at_index(ask.group);
     if (!g.shown || g.shown->serial != ask.serial || g.shown->revision != ask.revision) return;
     const Preview &p = it->second;
     HoverCard card;

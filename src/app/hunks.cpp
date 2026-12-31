@@ -119,7 +119,7 @@ void Window::toggle_inline_diff(sptr_t line) {
 void Window::room_for_old(const Buffer *b) {
     if (!b) return;
     const int wanted = b->open_hunks.empty() ? ANNOTATION_HIDDEN : ANNOTATION_STANDARD;
-    for (auto &g : groups)
+    for (Group *g : every_group())
         for (auto &v : g->views)
             if (v->buf == b && v->edit.send(SCI_ANNOTATIONGETVISIBLE) != wanted) v->edit.send(SCI_ANNOTATIONSETVISIBLE, wanted);
 }

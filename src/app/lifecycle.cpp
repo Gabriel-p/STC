@@ -99,7 +99,7 @@ void Window::restart() {
     }
     if (!settings.hot_exit || !journal_works()) {
         for (auto &b : buffers)
-            if (b->dirty) {
+            if (b->unsaved()) {
                 message(std::string("Save or close the unsaved files first. ") +
                         (settings.hot_exit ? "Without its recovery folder a restart would not keep them."
                                            : "With hot_exit=false a restart would not keep them."));
@@ -143,7 +143,7 @@ void Window::start_guard(std::vector<std::string> &notes) {
         // Settled once the active tabs have loaded and one more check has
         // passed, which leaves time to paint them.
         bool settled = w->first_paint && !w->kept_timer;
-        for (auto &g : w->groups) {
+        for (Group *g : w->every_group()) {
             if (g->index >= w->columns || g->active < 0 || g->active >= static_cast<int>(g->tabs.size())) continue;
             const Buffer *b = g->tabs[g->active].buf.get();
             if (!b->ready && !b->failed) settled = false;

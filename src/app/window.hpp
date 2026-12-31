@@ -98,6 +98,9 @@ struct Buffer {
     Stamp kept_as;        // The one that a save made and gave to the local history.
     std::shared_future<bool> kept;  // Whether that has it, once it is known.
     bool dirty = false, saving = false, conflict = false;
+    bool gone = false;    // Its file was deleted or moved by another program.
+    // Closing its tab would lose text, also when the file that had it is gone.
+    bool unsaved() const { return dirty || (gone && !preview); }
     struct Format {
         std::string charset;
         bool bom = false;
@@ -151,6 +154,18 @@ struct Buffer {
     // the version compared with, and that version while there are any (hunks.cpp).
     std::set<size_t> open_hunks;
     std::shared_ptr<const std::string> base_text;
+    // Bookmarks (bookmarks.cpp). They are markers of its document.
+    struct Cut {  // Text that went, and which of its lines had one, from its first.
+        sptr_t at = 0, span = 0, step = -1;  // Of the undo history.
+        std::string text;  // Empty if it was too long to keep.
+        std::vector<sptr_t> lines, gone;  // All, and those that went with their lines.
+        bool used = false;  // Its lines are in another place now, and may still come back by Undo.
+    };
+    bool bookmarked = false;               // It has some.
+    std::vector<sptr_t> kept_bookmarks;    // Of the session, until its text is loaded.
+    std::vector<Cut> cuts;                 // The last ones, as the text may come back.
+    std::optional<Cut> cutting;            // For the text that is about to go.
+    bool cut_now = false;                  // The last edit was the last of cuts.
     std::optional<std::pair<sptr_t, sptr_t>> jump;  // Line and column after loading.
     sptr_t jump_select = 0;  // Bytes to select from the jump target.
     std::vector<std::function<void()>> when_ready;  // Run once the text is loaded.
@@ -317,12 +332,28 @@ struct Minimap {
     std::array<std::vector<std::array<float, 3>>, 256> marks;  // x, y and width of each run.
 };
 
+// Whose the widgets of a sheet are: the editor, its minimap and its scroll bar.
+// Their callbacks have this and not the group, as sheets change hands (beside.cpp).
+struct Sheet {
+    Group *group = nullptr;
+};
+
 struct Group {
     Window *win = nullptr;
     int index = 0;
     std::vector<std::unique_ptr<View>> views;
     View *view = nullptr;  // The visible view.
     GtkWidget *box = nullptr, *strip = nullptr, *scroller = nullptr, *stack = nullptr;
+    GtkWidget *area = nullptr;      // Below the tab bar: the sheets shown side by side, mostly one.
+    GtkWidget *row = nullptr;       // Its own sheet: the stack, the minimap and the scroll bar.
+    std::unique_ptr<Sheet> sheet;
+    // Tabs shown side by side (beside.cpp). Of a pane: the other sheets, and the
+    // texts of all of them with its own.
+    std::vector<Group *> sides;
+    std::vector<Buffer *> beside;
+    // Of a sheet beside a pane: that pane, and the text of its tab.
+    Group *home = nullptr;
+    Buffer *want = nullptr;
     bool aside = false;             // Another pane is the selected one.
     GtkWidget *bar = nullptr;       // Tab bar: the scrolled tabs and the + button.
     GtkWidget *vbar = nullptr;      // Vertical scrollbar, right of the minimap.
@@ -416,6 +447,7 @@ struct Window {
     fs::path own_state;  // Session and unsaved text of this window: state_dir, or the project's folder in it.
     std::unique_ptr<Journal> journal;
     std::vector<std::unique_ptr<Group>> groups;
+    std::vector<std::unique_ptr<Group>> side_groups;  // Sheets beside a pane, and spare ones.
     std::vector<BufferPtr> buffers;
     Editor util;
     sptr_t blank = 0;
@@ -440,6 +472,23 @@ struct Window {
     // Layout and tabs (layout.cpp, window.cpp).
     Group &current() { return *groups[focus]; }
     Group &ensure_group(int index);
+    void build_sheet(Group &g);
+    // Tabs side by side in one pane (beside.cpp).
+    std::vector<Group *> every_group() const;  // Panes, shown or not, and the sheets beside them.
+    Group *group_at_index(int index);
+    Tab *tab_of(Group &g);
+    static void own_sheet(Group &g);
+    static void arrange_sheets(Group &g);
+    void beside_changed(Group &g);
+    Group *show_beside(Group &g, int index);
+    void leave_beside(Group &side);
+    void show_alone(Group &g);
+    void settle_beside(Group &g);
+    static Group *side_showing(Group &g, const Buffer *b);
+    static Group *last_side(Group &g);
+    void bring_forward(Group &side);
+    void toggle_beside(Group &g, int index);
+    void show_neighbour_beside(int step);
     void set_layout(Layout kind, int count, bool quiet = false);
     void build_layout();
     void apply_ratios();
@@ -477,6 +526,7 @@ struct Window {
     bool measure_part();
     void sync_vbar(Group &g);  // Matches the scrollbar to the editor's scroll.
     void show(Group &g, int index);
+    bool show_tab_in(Group &g);  // The tab of the group, in its view. True when that was newly bound.
     void select(Group &g, int index);
     void save_state(Group &g);
     void restore_state(Group &g, Tab &t);
@@ -573,6 +623,8 @@ struct Window {
     void watch_themes();
     void themes_changed();
     void set_dirty(Buffer *b, bool dirty);
+    void set_gone(Buffer *b, bool gone);
+    bool is_disk_text(Buffer *b);
     void set_line_ends(Buffer *b, const Editor &e, int eol);  // For what is typed from now on.
     static void put_save_point(const Buffer *b, const Editor &e);
     void mark_save(Buffer *b, Editor &e);
@@ -617,6 +669,17 @@ struct Window {
     void draw_inline_diffs(Buffer *b, const std::vector<Hunk> &hunks);
     void revert_hunk();
     void room_for_old(const Buffer *b);  // In every view of it, while it shows any.
+
+    // Bookmarks (bookmarks.cpp).
+    std::vector<sptr_t> bookmarks_of(Buffer *b);
+    void put_bookmarks(Buffer *b, const std::vector<sptr_t> &lines);
+    void bookmarks_changed(Buffer *b, const Editor &e);
+    void follow_bookmarks(Buffer *b, const std::vector<sptr_t> &lines, const std::string &before);
+    void cut_bookmarks(Buffer *b, const Editor &e, const SCNotification *n);    // Before text goes.
+    void shift_bookmarks(Buffer *b, const Editor &e, const SCNotification *n);  // After an edit.
+    void toggle_bookmark();
+    void clear_bookmarks();
+    void next_bookmark(bool back);
 
     // Folding (folding.cpp).
     void fold_line(Group &g, sptr_t line, bool folded);
@@ -806,6 +869,7 @@ struct Window {
         fs::path path;
         std::string state;
         bool wrap, hard_wrap, minimap;
+        std::string bookmarks;
     };
     std::vector<AbsentTab> absent_tabs;
     std::string abandoned_projects;  // Names of those whose unsaved text came here.
@@ -1230,6 +1294,8 @@ struct Window {
     std::vector<std::string> result_files;
     std::vector<ResultRef> result_refs;  // By results line.
     std::vector<SearchFile> search_found;  // Kept for Replace.
+    std::set<std::string> replace_left_out;  // Those of them that the preview has no mark for.
+    bool choose_replacements(const std::string &notes);  // The preview (replacepreview.cpp). False to cancel.
     TextSearch::Trouble search_trouble;    // Of the last search, and whether it stopped at the limit.
     bool search_cut = false;
     guint search_timer = 0;
@@ -1871,6 +1937,7 @@ struct Window {
     void repl_menu(View &v, GdkEventButton *event);  // Right click in the text (menu.cpp).
 };
 
+int run_picker(GtkWidget *picker);  // A file chooser: its answer.
 GtkWidget *plus_icon();  // The + of the tab bars and the side bar, drawn.
 
 Window *instance(GApplication *app, bool with_files);
@@ -1888,6 +1955,7 @@ template <typename F> GCallback callback(F f) {
 }
 
 std::string grouped(size_t n);  // 12,345
+std::string plural(size_t n, const char *word);  // 1 file, 2 files
 
 // The text of a label that ends in … when the window is narrow, down to a
 // number of characters.

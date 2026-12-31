@@ -17,16 +17,6 @@ constexpr unsigned rgb(unsigned c) {
     return (c & 255) << 16 | (c & 0xff00) | (c >> 16);
 }
 
-// `share` of the second colour in the first.
-unsigned mixed(unsigned a, unsigned b, double share) {
-    unsigned out = 0;
-    for (int shift = 16; shift >= 0; shift -= 8) {
-        const double x = a >> shift & 255, y = b >> shift & 255;
-        out |= static_cast<unsigned>(x + (y - x) * share + 0.5) << shift;
-    }
-    return out;
-}
-
 std::string lower(std::string s) {
     for (auto &ch : s) ch = g_ascii_tolower(ch);
     return s;
@@ -110,8 +100,11 @@ void Editor::configure(const Look &look, bool paper) {
     send(SCI_SETMARGINTYPEN, change_margin, SC_MARGIN_SYMBOL);
     send(SCI_SETMARGINMASKN, change_margin,
          1 << added_marker | 1 << modified_marker | 1 << removed_marker | 1 << removed_end_marker);
-    send(SCI_SETMARGINTYPEN, number_margin, SC_MARGIN_NUMBER);
-    send(SCI_SETMARGINMASKN, number_margin, 0);
+    send(SCI_SETMARGINMASKN, number_margin, 1 << bookmark_marker);
+    ribbon = theme::mixed(page.numbers, page.text, 0.65);
+    send(SCI_MARKERDEFINE, bookmark_marker, SC_MARK_VERTICALBOOKMARK);
+    send(SCI_MARKERSETFORE, bookmark_marker, rgb(ribbon));
+    send(SCI_MARKERSETBACK, bookmark_marker, rgb(ribbon));
     show_numbers(look.numbers, true);
     send(SCI_SETMARGINWIDTHN, symbol_margin, 0);
     send(SCI_SETMARGINSENSITIVEN, change_margin, 1);
@@ -131,7 +124,7 @@ void Editor::configure(const Look &look, bool paper) {
     }
     show_folds(true, false);
     send(SCI_MARKERDEFINE, inline_marker, SC_MARK_BACKGROUND);
-    send(SCI_MARKERSETBACK, inline_marker, rgb(mixed(page.back, theme::now.green, page.light() ? 0.22 : 0.14)));
+    send(SCI_MARKERSETBACK, inline_marker, rgb(theme::mixed(page.back, theme::now.green, page.light() ? 0.22 : 0.14)));
     send(SCI_SETMARGINRIGHT, 0, 10);
     send(SCI_SETCARETFORE, rgb(page.caret));
     send(SCI_SETCARETWIDTH, 2);
@@ -167,7 +160,7 @@ void Editor::configure(const Look &look, bool paper) {
     send(SCI_INDICSETSTYLE, find_indicator, INDIC_ROUNDBOX);
     // As in Sublime Text: a line around each match, and the one the find bar is
     // at filled, with dark letters.
-    send(SCI_INDICSETFORE, find_indicator, rgb(page.light() ? mixed(theme::now.teal, 0, 0.25) : theme::now.teal));
+    send(SCI_INDICSETFORE, find_indicator, rgb(page.light() ? theme::mixed(theme::now.teal, 0, 0.25) : theme::now.teal));
     send(SCI_INDICSETALPHA, find_indicator, 0);
     send(SCI_INDICSETOUTLINEALPHA, find_indicator, 255);
     send(SCI_INDICSETUNDER, find_indicator, 1);
@@ -222,10 +215,34 @@ void Editor::configure(const Look &look, bool paper) {
     send(SCI_CALLTIPSETPOSITION, 1);  // Below the text.
 }
 
-void Editor::show_numbers(bool numbers, bool changes) {
-    constexpr int width = 61, mark = 5;
+void Editor::show_numbers(bool numbers, bool changes, bool bookmarks) {
+    constexpr int width = 61, mark = 5, narrow = 14;
     send(SCI_SETMARGINWIDTHN, change_margin, changes ? mark : 0);
-    send(SCI_SETMARGINWIDTHN, number_margin, numbers ? width - (changes ? mark : 0) : 0);
+    // Bookmarks are to the left of the numbers, or have the margin to themselves.
+    // Only if it is another: Scintilla works out all styles and lines again after it,
+    // and this runs whenever a tab is shown.
+    if (const int type = numbers ? SC_MARGIN_NUMBER : SC_MARGIN_SYMBOL; send(SCI_GETMARGINTYPEN, number_margin) != type)
+        send(SCI_SETMARGINTYPEN, number_margin, type);
+    send(SCI_SETMARGINWIDTHN, number_margin, numbers ? width - (changes ? mark : 0) : bookmarks ? narrow : 0);
+    // Scintilla's own shape is as high as the line and as wide as it can be, which
+    // is too much beside numbers. An image is centred, so this one is mostly empty.
+    if (const int shape = numbers ? SC_MARK_RGBAIMAGE : SC_MARK_VERTICALBOOKMARK; send(SCI_MARKERSYMBOLDEFINED, bookmark_marker) != shape) {
+        if (!numbers) return void(send(SCI_MARKERDEFINE, bookmark_marker, shape));
+        constexpr int w = width - mark, h = 13, left = 8, across = 9;
+        std::string pixels(static_cast<size_t>(w) * h * 4, '\0');
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < across; ++x) {
+                if (std::abs(x - across / 2) <= y - (h - 1 - across / 2)) continue;  // Its notch.
+                char *p = &pixels[static_cast<size_t>(y * w + left + x) * 4];
+                p[0] = static_cast<char>(ribbon >> 16 & 255);
+                p[1] = static_cast<char>(ribbon >> 8 & 255);
+                p[2] = static_cast<char>(ribbon & 255);
+                p[3] = static_cast<char>(255);
+            }
+        send(SCI_RGBAIMAGESETWIDTH, w);
+        send(SCI_RGBAIMAGESETHEIGHT, h);
+        send(SCI_MARKERDEFINERGBAIMAGE, bookmark_marker, pixels);
+    }
 }
 
 // It takes its room from what is left of the text anyway, so that stays in place.
@@ -323,11 +340,11 @@ void Editor::colors(Language language, bool paper, bool slant) {
     send(SCI_STYLESETFORE, STYLE_INDENTGUIDE, rgb(page.guides));
     send(SCI_STYLESETFORE, STYLE_FOLDDISPLAYTEXT, rgb(page.numbers));
     for (const int style : {old_style, old_part_style}) {
-        send(SCI_STYLESETBACK, style, rgb(mixed(page.back, theme::now.red, (page.light() ? 0.16 : 0.2) + (style == old_part_style ? 0.2 : 0))));
-        send(SCI_STYLESETFORE, style, rgb(mixed(page.text, page.back, 0.15)));
+        send(SCI_STYLESETBACK, style, rgb(theme::mixed(page.back, theme::now.red, (page.light() ? 0.16 : 0.2) + (style == old_part_style ? 0.2 : 0))));
+        send(SCI_STYLESETFORE, style, rgb(theme::mixed(page.text, page.back, 0.15)));
     }
     send(SCI_STYLESETBACK, ghost_style, rgb(page.back));
-    send(SCI_STYLESETFORE, ghost_style, rgb(mixed(page.text, page.back, 0.5)));
+    send(SCI_STYLESETFORE, ghost_style, rgb(theme::mixed(page.text, page.back, 0.5)));
     // Call tips keep the text font and size. A smaller size is one more font
     // for the first frame to load, about 8 ms of every launch.
     send(SCI_CALLTIPSETBACK, rgb(theme::now.chrome));

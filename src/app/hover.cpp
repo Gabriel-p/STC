@@ -131,11 +131,9 @@ void Window::show_hover_card(Group &g, sptr_t pos, const HoverCard &card, bool f
             const uint64_t wanted = serial;
             const int in = group;
             win->hide_hover();
-            if (in >= win->columns || !win->groups[static_cast<size_t>(in)]->shown ||
-                win->groups[static_cast<size_t>(in)]->shown->serial != wanted)
-                return;
-            gtk_widget_grab_focus(win->groups[static_cast<size_t>(in)]->view->edit.widget);
-            win->focus = in;
+            const Group *at_group = win->group_at_index(in);
+            if (!at_group || !at_group->shown || at_group->shown->serial != wanted) return;
+            win->focus_group(in);
             win->hover_target = at;
             go();
             win->hover_target = -1;
@@ -401,8 +399,8 @@ void Window::hover_by_name(Group &g, sptr_t pos, const HoverProblems &problems, 
                              : ws->blocked[PythonWorkspace::types]              ? "Found by name. Allow ty for exact types."
                                                                                 : "Found by name. Install ty for exact types.";
     find_by_name(name, b, project, [this, serial, revision, pos, problems, from_mouse, note, index = g.index](std::vector<Found> found) {
-        if (closed || index >= columns) return;
-        Group &g = *groups[static_cast<size_t>(index)];
+        if (closed || !group_at_index(index)) return;
+        Group &g = *group_at_index(index);
         if (!g.shown || g.shown->serial != serial || g.shown->revision != revision) return;
         // Nor does a variable need a card where it is defined.
         if (from_mouse && !found.empty() && found[0].serial == serial &&
