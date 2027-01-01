@@ -768,9 +768,10 @@ def exact_places(v, home):
     def texts():
         return {name: (proj / name).read_text() for name in names}
 
-    def fill(where):
+    def fill(app, where):
         v.key(CTRL, SHIFT, "f")
         sleep(0.4)
+        app.settle()
         for word in ("blue", where, "green"):
             v.key(CTRL, "a")
             if word:
@@ -778,7 +779,7 @@ def exact_places(v, home):
                 v.key(CTRL, "v")
             else:
                 v.key("BackSpace")
-            sleep(0.15)
+            app.settle()
             if word != "green":
                 v.key("Tab")
         v.key("Return")
@@ -788,7 +789,7 @@ def exact_places(v, home):
             (proj / name).write_text("blue\n")
         with start(v, home, [proj, proj / "README.md"], "README.md", fresh=True) as app:
             app.wait("index files=4 ")
-            fill(where)
+            fill(app, where)
             many = f"{len(changed)} matches in {len(changed)} files" if len(changed) > 1 else "1 match in 1 file"
             app.wait(f"dialog Replace {many}?", 10)
             sleep(0.3)
@@ -819,7 +820,7 @@ def exact_places(v, home):
             v.key("Delete")  # What the box completed.
             v.key("Return")
             app.wait(f"index folder={two} files=1")
-            fill(where)
+            fill(app, where)
             app.wait(f"dialog Replace {'1 match in 1 file' if len(changed) == 1 else '2 matches in 2 files'}?", 10)
             sleep(0.3)
             v.key(ALT, "r")
@@ -835,7 +836,7 @@ def exact_places(v, home):
     with start(v, home, [proj, proj / "OTHER.md"], "OTHER.md", fresh=True) as app:
         app.wait("index files=4 ")
         for where in ("./src/", "./README.md"):
-            fill(where)
+            fill(app, where)
             app.wait(f"message Find in Files: there is no {where}.")
             sleep(0.3)
             assert "search done" not in app.text() and "dialog Replace" not in app.text()

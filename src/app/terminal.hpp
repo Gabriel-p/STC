@@ -19,6 +19,7 @@ struct Vte {
     void (*copy)(GtkWidget *, int format);
     void (*paste)(GtkWidget *);
     void (*select_all)(GtkWidget *);
+    void (*unselect_all)(GtkWidget *);
     gboolean (*has_selection)(GtkWidget *);
     gpointer (*pty)(GtkWidget *);
     int (*pty_fd)(gpointer);
@@ -45,6 +46,12 @@ struct Window::Terminal {
     std::string given;  // A name the user chose, instead of the folder and program.
     bool started = false;  // Its shell was asked for.
     guint look = 0;
+    enum class Drag { None, Pressed, Moves } drag = Drag::None;  // Of its tab.
+    double pressed_x = 0, pressed_y = 0;
+    guint lift_timer = 0;
+    GdkWindow *lifted = nullptr;  // Shows the closed hand.
+    void lift();               // Its tab looks picked up.
+    void put_down();
 
     // Its place in the page, for a change of size without jumps.
     GtkWidget *frame = nullptr;
@@ -82,6 +89,7 @@ struct Window::Terminal {
     void release();
     void rename();             // Shows where the shell is and what it runs.
     void find_folder();
+    void show_end();
 
     void watch_line();         // Connects what follows.
     bool waits() const;        // The shell itself reads the keys, and edits a line.
@@ -97,6 +105,35 @@ struct Window::Terminal {
     void set_ghost(const std::string &rest);
     bool take(bool word);      // Types the suggestion, or its next word.
     void draw_ghost(cairo_t *cr);
+
+    // What Shift with the arrows selects (termselect.cpp).
+    struct Cell {
+        glong row = 0, column = 0;
+        auto operator<=>(const Cell &) const = default;
+    };
+    struct Row {
+        std::vector<std::pair<glong, gunichar>> letters;  // With their columns.
+        glong end = 0;
+        bool joined = false;   // The next row goes on with it.
+    };
+    struct Pick {
+        bool on = false, own = false;  // `own`: STC is making it now.
+        Cell from, to;         // From the cursor of the shell, which stays, to the end that moves.
+        glong width = 0;       // Columns then: the places are others after a change of size.
+        glong goal = -1;       // The column that Up and Down keep to.
+    } pick;
+    Row row_of(glong row) const;
+    bool command_ends(Cell &first, Cell &last);
+    Cell left_of(Cell c) const;
+    Cell right_of(Cell c) const;
+    gunichar letter_at(Cell c) const;
+    int letters_between(Cell from, Cell to);
+    bool picks() const;        // The keys are not for a program.
+    bool picked();
+    void show_pick();
+    void unpick();
+    bool erase_pick();
+    bool pick_key(const GdkEventKey *event, unsigned mods);
 };
 
 }  // namespace stc

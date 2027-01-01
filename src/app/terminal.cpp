@@ -36,6 +36,7 @@ const Vte *vte() {
         get(v.copy, "vte_terminal_copy_clipboard_format");
         get(v.paste, "vte_terminal_paste_clipboard");
         get(v.select_all, "vte_terminal_select_all");
+        get(v.unselect_all, "vte_terminal_unselect_all");
         get(v.has_selection, "vte_terminal_get_has_selection");
         get(v.pty, "vte_terminal_get_pty");
         get(v.pty_fd, "vte_pty_get_fd");
@@ -55,6 +56,7 @@ const Vte *vte() {
 
 namespace {
 constexpr long kKeptLines = 10000;
+constexpr guint kLiftMs = 160;  // A click is shorter.
 
 GdkRGBA rgba(unsigned c) { return {(c >> 16 & 255) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0, 1}; }
 
@@ -80,6 +82,8 @@ GtkWidget *small_button(const char *tip, GtkWidget *content) {
 
 Window::Terminal::~Terminal() {
     if (look) g_source_remove(look);
+    if (lift_timer) g_source_remove(lift_timer);
+    if (lifted) g_object_unref(lifted);
     if (held_timer) g_source_remove(held_timer);
     if (held) cairo_surface_destroy(held);
     if (frame) g_signal_handlers_disconnect_by_data(frame, this);
@@ -145,6 +149,12 @@ void Window::Terminal::release() {
     if (!held) return;
     cairo_surface_destroy(std::exchange(held, nullptr));
     gtk_widget_queue_draw(frame);
+}
+
+// The row with the cursor, where what is pasted goes.
+void Window::Terminal::show_end() {
+    GtkAdjustment *scroll = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(view));
+    gtk_adjustment_set_value(scroll, gtk_adjustment_get_upper(scroll) - gtk_adjustment_get_page_size(scroll));
 }
 
 void Window::Terminal::settle() {
@@ -395,6 +405,7 @@ Window::Terminal &Window::add_terminal(const fs::path &folder, const std::string
     gtk_label_set_xalign(GTK_LABEL(t.label), 0);
     gtk_container_add(GTK_CONTAINER(choose), t.label);
     g_signal_connect(choose, "clicked", callback([](GtkButton *, Terminal *t) { t->win->select_terminal(t); }), &t);
+    terminal_tab_drag(t, choose);
     gtk_box_pack_start(GTK_BOX(t.tab), choose, settings.terminal_vertical, true, 0);
     auto *close = small_button("Close this terminal", gtk_label_new("×"));
     g_signal_connect(close, "clicked", callback([](GtkButton *, Terminal *t) { t->win->close_terminal(t, true); }), &t);
@@ -432,9 +443,21 @@ Window::Terminal &Window::add_terminal(const fs::path &folder, const std::string
         }, t, nullptr);
     }), &t);
     g_signal_connect(t.view, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Terminal *t) -> gboolean {
+        if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) {
+            // VTE pastes what is selected elsewhere, and leaves the keyboard there:
+            // the next letter would replace that text.
+            gtk_widget_grab_focus(t->view);
+            t->unpick();
+            t->show_end();
+            return false;
+        }
         if (ev->type != GDK_BUTTON_PRESS || ev->button != 3) return false;
         t->win->terminal_menu(t, ev, false);
         return true;
+    }), &t);
+    // One made with the mouse takes the place of that of the keys.
+    g_signal_connect(t.view, "selection-changed", callback([](GtkWidget *, Terminal *t) {
+        if (!t->pick.own) t->pick.on = false;
     }), &t);
     return t;
 }
@@ -499,6 +522,99 @@ void Window::select_terminal(Terminal *t) {
     // A panel that was hidden is laid out later. The keys typed until then would be lost.
     gtk_widget_realize(t->view);
     gtk_widget_grab_focus(t->view);
+    schedule_session();
+}
+
+// Ready to be moved: it lights up, and the pointer is a hand that holds it.
+void Window::Terminal::lift() {
+    if (lift_timer) g_source_remove(std::exchange(lift_timer, 0));
+    auto *context = gtk_widget_get_style_context(tab);
+    if (!lifted || gtk_style_context_has_class(context, "held")) return;
+    gtk_style_context_add_class(context, "held");
+    GdkCursor *hand = gdk_cursor_new_from_name(gdk_window_get_display(lifted), "grabbing");
+    gdk_window_set_cursor(lifted, hand);
+    if (hand) g_object_unref(hand);
+    if (win->trace) std::fprintf(stderr, "terminal tab held\n");
+}
+
+void Window::Terminal::put_down() {
+    drag = Drag::None;
+    if (lift_timer) g_source_remove(std::exchange(lift_timer, 0));
+    gtk_style_context_remove_class(gtk_widget_get_style_context(tab), "held");
+    if (!lifted) return;
+    if (!gdk_window_is_destroyed(lifted)) gdk_window_set_cursor(lifted, nullptr);
+    g_object_unref(std::exchange(lifted, nullptr));
+}
+
+// Its tab goes along with the pointer that holds it.
+void Window::terminal_tab_drag(Terminal &t, GtkWidget *name) {
+    gtk_widget_add_events(name, GDK_BUTTON1_MOTION_MASK);
+    g_signal_connect(name, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Terminal *t) -> gboolean {
+        if (ev->type != GDK_BUTTON_PRESS || ev->button != 1) return false;
+        t->put_down();
+        t->drag = Terminal::Drag::Pressed;
+        t->pressed_x = ev->x, t->pressed_y = ev->y;
+        t->lifted = GDK_WINDOW(g_object_ref(ev->window));
+        t->lift_timer = g_timeout_add(kLiftMs, [](gpointer data) -> gboolean {
+            auto *t = static_cast<Terminal *>(data);
+            t->lift_timer = 0;
+            t->lift();
+            return G_SOURCE_REMOVE;
+        }, t);
+        return false;
+    }), &t);
+    g_signal_connect(name, "motion-notify-event", callback([](GtkWidget *name, GdkEventMotion *ev, Terminal *t) -> gboolean {
+        if (t->drag == Terminal::Drag::None || !(ev->state & GDK_BUTTON1_MASK)) return false;
+        if (t->drag == Terminal::Drag::Pressed) {
+            if (!gtk_drag_check_threshold(name, int(t->pressed_x), int(t->pressed_y), int(ev->x), int(ev->y))) return false;
+            t->drag = Terminal::Drag::Moves;
+            t->lift();
+            t->win->select_terminal(t);
+        }
+        int x = 0, y = 0;
+        if (gtk_widget_translate_coordinates(name, t->win->terminal_tabs, int(ev->x), int(ev->y), &x, &y)) t->win->drag_terminal(*t, x, y);
+        return false;
+    }), &t);
+    g_signal_connect(name, "button-release-event", callback([](GtkWidget *, GdkEventButton *ev, Terminal *t) -> gboolean {
+        if (ev->button == 1) t->put_down();
+        return false;
+    }), &t);
+    g_signal_connect(name, "grab-broken-event", callback([](GtkWidget *, GdkEvent *, Terminal *t) -> gboolean {
+        t->put_down();
+        return false;
+    }), &t);
+}
+
+// It takes the place of another once the pointer is past the middle of that one.
+// That one is then on the other side of the pointer, so the two do not change back.
+void Window::drag_terminal(Terminal &t, double x, double y) {
+    const bool vertical = settings.terminal_vertical;
+    const double at = vertical ? y : x;
+    // Those out of sight come in when the pointer goes to the edge.
+    auto *scroller = GTK_SCROLLED_WINDOW(terminal_scroller);
+    gtk_adjustment_clamp_page(vertical ? gtk_scrolled_window_get_vadjustment(scroller) : gtk_scrolled_window_get_hadjustment(scroller), at - 30, at + 30);
+    size_t from = 0;
+    while (from < terminals.size() && terminals[from].get() != &t) ++from;
+    size_t to = from;
+    for (size_t i = 0; i < terminals.size(); ++i) {
+        GtkAllocation place;
+        gtk_widget_get_allocation(terminals[i]->tab, &place);
+        int left = 0, top = 0;
+        gtk_widget_translate_coordinates(terminals[i]->tab, terminal_tabs, 0, 0, &left, &top);
+        const double middle = vertical ? top + place.height / 2.0 : left + place.width / 2.0;
+        if (i < from && at < middle) {
+            to = i;
+            break;
+        }
+        if (i > from && at > middle) to = i;
+    }
+    if (to == from) return;
+    const auto first = terminals.begin();
+    if (to < from) std::rotate(first + long(to), first + long(from), first + long(from) + 1);
+    else std::rotate(first + long(from), first + long(from) + 1, first + long(to) + 1);
+    terminal_at = to;  // It is in front since the drag began.
+    gtk_box_reorder_child(GTK_BOX(terminal_tabs), t.tab, int(to));
+    if (trace) std::fprintf(stderr, "terminal moved from=%zu to=%zu\n", from, to);
     schedule_session();
 }
 
@@ -674,17 +790,19 @@ bool Window::terminal_key(Terminal &t, GdkEventKey *event) {
     if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
         const guint key = gdk_keyval_to_lower(event->keyval);
         if (key == GDK_KEY_c) return vte()->copy(t.view, 1), true;
-        if (key == GDK_KEY_v) return vte()->paste(t.view), true;
+        if (key == GDK_KEY_v) return terminal_edit("paste");
     }
+    const std::string id = keymap.alone(event);
+    static constexpr std::string_view ours[] = {"show_terminal", "new_terminal", "command_palette", "focus_group_1", "focus_group_2",
+                                                "focus_group_3", "focus_group_4", "zoom_in", "zoom_out", "zoom_reset"};
+    const bool own = std::find(std::begin(ours), std::end(ours), id) != std::end(ours);
+    if (!own && t.pick_key(event, mods)) return true;
     if (!t.ghost.empty()) {
         const guint key = event->keyval;
         const bool right = key == GDK_KEY_Right || key == GDK_KEY_KP_Right, end = key == GDK_KEY_End || key == GDK_KEY_KP_End;
         if ((!mods && (right || end)) || (mods == GDK_CONTROL_MASK && right)) return t.take(mods != 0);
     }
-    const std::string id = keymap.alone(event);
-    static constexpr std::string_view ours[] = {"show_terminal", "new_terminal", "command_palette", "focus_group_1", "focus_group_2",
-                                                "focus_group_3", "focus_group_4", "zoom_in", "zoom_out", "zoom_reset"};
-    if (std::find(std::begin(ours), std::end(ours), id) == std::end(ours)) return false;
+    if (!own) return false;
     run_command(id);
     return true;
 }
@@ -694,7 +812,7 @@ bool Window::terminal_edit(const char *what) {
     if (!t) return false;
     const std::string_view action = what;
     if (action == "copy") vte()->copy(t->view, 1);
-    else if (action == "paste") vte()->paste(t->view);
+    else if (action == "paste") t->erase_pick(), t->show_end(), vte()->paste(t->view);
     else if (action == "select_all") vte()->select_all(t->view);
     return true;
 }
@@ -754,13 +872,7 @@ void Window::terminal_menu(Terminal *t, GdkEventButton *event, bool bar) {
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), stack);
     }
     gtk_widget_show_all(menu);
-    g_signal_connect(menu, "deactivate", callback([](GtkWidget *menu, gpointer) {
-        // Activation follows deactivation: destroy the menu after it.
-        g_idle_add([](gpointer data) -> gboolean {
-            gtk_widget_destroy(GTK_WIDGET(data));
-            return G_SOURCE_REMOVE;
-        }, menu);
-    }), nullptr);
+    destroy_once_closed(menu);
     if (trace) std::fprintf(stderr, "terminal menu bar=%d tab=%d\n", int(bar), int(t != nullptr));
     gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent *>(event));
 }

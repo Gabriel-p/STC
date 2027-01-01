@@ -49,6 +49,7 @@ The installer refuses to replace a `~/.local/bin/stc` it did not create.
 | `~/.local/state/stc/python.ini` | Python commands | Per-project interpreter, type checker and trust choices, and where Copilot is off |
 | `~/.local/share/stc/copilot/` | "Copilot…" | GitHub's server for [Copilot](GUIDE.md#copilot), the newest version and the one before. "Turn off Copilot" offers to remove it. The sign-in is the server's own, in `~/.config/github-copilot`. |
 | `~/.local/state/stc/latex.ini` | LaTeX commands | Per-file main document, engine and trust choices |
+| `~/.local/state/stc/searches.ini` | The find bar and Find in Files | The last 20 searches, replacements and entries of Where. Only you can read it. "Clear This List" in the arrow of a field empties its list. |
 | `~/.local/state/stc/terminal-commands` | Terminals | The commands typed in them, one per line with the time and the folder, for suggestions. Only you can read it. "Terminal: Forget Remembered Commands" deletes it. |
 | `~/.local/state/stc/history/` | Saves | The [local history](GUIDE.md#local-history): a folder for each file with its compressed copies. Only you can read it. |
 | `~/.local/state/stc/inverse-search` | PDF viewer | Short-lived requests from the viewer's Shift+click |
@@ -389,6 +390,7 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `toggle_bookmark` | Bookmarks: Toggle Bookmark | `ctrl+f2` |
 | `next_bookmark` | Bookmarks: Next Bookmark | `f2` |
 | `previous_bookmark` | Bookmarks: Previous Bookmark | `shift+f2` |
+| `select_bookmarks` | Bookmarks: Carets at All Bookmarks | `alt+shift+f2` |
 | `clear_bookmarks` | Bookmarks: Clear Bookmarks | `ctrl+shift+f2` |
 | `undo` | Edit: Undo | `ctrl+z` |
 | `redo` | Edit: Redo | `ctrl+shift+z`, `ctrl+y` |
@@ -430,12 +432,14 @@ Commands without keys run from the palette (Ctrl+Shift+P) or after you give them
 | `insert_breakpoint` | Python: Insert breakpoint() | `ctrl+shift+b` |
 | `trim_whitespace` | Edit: Trim Trailing White Space |  |
 | `toggle_hard_wrap` | Edit: Toggle Hard Wrap |  |
+| `apply_hard_wrap` | Edit: Apply Hard Wrap to Selection | `alt+q` |
 | `find` | Find: Find… | `ctrl+f` |
 | `replace` | Find: Replace… | `ctrl+h` |
 | `find_next` | Find: Next | `f3` |
 | `find_previous` | Find: Previous | `shift+f3` |
 | `find_under` | Find: Find Selected Text | `ctrl+f3` |
 | `find_all` | Find: Select All Matches |  |
+| `find_in_selection` | Find: Only in Selection |  |
 | `replace_all` | Find: Replace All |  |
 | `goto_line` | Go to Line… | `ctrl+g` |
 | `goto_anything` | Go to File… | `ctrl+p` |

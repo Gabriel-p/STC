@@ -924,6 +924,205 @@ def marks(v, home):
     print("marks: selection, find highlights and warnings drawn and cleared")
 
 
+def count_follows(v, home):
+    """The find bar is about the tab or pane in front, and a search typed there begins at its caret."""
+    (home / "a.txt").write_text("foo one\nfoo two\nbar\n")
+    (home / "b.txt").write_text("bar\nfoo\nbar foo\nfoo\nx\n")
+    (home / "c.txt").write_text("nothing\n")
+    with start(v, home, [home / n for n in ("c.txt", "b.txt", "a.txt")], "a.txt", fresh=True) as app:
+        v.key(CTRL, "Home")
+        v.key(CTRL, "f")
+        sleep(0.3)
+        type_text(v, "foo")
+        app.wait("find 1 of 2 matches")
+        v.key("Return")
+        app.wait("find 2 of 2 matches")
+
+        def says(n, name, text):
+            at = len(app.text())
+            v.key(ALT, n)
+            display.wait_window(v, name)
+            wait_for(lambda: f"find {text} at=" in app.text()[at:], lambda: f"no {text!r} in:\n{app.text()[at:]}")
+
+        says("2", "b.txt", "3 matches")
+        says("1", "c.txt", "No matches")
+        says("3", "a.txt", "2 of 2 matches")
+        # Without the bar nothing is looked for.
+        v.key("Escape")
+        says_before = app.text().count("\nfind ")
+        v.key(ALT, "2")
+        display.wait_window(v, "b.txt")
+        sleep(0.4)
+        assert app.text().count("\nfind ") == says_before, app.text()[-600:]
+        # From the caret of this file on.
+        v.key(CTRL, "End")
+        v.key("Up")
+        v.key("Up")
+        v.key(CTRL, "f")
+        sleep(0.3)
+        v.key(CTRL, "a")
+        type_text(v, "foo")
+        app.wait("find 3 of 3 matches")
+    print("count_follows: the number of matches is that of the tab in front")
+
+
+def bar_buttons(v, home):
+    """The buttons of the bar at the bottom react over its whole height and up to the edge of the window."""
+    configure(home)
+    (home / "a.txt").write_text("x\n")
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        app.wait("menus filled")
+        width, height = geometry(v, "a.txt")
+        for n, (x, up) in enumerate(((48, 26), (48, 1), (34, 14), (62, 1)), 1):
+            v.click(x, height - up)
+            app.wait("main menu", count=n)
+            sleep(0.2)
+            v.key("Escape")
+            sleep(0.2)
+        v.click(0, height - 1)
+        app.wait("sidebar hidden")
+        v.click(31, height - 26)
+        app.wait("sidebar shown", count=2)
+        command(v, "side bar on the right")
+        app.wait("sidebar side=right")
+        sleep(0.3)
+        v.click(width - 1, height - 1)
+        app.wait("sidebar hidden", count=2)
+        v.click(0, height - 1)
+        app.wait("main menu", count=5)
+        sleep(0.2)
+        v.key("Escape")
+    print("bar_buttons: the whole height and the corners of the window react")
+
+
+def steady_bar(v, home):
+    """The find bar stays as it is when the tab changes, but for the count, which goes from one to the other at once."""
+    (home / "a.txt").write_text("foo one\n" * 30)
+    (home / "b.txt").write_text("nothing\n")
+    with start(v, home, [home / "b.txt", home / "a.txt"], "a.txt", fresh=True) as app:
+        v.key(CTRL, "Home")
+        v.key(CTRL, "f")
+        sleep(0.3)
+        type_text(v, "foo")
+        app.wait("find 1 of 30 matches")
+        sleep(0.3)
+        width, height = geometry(v, "a.txt")
+        y = height - 27 - 21
+        # From the end of the field, and after the count.
+        edge, count, buttons = (width - 423, y, 72, 1), (width - 351, y - 8, 150, 16), (width - 193, y, 193, 1)
+        sides, counts = set(), []
+        for key in "12121":
+            v.key(ALT, key)
+            until = time.monotonic() + 0.35
+            while time.monotonic() < until:
+                sides.add((v.pixels(edge), v.pixels(buttons)))
+                now = v.pixels(count)
+                if not counts or counts[-1] != now:
+                    counts.append(now)
+        assert len(sides) == 1, f"the bar moved: {len(sides)} states"
+        assert len(counts) in (5, 6) and len(set(counts)) == 2, f"the count went through {len(counts)} states, {len(set(counts))} of them different"
+    print("steady_bar: only the count changes with the tab, once")
+
+
+def search_history(v, home):
+    """Up and Down go through the last searches, the arrow lists them, both bars share them, and they come back."""
+    (home / "a.txt").write_text("one two three\n")
+    kept = home / ".local/state/stc/searches.ini"
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        def shows(*texts):
+            wait_for(lambda: re.findall(r"^searched \[(.*)\]$", app.text(), re.M)[-len(texts):] == list(texts),
+                     lambda: f"{re.findall('searched .*', app.text())}, not {texts}")
+
+        v.key(CTRL, "f")
+        sleep(0.3)
+        for word in ("one", "two", "three", "two"):
+            v.key(CTRL, "a")
+            type_text(v, word)
+            v.key("Return")
+        v.key(CTRL, "a")
+        type_text(v, "typed")
+        for _ in range(5):  # It stays at the oldest, and goes back to what was typed.
+            v.key("Up")
+        shows("two", "three", "one")
+        for _ in range(4):
+            v.key("Down")
+        shows("one", "three", "two", "typed")
+        # It searches while one types, so a text is kept once the typing rests, and a longer one takes its place.
+        v.key(CTRL, "a")
+        type_text(v, "thr")
+        wait_for(lambda: "find=thr;" in kept.read_text(), lambda: kept.read_text())
+        type_text(v, "ee ")
+        wait_for(lambda: "find=three ;two;" in kept.read_text(), lambda: kept.read_text())
+        v.key(CTRL, "a")
+        type_text(v, "typed")
+        # The bar remembers what was typed also without Enter.
+        v.key("Escape")
+        v.key(CTRL, "h")
+        sleep(0.3)
+        v.key(CTRL, "a")
+        type_text(v, "one")
+        v.key("Tab")
+        type_text(v, "1")
+        v.key(CTRL, ALT, "Return")
+        app.wait("message Replaced 1")
+        assert kept.read_text().split() == ["[searches]", "find=one;typed;three", ";two;three;", "replace=1;"], kept.read_text()
+        assert oct(kept.stat().st_mode & 0o777) == "0o600"
+        # The arrow in the field lists them: the third one.
+        width, height = geometry(v, "a.txt")
+        v.click(width - 378, height - 27 - 21 - 34)
+        app.wait("searched menu items=5")
+        sleep(0.3)
+        for _ in range(3):
+            v.key("Down")
+        v.key("Return")
+        shows("three ")
+        v.key("Escape")
+        # The × closes either bar.
+        v.key(CTRL, "f")
+        sleep(0.3)
+        v.click(width - 19, height - 27 - 21)
+        sleep(0.2)
+        type_text(v, "y")
+        app.wait("edit us=")
+        v.key(CTRL, "z")
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.3)
+        v.click(width - 19, height - 27 - 21 - 66)
+        sleep(0.2)
+        edits = app.text().count("edit us=")
+        type_text(v, "y")
+        app.wait("edit us=", count=edits + 1)
+        v.key(CTRL, "z")
+        # Find in Files has the same ones.
+        v.key(CTRL, SHIFT, "f")
+        sleep(0.3)
+        v.key(CTRL, "a")
+        v.key("BackSpace")
+        v.key("Up")
+        shows("three ")
+        v.key("Up")
+        shows("three ", "one")
+        v.key("Escape")
+        app.save()
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    with start(v, home, [home / "a.txt"], "a.txt") as app:
+        v.key(CTRL, "f")
+        sleep(0.3)
+        v.key("Up")
+        v.key("Up")
+        wait_for(lambda: re.findall(r"^searched \[(.*)\]$", app.text(), re.M) == ["three ", "one"], lambda: app.text()[-800:])
+        # Cleared on request.
+        width, height = geometry(v, "a.txt")
+        v.click(width - 378, height - 27 - 21)
+        app.wait("searched menu items=5")
+        sleep(0.3)
+        v.key("Up")
+        v.key("Return")
+        wait_for(lambda: "find=" not in kept.read_text() and "replace=1" in kept.read_text(), lambda: kept.read_text())
+    print("search_history: by key and by menu, in both bars, across restarts, and cleared")
+
+
 def find_leftovers(v, home):
     """Closing the find bar clears the tabs left while it searched, and a wrong pattern replaces nothing and says so."""
     for name in ("a.py", "b.py"):
@@ -938,10 +1137,12 @@ def find_leftovers(v, home):
         wait_for(found, "no highlight in b.py")
         v.key(ALT, "1")
         display.wait_window(v, "a.py")
-        wait_for(lambda: not found(), "a.py has highlights")
+        app.wait("find 11 matches", count=1)
+        wait_for(found, "no highlight in a.py")
         v.key(CTRL, "f")
         sleep(0.3)
         v.key("Escape")
+        wait_for(lambda: not found(), "a.py kept its highlights")
         v.key(ALT, "2")
         display.wait_window(v, "b.py")
         sleep(0.4)
@@ -995,13 +1196,16 @@ def regex_bar(v, home):
     def replaced(text, find, becomes, one=0):
         fill(text, find, becomes)
         count = app.text().count("\nmessage ")
+        if one:
+            app.settle()
         for _ in range(one):
             v.key("Return")
         if not one:
             v.key(CTRL, ALT, "Return")
             app.wait("\nmessage ", count=count + 1)
-        sleep(0.1)
+        app.settle()
         v.key("Escape")
+        app.settle()
         return app.clipboard().decode()
 
     with start(v, home, [file], "a.txt", fresh=True) as app:
@@ -1814,7 +2018,7 @@ def find_field(v, home):
             v.key(CTRL, "d")
             # The rows of the field's letters, selected and then not: the same shapes twice.
             for keys, y in (((CTRL, "f"), height - 27 - 25), ((CTRL, SHIFT, "f"), height - 27 - 106)):
-                x = 120 if len(keys) == 2 else 208
+                x = 197 if len(keys) == 2 else 208
                 v.key(*keys)
                 sleep(0.5)
 
@@ -2078,6 +2282,58 @@ def subprocess_open(v, home, name):
     sp.run([APP, home / name], env=v.env, cwd=home, check=True, timeout=10, stderr=sp.DEVNULL)
 
 
+def bar_item(app, name):
+    """Where an item of the bar at the bottom is."""
+    return int(re.findall(rf"bar item {name} at x=(\d+)", app.text())[-1])
+
+
+def bar_items(v, home):
+    """What is at the right of the bar at the bottom lights up and opens its menu; what informs, at the left, does not."""
+    configure(home)
+    (home / "notes.txt").write_text("x = 1\n")
+    with start(v, home, [home / "notes.txt"], "notes.txt", fresh=True) as app:
+        app.wait("menus filled")
+        sleep(0.3)
+        width, height = geometry(v, "notes.txt")
+        y = height - 13
+        places = [bar_item(app, name) for name in ("indent", "encoding", "syntax")]
+        assert places == sorted(places) and places[0] > width / 2, places
+
+        def lights(x):
+            v.move(400, 200)
+            sleep(0.15)
+            plain = v.pixels((x - 2, height - 24, 4, 2))
+            v.move(x, y)
+            sleep(0.15)
+            return v.pixels((x - 2, height - 24, 4, 2)) != plain
+
+        assert all(lights(x) for x in places), [lights(x) for x in places]
+        assert not lights(130) and not lights(220)  # The caret's place and the counts.
+        v.click(places[0], y)
+        app.wait("indentation menu")
+        sleep(0.3)
+        for key in ("Down", "Down", "Return"):
+            v.key(key)
+            sleep(0.1)
+        v.key("Tab")
+        app.save()
+        assert (home / "notes.txt").read_text() == "\tx = 1\n", (home / "notes.txt").read_text()
+        v.click(bar_item(app, "encoding"), y)
+        app.wait("encoding menu")
+        sleep(0.3)
+        for key in ("Down", "Down", "Return"):  # Below the title: UTF-8, and with BOM.
+            v.key(key)
+            sleep(0.1)
+        wait_for(lambda: (home / "notes.txt").read_bytes() == b"\xef\xbb\xbf\tx = 1\n", lambda: str((home / "notes.txt").read_bytes()))
+        # A message can be clicked, and lights up too.
+        command(v, "toggle hard wrap")
+        app.wait("bar item wrap at")
+        sleep(0.3)
+        assert lights(bar_item(app, "wrap"))
+        assert lights(int(re.findall(r"said at x=(\d+)", app.text())[-1]) + 20)
+    print("bar_items: what can be clicked is at the right and lights up")
+
+
 def syntax_click(v, home):
     """A click on the name of the syntax lists the others, and choosing one changes the file's."""
     configure(home)
@@ -2085,7 +2341,7 @@ def syntax_click(v, home):
     with start(v, home, [home / "notes.txt"], "notes.txt", fresh=True) as app:
         app.wait("menus filled")
         width, height = geometry(v, "notes.txt")
-        v.click(130, height - 13)
+        v.click(bar_item(app, "syntax"), height - 13)
         app.wait("syntax menu")
         sleep(0.3)
         for ch in ("Home", "Return"):
@@ -3102,7 +3358,277 @@ def gone_files(v, home):
     print("gone_files: marked, followed when they come back, saved again, kept after a restart and closed")
 
 
-TESTS = [beside, gone_files, match_look, scroll_marks, find_shows, one_escape, undo_selection, tab_minimaps, lists, lost_selection, copy_selections, touching, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, delete_file, about, menu_contrast, messages, sidebar_and_menu, marks, find_leftovers, expressions, counted, many_carets, counted_places, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
+def in_selection(v, home):
+    """The find bar keeps to the text that was selected: counting, stepping, replacing and selecting, also after Undo."""
+    configure(home)
+    f, other = home / "a.txt", home / "b.txt"
+    text = "foo 1\nfoo 2\nfoo 3\nfoo 4\nfoo 5\n"
+    f.write_text(text)
+    other.write_text("foo\n")
+
+    def last(app, pattern, want):
+        wait_for(lambda: re.findall(pattern, app.text(), re.M)[-1:] == [want], lambda: f"{want}: {app.text()[-1500:]}")
+
+    def lines(first, count):
+        """Selects whole lines, up to the start of the next one."""
+        v.key(CTRL, "g")
+        type_text(v, str(first))
+        v.key("Return")
+        sleep(0.15)
+        for _ in range(count):
+            v.key(SHIFT, "Down")
+
+    def fill(find, replace):
+        put(v, find)
+        v.key(CTRL, "a")
+        v.key(CTRL, "v")
+        sleep(0.2)
+        v.key("Tab")
+        put(v, replace)
+        v.key(CTRL, "a")
+        v.key(CTRL, "v")
+        sleep(0.2)
+
+    def undone(app):
+        v.key("Escape")
+        for _ in range(3):
+            v.key(CTRL, "z")
+        v.key(CTRL, "s")
+        wait_for(lambda: f.read_text() == text, lambda: f.read_text())
+
+    def saved(want):
+        v.key(CTRL, "s")
+        wait_for(lambda: f.read_text() == want, lambda: f"{want!r}: {f.read_text()!r}")
+
+    with start(v, home, [other, f], "a.txt", fresh=True) as app:
+        sleep(0.4)
+        v.key(CTRL, "h")
+        sleep(0.3)
+        v.key(ALT, "l")
+        app.wait("message Select some text first")
+        v.key("Escape")
+        # Typing in the field goes to a match, and what was selected before counts.
+        lines(2, 2)
+        v.key(CTRL, "h")
+        sleep(0.3)
+        type_text(v, "foo")
+        last(app, r"^find (?:again )?(.*) at=", "2 of 5 matches")
+        v.key(ALT, "l")
+        last(app, r"^in selection (.*)$", "6-18")
+        last(app, r"^find (?:again )?(.*) at=", "1 of 2 matches")
+        for want in ("2 of 2 matches", "1 of 2 matches"):
+            v.key("Return")
+            last(app, r"^find (?:again )?(.*) at=", want)
+        v.key(SHIFT, "Return")
+        last(app, r"^find (?:again )?(.*) at=", "2 of 2 matches")
+        v.key("Tab")
+        type_text(v, "barbar")
+        v.key(CTRL, ALT, "Return")
+        app.wait("message Replaced 2 matches in the selection.")
+        last(app, r"^in selection (.*)$", "6-24")
+        saved("foo 1\nbarbar 2\nbarbar 3\nfoo 4\nfoo 5\n")
+        v.key("Tab")
+        v.key("Return")
+        app.wait("message Unable to find foo in the selection")
+        # The text that came in belongs to it, and so does what Undo brings back.
+        type_text(v, "x")
+        v.key("BackSpace")
+        v.key("Tab")
+        v.key(CTRL, "a")
+        # Another tab has none, and this one keeps it.
+        v.key(ALT, "1")
+        display.wait_window(v, "b.txt")
+        v.key(ALT, "2")
+        display.wait_window(v, "a.txt")
+        sleep(0.5)
+        v.click(600, 300)
+        sleep(0.2)
+        v.key(CTRL, "z")
+        last(app, r"^in selection (.*)$", "6-18")
+        sleep(0.4)
+        v.key(CTRL, "h")
+        sleep(0.3)
+        fill("foo", "z")
+        last(app, r"^find (?:again )?(.*) at=", "1 of 2 matches")
+        v.key(CTRL, ALT, "Return")
+        saved("foo 1\nz 2\nz 3\nfoo 4\nfoo 5\n")
+        undone(app)
+        # One at a time, and a longer text at the very start.
+        lines(2, 2)
+        v.key(CTRL, "h")
+        sleep(0.3)
+        fill("foo 2", "long foo 2")
+        v.key(ALT, "l")
+        last(app, r"^in selection (.*)$", "6-18")
+        v.key("Return")
+        saved("foo 1\nlong foo 2\nfoo 3\nfoo 4\nfoo 5\n")
+        v.key("Tab")
+        fill("foo", "x")
+        last(app, r"^find (?:again )?(.*) at=", "1 of 2 matches")
+        undone(app)
+        # Regular expressions: the start of the line after the selection is not in it, and a match ends with it.
+        lines(2, 2)
+        v.key(CTRL, "h")
+        sleep(0.3)
+        v.click(66, 520)
+        sleep(0.2)
+        fill("^", "# ")
+        v.key(ALT, "l")
+        last(app, r"^find (?:again )?(.*) at=", "1 of 2 matches")
+        v.key(CTRL, ALT, "Return")
+        saved("foo 1\n# foo 2\n# foo 3\nfoo 4\nfoo 5\n")
+        undone(app)
+        lines(3, 0)
+        v.key("Right")
+        for _ in range(3):
+            v.key(SHIFT, "Right")
+        v.key(CTRL, "h")
+        sleep(0.3)
+        fill(r"(\w.*)", r"<\1>")
+        v.key(ALT, "l")
+        last(app, r"^in selection (.*)$", "13-16")
+        last(app, r"^find (?:again )?(.*) at=", "1 of 1 match")
+        v.key("Return")
+        saved("foo 1\nfoo 2\nf<oo >3\nfoo 4\nfoo 5\n")
+        undone(app)
+        # Several pieces, and all matches in them.
+        lines(2, 0)
+        v.key(CTRL, ALT, "Down")
+        v.key(SHIFT, "End")
+        v.key(CTRL, "h")
+        sleep(0.3)
+        fill(r"o\b|\d$", "0")
+        v.key(ALT, "l")
+        last(app, r"^in selection (.*)$", "6-11 12-17")
+        last(app, r"^find (?:again )?(.*) at=", "1 of 4 matches")
+        v.key(ALT, "Return")
+        app.wait("message 4 selections")
+        type_text(v, "_")
+        saved("foo 1\nfo_ _\nfo_ _\nfoo 4\nfoo 5\n")
+
+
+def open_beside(v, home):
+    """Shift+Enter in Go to File shows the file beside those that were there, and Enter alone."""
+    configure(home)
+    p = home / "proj"
+    p.mkdir()
+    for name in ("alpha.txt", "beta.txt", "gamma.txt", "delta.txt", "omega.txt"):
+        (p / name).write_text("".join(f"{name} line {i}\n" for i in range(1, 120)))
+
+    def says(app, want):
+        wait_for(lambda: re.findall(r"^beside (.*)$", app.text(), re.M)[-1:] == [want], lambda: f"{want}: {app.text()[-1500:]}")
+        sleep(0.2)
+
+    def go(app, name, *keys, rest=0.0):
+        v.key(CTRL, "p")
+        sleep(0.2)
+        type_text(v, name)
+        sleep(rest)
+        v.key(*keys)
+
+    with start(v, home, [p, p / "alpha.txt"], "alpha.txt", fresh=True) as app:
+        sleep(0.8)
+        go(app, "beta", SHIFT, "Return", rest=0.5)  # Its preview is there already,
+        says(app, "group=0 tabs=1,2 front=2")
+        display.wait_window(v, "beta.txt")
+        type_text(v, "x")
+        v.key(CTRL, "s")
+        wait_for(lambda: (p / "beta.txt").read_text().startswith("xbeta"), "not typed in beta.txt")
+        go(app, "gamma:50", SHIFT, "Return")  # or not yet.
+        display.wait_window(v, "gamma.txt")
+        sleep(0.5)
+        type_text(v, "y")
+        v.key(CTRL, "s")
+        wait_for(lambda: "\nygamma.txt line 50\n" in (p / "gamma.txt").read_text(), "not typed at line 50")
+        go(app, "alpha", SHIFT, "Return", rest=0.4)  # One of them.
+        says(app, "group=0 tabs=1,2,3 front=1")
+        v.key(CTRL, "p")
+        sleep(0.2)
+        type_text(v, "delta")
+        sleep(0.4)
+        v.key("Escape")
+        display.wait_window(v, "alpha.txt")
+        says(app, "group=0 tabs=1,2,3 front=1")
+        go(app, "delta", "Return")
+        display.wait_window(v, "delta.txt")
+        says(app, "group=0 tabs=none front=4")
+        # A file that another pane shows gets a tab here too.
+        v.key(ALT, SHIFT, "2")
+        sleep(0.4)
+        v.key(CTRL, "2")
+        sleep(0.2)
+        go(app, "omega", "Return", rest=0.5)
+        display.wait_window(v, "omega.txt")
+        v.key(CTRL, "1")
+        sleep(0.3)
+        go(app, "omega", SHIFT, "Return", rest=0.3)
+        wait_for(lambda: re.search(r"^group=0 tabs=(\d),(\d) front=\2$", re.findall(r"^beside (.*)$", app.text(), re.M)[-1]), lambda: app.text()[-1500:])
+
+
+def preview_elsewhere(v, home):
+    """Go to File shows a file where it is open, and the pane there gets its tab back; so does the one it began in."""
+    configure(home)
+    p = home / "proj"
+    p.mkdir()
+    for name in ("alpha.txt", "beta.txt", "gamma.txt", "delta.txt"):
+        (p / name).write_text(f"{name}\n" * 40)
+
+    def look(name):
+        v.key(CTRL, "a")
+        type_text(v, name)
+        sleep(0.45)
+
+    def front(pane, title):
+        v.key(CTRL, str(pane))
+        display.wait_window(v, title)
+
+    with start(v, home, [p, p / "alpha.txt"], "alpha.txt", fresh=True) as app:
+        sleep(0.8)
+        v.click(100, 85)  # In the side bar: a preview, which Escape leaves as it was.
+        display.wait_window(v, "beta.txt")
+        v.key(CTRL, "p")
+        sleep(0.5)
+        v.key("Escape")
+        sleep(0.4)
+        display.wait_window(v, "beta.txt")
+        type_text(v, "x")
+        v.key(CTRL, "s")
+        wait_for(lambda: (p / "beta.txt").read_text().startswith("xbeta"), "beta.txt was closed")
+        v.key(ALT, SHIFT, "2")
+        sleep(0.4)
+        v.key(CTRL, "2")
+        v.key(CTRL, "p")
+        look("gamma")
+        v.key("Return")
+        display.wait_window(v, "gamma.txt")
+        # The first pane shows beta.txt, and alpha.txt behind it.
+        v.key(CTRL, "p")
+        look("alpha")
+        v.key("Escape")
+        app.wait("pane 0 back to beta.txt")
+        display.wait_window(v, "gamma.txt")
+        front(1, "beta.txt")
+        front(2, "gamma.txt")
+        # From one kind of preview to the other, and there.
+        v.key(CTRL, "p")
+        look("alpha")
+        look("delta")
+        look("alpha")
+        v.key("Return")
+        display.wait_window(v, "alpha.txt")
+        front(2, "gamma.txt")
+        front(1, "alpha.txt")
+        # Here too, though it was shown there first.
+        front(2, "gamma.txt")
+        v.key(CTRL, "p")
+        look("beta")
+        v.key(SHIFT, "Return")
+        display.wait_window(v, "beta.txt")
+        wait_for(lambda: re.findall(r"^beside (group=1 .*)$", app.text(), re.M)[-1:] == ["group=1 tabs=2,3 front=3"], lambda: app.text()[-1500:])
+        front(1, "alpha.txt")
+
+
+TESTS = [in_selection, open_beside, preview_elsewhere, beside, gone_files, match_look, scroll_marks, find_shows, one_escape, undo_selection, tab_minimaps, lists, lost_selection, copy_selections, touching, whole_words, unlisted_keys, open_files, close_commands, themes, theme_files, zoom_keys, jump_back, syntax_click, find_field, results_overview, follow_file, sidebar_font, problem_list, markdown_page, added_folders, changes, side_bar_icons, defaults, minimap_bottom, empty_group, panes, unselected_page, presets, tab_bar, tab_drag, tab_slot, quick_quit, dirty_tab, escape_panel, ibus_click, folder_tree, delete_file, about, menu_contrast, messages, sidebar_and_menu, marks, count_follows, bar_buttons, bar_items, steady_bar, search_history, find_leftovers, expressions, counted, many_carets, counted_places, dense_carets, file_drop, scroll_end, word_marks, tree_rows]
 
 
 def run():

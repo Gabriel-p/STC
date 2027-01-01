@@ -134,7 +134,7 @@ with session() as v:
             x, y, width, card_x, card_y = map(int, found[-1])
             assert x > 241 and y > 75 and card_y == y and (card_x == x + width + 4 or card_x < x), found[-1]
             v.key("Escape")
-            v.click(130, 587)
+            v.click(int(re.findall(r"bar item syntax at x=(\d+)", trace.read_text())[-1]), 587)
             sleep(0.4)
             if len(sys.argv) > 1:
                 v.shot(sys.argv[1] + "/menu.png")

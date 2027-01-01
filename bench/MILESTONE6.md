@@ -1135,3 +1135,30 @@ The whole check was run once, on a build before the last change. Of 284 tests 28
 Against 0.9.14, in alternating runs of the final build, switching tabs had a 95th percentile of 12.3 ms against 16.6, and typing 18.5 ms in Python against 19.0 and 18.2 ms in LaTeX against 18.9. The first frame came about 3 ms later.
 
 The build is `5e3d29a9ba99`.
+
+## 0.9.16 Find in selection, the terminal's tabs and the bottom bar
+
+The changes are in the [changelog](../CHANGELOG.md). New tests are `in_selection`, `open_beside`, `preview_elsewhere`, `bookmark_carets`, `count_follows`, `steady_bar`, `search_history`, `bar_buttons`, `bar_items`, `select_keys`, `select_keys_zsh`, `middle_click`, `move_tabs`, `applied` and `shown`.
+
+The whole check was run once, on the final build. Of 299 tests 297 passed, and of 119 with AddressSanitizer 117, with no memory errors and all 4,349 minimap frames right. These four passed when run once more, with no change of STC:
+
+- `shows` looked for the git branch at its old place in the bottom bar. The test was corrected.
+- `button` had no private X server to run in.
+- With AddressSanitizer, `exact_places` and `counted` typed before STC was ready. They now wait until it takes no processor time.
+
+Against 0.9.15, in alternating runs:
+
+| | 0.9.15 | 0.9.16 |
+| --- | ---: | ---: |
+| First frame, median of 30 | 129.5 ms | 129.4 ms |
+| First edit, median of 30 | 143.9 ms | 143.3 ms |
+| Typing in Python, 95th percentile of two runs | 18.4 and 18.2 ms | 18.3 and 18.2 ms |
+| Typing in LaTeX, 95th percentile of two runs | 18.0 and 18.0 ms | 17.9 and 18.1 ms |
+| Switching tabs, median of two runs | 15.2 and 15.1 ms | 15.8 and 16.2 ms |
+| Switching tabs, 95th percentile of two runs | 17.9 and 17.6 ms | 17.6 and 19.5 ms |
+| Processor time of a switch, mean of four runs | 18.8 ms | 13.6 ms |
+| Peak memory with a small Python file | 37 MiB | 37 MiB |
+
+The first comparison, right after the tests, had put the first frame and the first edit more than 3 ms later, which 30 alternating runs did not repeat. A typical switch of tabs shows about 0.7 ms later, within the limit of 1 ms of the check.
+
+The build is `872a3fe7b60e`.

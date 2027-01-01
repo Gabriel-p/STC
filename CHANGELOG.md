@@ -2,6 +2,26 @@
 
 Measurements and checks for each version are in the reports under [bench](bench/MILESTONE6.md).
 
+## 0.9.16-alpha · 1 January 2027
+
+- Find and replace only in the selected text: select it, press Ctrl+F or Ctrl+H, and then Alt+L or the `Selection` button. The text it keeps to has a light background. It may be several pieces.
+- The tabs of the terminals can be moved: drag one to its new place in the bar, or in the column when they are stacked vertically. A tab that is held lights up. The order comes back after a restart.
+- The fields of the find bar and of Find in Files remember the last 20 searches, as in Sublime Text: Up and Down go through them, and the arrow in the field lists them. The same goes for the replacements and for Where. They come back after a restart, and "Clear This List" empties a list.
+- An × at the right closes the find bar and Find in Files, as Escape does.
+- The find bar keeps its size. Before, its field grew and shrank with the number of matches beside it.
+- Shift+Enter in Go to File (Ctrl+P), or Shift+click, opens the file beside the current one.
+- "Apply Hard Wrap" (Alt+Q) breaks the long lines of the selected text at the ruler, once. It is in the menu of a right click and in Edit, and works whether Hard Wrap is on for the file or not.
+- The bar at the bottom is in order: at the left what only informs, and at the right what you can click, in lighter text and lit up under the pointer. The syntax is in the right corner, as in Sublime Text. `Spaces: 4` and `UTF-8` can be clicked now, to change the indentation and to save with another encoding.
+- The bar at the bottom shows `Hard Wrap: 88`, with the column, while it is on for the file. A click on it turns it off.
+- Alt+Shift+F2 puts a caret on every line with a bookmark, as Select All Bookmarks in Sublime Text.
+- Shift with the arrows, Home and End selects text in the terminal from the cursor, and Ctrl+Shift+Left and Right select by word. In the command being typed, what you type or paste replaces the selection, and Backspace or Delete deletes it. Shift+Up goes on into the output above, to copy it with Ctrl+Shift+C. Programs that read the keys themselves, such as vim, still get them. Shift+Home and Shift+End no longer scroll to the top and the bottom.
+- Fixed: a middle click in the terminal pastes the selected text, but the keyboard stayed in the file, so what you typed next replaced the selection there. Now it goes to the terminal, which also scrolls down to the pasted line. Ctrl+Shift+V scrolls down too.
+- Fixed: the find bar went on showing the number of matches of the tab before, such as "1 of 2 matches", after going to another tab or pane. It now counts and marks the matches there, as Sublime Text does.
+- Fixed: the gear and the buttons beside it at the bottom left had to be clicked near their middle. They now fill the bar from top to bottom and reach the edge of the window.
+- Fixed: under Wayland the gear stayed lit after its menu closed.
+- Fixed: with several panes, Go to File showed files that were open in another pane there, and left that pane on them. It gets its tab back now, and so does the pane you came from if you choose such a file.
+- Fixed: after going to a line, symbol or search result, Up and Down went to the column that the caret had before it.
+
 ## 0.9.15-alpha · 31 December 2026
 
 - "Replace" in Find in Files shows what it is about to change: the files, each with a check box, and below them the lines of the chosen one before and after. Take the mark off the files that should stay as they are. Lines that a replacement joins are shown as the one they become. Before, the question showed one match only.

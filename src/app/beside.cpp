@@ -220,4 +220,17 @@ void Window::show_neighbour_beside(int step) {
     message(step > 0 ? "There is no other tab to the right." : "There is no other tab to the left.");
 }
 
+// Shift+Enter in Go to File: the file comes beside those that were shown before
+// the list opened. Its preview may have taken their place meanwhile.
+void Window::open_beside(const fs::path &path, sptr_t line, sptr_t column, const std::vector<Buffer *> &shown) {
+    Group &g = current();
+    const BufferPtr known = text_of(path);
+    if (shown.empty() || holds(shown, known.get())) return open_path(path, line, column);
+    if (known && tab_index(g, known.get()) < 0) add_tab(g, known, g.active + 1);  // It is in another pane, and stays there too.
+    open_path(path, line, column);
+    if (closed || &current() != &g || !tab_of(g) || holds(shown, tab_of(g)->buf.get())) return;
+    for (const Buffer *each : shown)
+        if (const int at = tab_index(g, each); at >= 0) show_beside(g, at);
+}
+
 }  // namespace stc

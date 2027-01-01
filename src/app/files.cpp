@@ -1356,6 +1356,8 @@ void Window::revert(const BufferPtr &b, bool asked) {
         set_gone(b.get(), false);
         b->partial.clear();
         ++b->revision;  // Whatever was found out about the old text.
+        b->scope.clear();
+        b->scope_id = 0;
         b->setup_done = false;
         b->measured = SIZE_MAX;
         b->opened.reset();

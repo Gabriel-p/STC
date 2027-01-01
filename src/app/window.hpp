@@ -41,6 +41,7 @@ namespace stc {
 bool sounds_wrong(const std::string &message);  // messages.cpp
 // Small files, in preferences.cpp. Writing gives back what went wrong, or nothing.
 std::string when_text(int64_t ms_since_1970);  // localhistory.cpp
+void destroy_once_closed(GtkWidget *menu);  // menu.cpp
 bool read_file(const fs::path &path, std::string &out);
 std::string write_file(const fs::path &path, const std::string &text);
 
@@ -135,6 +136,10 @@ struct Buffer {
     FoundIn found;             // What it selected in it last.
     Editor::Spans gold;        // The matches it has filled, as they are selected.
     size_t gold_revision = 0;  // Of the text that these are places in.
+    // What the find bar keeps to (inselection.cpp), in the order of the text and apart.
+    Editor::Spans scope;
+    uint64_t scope_id = 0;     // 0 for the whole text.
+    bool scope_moved = false;  // Its marks are to be drawn again.
     size_t revision = 0;
     // Its words and characters, and the text they are of.
     size_t words = 0, chars = 0, counted = SIZE_MAX;
@@ -439,6 +444,10 @@ struct Window {
     gint64 layout_settle_us = 0;  // Until then panes may be at passing sizes.
     GtkWidget *mode = nullptr, *mode_button = nullptr, *status = nullptr, *indent_label = nullptr, *position = nullptr,
               *encoding = nullptr, *place_rule = nullptr, *counts = nullptr;
+    GtkWidget *said = nullptr, *indent_button = nullptr, *encoding_button = nullptr;
+    GtkWidget *bar_item(const char *name, void (*click)(Window *));
+    void light_up(GtkWidget *item);
+    static void set_clickable(GtkWidget *item, bool on);
     Settings settings;
     Keymap keymap;
     std::vector<Command> commands;
@@ -489,6 +498,7 @@ struct Window {
     void bring_forward(Group &side);
     void toggle_beside(Group &g, int index);
     void show_neighbour_beside(int step);
+    void open_beside(const fs::path &path, sptr_t line, sptr_t column, const std::vector<Buffer *> &shown);
     void set_layout(Layout kind, int count, bool quiet = false);
     void build_layout();
     void apply_ratios();
@@ -679,6 +689,7 @@ struct Window {
     void shift_bookmarks(Buffer *b, const Editor &e, const SCNotification *n);  // After an edit.
     void toggle_bookmark();
     void clear_bookmarks();
+    void select_bookmarks();
     void next_bookmark(bool back);
 
     // Folding (folding.cpp).
@@ -954,7 +965,7 @@ struct Window {
     // Find bar (find.cpp).
     GtkWidget *find_bar = nullptr, *find_entry = nullptr, *replace_entry = nullptr,
               *replace_row = nullptr, *find_count = nullptr, *case_toggle = nullptr,
-              *regex_toggle = nullptr, *word_toggle = nullptr;
+              *regex_toggle = nullptr, *word_toggle = nullptr, *scope_toggle = nullptr;
     sptr_t find_origin = 0;
     guint highlight_timer = 0;
     GtkWidget *body_box = nullptr;
@@ -973,8 +984,45 @@ struct Window {
         int flags = 0;
         sptr_t origin = 0, limit = 0, from = -1, to = -1;
         bool after_empty = false;
+        uint64_t scope = 0;
     } found_match;
+    // Only in the selected text (inselection.cpp).
+    struct Offered {
+        uint64_t serial = 0;
+        size_t revision = 0;
+        Editor::Spans parts;
+    } offered;  // What was selected before the find bar moved the selection.
+    uint64_t scopes = 0;          // Counted for scope_id.
+    bool replacing_here = false;  // The find bar is changing the text.
+    Editor::Spans chosen_text(Group &g) const;
+    void offer_scope();
+    void set_scope(Group &g, Editor::Spans parts);
+    void sync_scope();
+    void toggle_scope();
+    void clear_scopes();
+    void shift_scope(Buffer *b, const SCNotification *n);
+    void redraw_scope(Group &g);
+    void trace_scope(const Buffer &b) const;
     void find_incremental();
+    uint64_t find_tab = 0;  // The buffer that the find bar is about.
+    void find_in_shown();
+    // What was looked for lately, for the fields (searched.cpp).
+    enum class Searched { Find, Replace, Where };
+    struct SearchedField {
+        Searched kind = Searched::Find;
+        int at = -1;           // Which one of the list it shows, or -1 for what was typed.
+        std::string typed;     // That, to come back to.
+        std::string rested;    // What was kept as the typing rested.
+    };
+    std::map<GtkWidget *, SearchedField> searched_fields;
+    bool searched_moves = false;
+    void add_searched(GtkWidget *entry, Searched kind);
+    void set_searched(GtkWidget *entry, const std::string &text);
+    bool searched_key(GtkWidget *entry, const GdkEventKey *event);
+    void keep_searched(GtkWidget *entry, bool rests = false);
+    void rest_searched();
+    guint searched_timer = 0;
+    void searched_menu(GtkWidget *entry, const GdkEvent *event);
     void say_found();
     // The matches of the find bar's text in one buffer, looked for a part at a time.
     struct FindScan {
@@ -982,6 +1030,9 @@ struct Window {
         size_t revision = 0;
         std::string pattern;
         int flags = 0;
+        uint64_t scope = 0;
+        Editor::Spans parts;  // Only in these, if there are any.
+        size_t part = 0;
         sptr_t at = 0, cleared = 0;  // Where the search goes on, and where older marks may begin.
         bool after_empty = false, slow = false;
         bool done = false, partial = false, gave_up = false;
@@ -992,7 +1043,7 @@ struct Window {
     guint find_idle = 0;
     bool find_whole = false;  // Ctrl+D or Alt+F3 began at a caret, so only whole words count.
     void highlight_matches(guint rest = 0);
-    void mark_matches();
+    void mark_matches(bool quick = false);  // `quick`: a shorter first part.
     void scan_matches(Editor &e, int64_t us);
     gboolean scan_more();
     void stop_scan();
@@ -1011,7 +1062,8 @@ struct Window {
     uint64_t marks_version = 1;
     void replace_one();
     void replace_all();
-    size_t replace_matches(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem);
+    size_t replace_matches(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem,
+                           const Editor::Spans *parts = nullptr);
     bool many_places(size_t places);  // Asks before thousands of carets.
     void find_all();
     void find_under();
@@ -1039,6 +1091,10 @@ struct Window {
     bool type_bracket(guint32 typed);
     // Breaking lines at the ruler (hardwrap.cpp).
     void toggle_hard_wrap();
+    void apply_hard_wrap();  // To the selected lines, once.
+    int wrap_column(const Buffer &b) const;  // 0 if its lines cannot be broken.
+    bool can_hard_wrap(const Buffer &b, const Editor &e);  // Else says why not.
+    void show_hard_wrap();   // In the bar at the bottom, while it is on.
     void hard_wrap_typed(Buffer *b, Editor &e, int ch);
     void hard_wrap_pasted(Buffer *b, Editor &e);
     bool erase_pair();
@@ -1060,7 +1116,15 @@ struct Window {
     void show_item_place();
     bool palette_moved = false;  // The list of problems moved the caret.
     void move_palette(int step);
-    void activate_palette();
+    void activate_palette(bool beside = false);
+    // The tab that another pane showed before a preview of Go to File took its place.
+    struct LentPane {
+        Group *group = nullptr;
+        Buffer *shown = nullptr;
+        std::vector<Buffer *> recent;
+    } palette_lent;
+    void give_pane_back();
+    void leave_preview(Group &g);
     void preview_line();
     // Go to File over the project index.
     std::vector<FileExtra> goto_extras;
@@ -1675,6 +1739,8 @@ struct Window {
     void start_shell(Terminal &t);
     void new_terminal(const fs::path &folder);
     void select_terminal(Terminal *t);
+    void terminal_tab_drag(Terminal &t, GtkWidget *name);
+    void drag_terminal(Terminal &t, double x, double y);  // The pointer is there among the tabs.
     void close_terminal(Terminal *t, bool ask_first);
     void close_terminals();
     void last_terminal_closed(bool had_focus);
@@ -1770,6 +1836,7 @@ struct Window {
     SpellTarget spell_target;
     guint spell_timer = 0;
     GtkWidget *spell_label = nullptr;
+    GtkWidget *wrap_label = nullptr;
     void start_spelling();
     std::optional<prose::Kind> prose_kind(const Buffer *b) const;  // Nothing when it is not checked.
     std::vector<std::string> spell_names(const Buffer *b) const;
@@ -1888,6 +1955,10 @@ struct Window {
     void show_editor_menu(View &v, const GdkEvent *event, const std::string &address, const std::optional<MenuWord> &word);
     void open_address(const std::string &address);
     void syntax_menu();
+    void indent_menu();
+    void encoding_menu();
+    void bar_menu(GtkWidget *menu, GtkWidget *item);
+    void unlight_once_closed(GtkWidget *menu, GtkWidget *item);
     void update_menu_checks();
     std::vector<std::pair<GtkWidget *, std::function<bool()>>> menu_checks;  // Check items and their state.
     std::vector<std::pair<GtkWidget *, std::string>> menu_keys;  // Key labels and their commands.

@@ -8,6 +8,17 @@
 #include <utility>
 
 namespace stc {
+// The choice follows after the menu closed, so it is destroyed later. Its window
+// may have gone by then, and the menu with it.
+void destroy_once_closed(GtkWidget *menu) {
+    g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkWidget *m, gpointer) {
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
+            if (!gtk_widget_in_destruction(GTK_WIDGET(data))) gtk_widget_destroy(GTK_WIDGET(data));
+            return G_SOURCE_REMOVE;
+        }, g_object_ref(m), g_object_unref);
+    }), nullptr);
+}
+
 
 namespace {
 struct MenuBuilder {
@@ -72,6 +83,28 @@ struct MenuBuilder {
         }), w);
         w->menu_checks.emplace_back(it, std::move(state));
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+    }
+
+    void encodings(GtkWidget *menu) {
+        item(menu, "UTF-8", "encoding_utf_8");
+        item(menu, "UTF-8 with BOM", "encoding_utf_8_bom");
+        item(menu, "UTF-16 LE", "encoding_utf_16_le");
+        item(menu, "UTF-16 BE", "encoding_utf_16_be");
+        item(menu, "Western (Windows-1252)", "encoding_windows_1252");
+        item(menu, "Western (ISO-8859-1)", "encoding_iso_8859_1");
+        item(menu, "Western (ISO-8859-15)", "encoding_iso_8859_15");
+    }
+
+    void indentation(GtkWidget *menu) {
+        const auto now = [win = w](int message, sptr_t value) {
+            return [win, message, value] { return win->current().shown && win->current().view->edit.send(static_cast<unsigned>(message)) == value; };
+        };
+        check(menu, "Indent Using Spaces", "indent_spaces", now(SCI_GETUSETABS, 0), true);
+        check(menu, "Indent Using Tabs", "indent_tabs", now(SCI_GETUSETABS, 1), true);
+        separator(menu);
+        check(menu, "Tab Width: 2", "tab_width_2", now(SCI_GETTABWIDTH, 2), true);
+        check(menu, "Tab Width: 4", "tab_width_4", now(SCI_GETTABWIDTH, 4), true);
+        check(menu, "Tab Width: 8", "tab_width_8", now(SCI_GETTABWIDTH, 8), true);
     }
 
     void layouts(GtkWidget *menu) {
@@ -144,12 +177,36 @@ struct MenuBuilder {
 };
 }  // namespace
 
+// Under Wayland an item of the bar at the bottom is not told that the pointer
+// left it while its menu was open, and would stay lit.
+void Window::unlight_once_closed(GtkWidget *menu, GtkWidget *item) {
+    g_signal_connect(menu, "deactivate", callback([](GtkMenuShell *, GtkWidget *w) {
+        GtkWidget *top = gtk_widget_get_toplevel(w);
+        GdkWindow *area = gtk_widget_get_window(top);
+        GdkDevice *pointer = gdk_seat_get_pointer(gdk_display_get_default_seat(gtk_widget_get_display(w)));
+        if (!area || !pointer) return;
+        int x = -1, y = -1, left = 0, up = 0;
+        gdk_window_get_device_position(area, pointer, &x, &y, nullptr);
+        if (gtk_widget_translate_coordinates(top, w, x, y, &left, &up) && left >= 0 && up >= 0 &&
+            left < gtk_widget_get_allocated_width(w) && up < gtk_widget_get_allocated_height(w)) return;
+        if (!GTK_IS_BUTTON(w)) return gtk_widget_unset_state_flags(w, GTK_STATE_FLAG_PRELIGHT);
+        GdkEvent *leave = gdk_event_new(GDK_LEAVE_NOTIFY);  // A button also keeps it for itself.
+        leave->crossing.window = GDK_WINDOW(g_object_ref(gtk_button_get_event_window(GTK_BUTTON(w))));
+        leave->crossing.mode = GDK_CROSSING_NORMAL;
+        leave->crossing.detail = GDK_NOTIFY_ANCESTOR;
+        gdk_event_set_device(leave, pointer);
+        gtk_widget_event(w, leave);
+        gdk_event_free(leave);
+    }), item);
+}
+
 // Made in the idle time after the first frame, one submenu per pass, or all at
 // once when the menu is opened before that.
 void Window::build_menu() {
     main_menu = gtk_menu_new();
     gtk_widget_set_name(main_menu, "main-menu");
     gtk_menu_attach_to_widget(GTK_MENU(main_menu), gear, nullptr);
+    unlight_once_closed(main_menu, gear);
     MenuBuilder bar{this};
     bar.item(main_menu, "Command Palette…", "command_palette");
     bar.separator(main_menu);
@@ -172,14 +229,7 @@ void Window::build_menu() {
         m.separator(file);
         m.item(file, "Save", "save");
         m.item(file, "Save As…", "save_as");
-        GtkWidget *encoding = m.submenu(file, "Save with Encoding");
-        m.item(encoding, "UTF-8", "encoding_utf_8");
-        m.item(encoding, "UTF-8 with BOM", "encoding_utf_8_bom");
-        m.item(encoding, "UTF-16 LE", "encoding_utf_16_le");
-        m.item(encoding, "UTF-16 BE", "encoding_utf_16_be");
-        m.item(encoding, "Western (Windows-1252)", "encoding_windows_1252");
-        m.item(encoding, "Western (ISO-8859-1)", "encoding_iso_8859_1");
-        m.item(encoding, "Western (ISO-8859-15)", "encoding_iso_8859_15");
+        m.encodings(m.submenu(file, "Save with Encoding"));
         m.item(file, "Save All", "save_all");
         m.item(file, "Revert to Disk Version", "revert");
         m.item(file, "Compare with Disk Version", "compare_with_disk");
@@ -220,6 +270,7 @@ void Window::build_menu() {
         m.item(edit, "Complete", "complete");
         m.separator(edit);
         m.check(edit, "Hard Wrap", "toggle_hard_wrap", [w = m.w] { const Buffer *b = w->current().shown; return b && b->hard_wrap; });
+        m.item(edit, "Apply Hard Wrap to Selection", "apply_hard_wrap");
 
     });
     top("Selection", [](MenuBuilder &m, GtkWidget *selection) {
@@ -246,6 +297,7 @@ void Window::build_menu() {
         m.item(find, "Find Selected Text", "find_under");
         m.item(find, "Select All Matches", "find_all");
         m.item(find, "Replace All", "replace_all");
+        m.item(find, "Only in Selection", "find_in_selection");
         m.separator(find);
         m.item(find, "Find in Files…", "find_in_files");
         m.item(find, "Next Result", "next_result");
@@ -272,12 +324,7 @@ void Window::build_menu() {
         m.item(folding, "Fold All", "fold_all");
         m.item(folding, "Unfold All", "unfold_all");
         m.syntaxes(m.submenu(view, "Syntax"));
-        GtkWidget *indentation = m.submenu(view, "Indentation");
-        m.item(indentation, "Indent Using Spaces", "indent_spaces");
-        m.item(indentation, "Indent Using Tabs", "indent_tabs");
-        m.item(indentation, "Tab Width: 2", "tab_width_2");
-        m.item(indentation, "Tab Width: 4", "tab_width_4");
-        m.item(indentation, "Tab Width: 8", "tab_width_8");
+        m.indentation(m.submenu(view, "Indentation"));
         GtkWidget *endings = m.submenu(view, "Line Endings");
         const auto ends = [win = m.w](int eol) { return [win, eol] { const Buffer *b = win->current().shown; return b && b->eol == eol; }; };
         m.check(endings, "Unix (LF)", "line_endings_lf", ends(SC_EOL_LF), true);
@@ -298,6 +345,7 @@ void Window::build_menu() {
         m.item(bookmarks, "Toggle Bookmark", "toggle_bookmark");
         m.item(bookmarks, "Next Bookmark", "next_bookmark");
         m.item(bookmarks, "Previous Bookmark", "previous_bookmark");
+        m.item(bookmarks, "Carets at All Bookmarks", "select_bookmarks");
         m.item(bookmarks, "Clear Bookmarks", "clear_bookmarks");
         m.separator(go);
         m.item(go, "Next Tab", "next_tab");
@@ -616,7 +664,8 @@ void Window::editor_menu(View &v, GdkEventButton *event) {
 
 // Tables, and text that could be one, have the commands for tables there.
 void Window::show_editor_menu(View &v, const GdkEvent *event, const std::string &address, const std::optional<MenuWord> &word) {
-    static GtkWidget *menu = nullptr, *tables = nullptr;
+    const Editor &e = v.edit;
+    static GtkWidget *menu = nullptr, *tables = nullptr, *wrap = nullptr;
     if (!menu) {
         MenuBuilder m{this};
         menu = gtk_menu_new();
@@ -628,6 +677,7 @@ void Window::show_editor_menu(View &v, const GdkEvent *event, const std::string 
         m.item(menu, "Paste", "paste", "Ctrl+V");
         m.separator(menu);
         m.item(menu, "Select All", "select_all", "Ctrl+A");
+        wrap = m.item(menu, "Apply Hard Wrap", "apply_hard_wrap");
         m.separator(menu);
         m.item(menu, "Show or Hide the Old Text", "toggle_inline_diff");
         m.item(menu, "Revert Change", "revert_hunk");
@@ -664,6 +714,7 @@ void Window::show_editor_menu(View &v, const GdkEvent *event, const std::string 
     const bool table = v.buf && !v.buf->results && v.buf->lang == Language::Csv &&
                        (!v.buf->table_guessed || language_for(v.buf->path) == Language::Csv);
     gtk_widget_set_visible(tables, table);
+    gtk_widget_set_visible(wrap, v.buf && !e.send(SCI_GETSELECTIONEMPTY) && !e.send(SCI_GETREADONLY) && wrap_column(*v.buf) > 0);
     gtk_widget_set_visible(GTK_WIDGET(g_object_get_data(G_OBJECT(tables), "item")), table);
     refresh_menu_keys();
     if (trace) std::fprintf(stderr, "menu top=%d%s%s\neditor menu%s\n", top.count, address.empty() ? "" : " ", address.c_str(), table ? " csv" : "");
@@ -678,12 +729,47 @@ void Window::syntax_menu() {
         MenuBuilder m{this};
         menu = gtk_menu_new();
         m.syntaxes(menu);
-        gtk_widget_show_all(menu);
-        gtk_menu_attach_to_widget(GTK_MENU(menu), mode_button, nullptr);
+        bar_menu(menu, mode_button);
     }
     update_menu_checks();
     if (trace) std::fprintf(stderr, "syntax menu\n");
-    gtk_menu_popup_at_widget(GTK_MENU(menu), mode_button, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, nullptr);
+    gtk_menu_popup_at_widget(GTK_MENU(menu), mode_button, GDK_GRAVITY_NORTH_EAST, GDK_GRAVITY_SOUTH_EAST, nullptr);
+}
+
+void Window::bar_menu(GtkWidget *menu, GtkWidget *item) {
+    gtk_widget_show_all(menu);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), item, nullptr);
+    unlight_once_closed(menu, item);
+}
+
+void Window::indent_menu() {
+    static GtkWidget *menu = nullptr;
+    if (!menu) {
+        MenuBuilder m{this};
+        menu = gtk_menu_new();
+        m.indentation(menu);
+        bar_menu(menu, indent_button);
+    }
+    update_menu_checks();
+    if (trace) std::fprintf(stderr, "indentation menu\n");
+    gtk_menu_popup_at_widget(GTK_MENU(menu), indent_button, GDK_GRAVITY_NORTH_EAST, GDK_GRAVITY_SOUTH_EAST, nullptr);
+}
+
+// Choosing one writes the file, so the first line says so.
+void Window::encoding_menu() {
+    static GtkWidget *menu = nullptr;
+    if (!menu) {
+        MenuBuilder m{this};
+        menu = gtk_menu_new();
+        auto *title = gtk_menu_item_new_with_label("Save with Encoding");
+        gtk_widget_set_sensitive(title, false);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), title);
+        m.separator(menu);
+        m.encodings(menu);
+        bar_menu(menu, encoding_button);
+    }
+    if (trace) std::fprintf(stderr, "encoding menu\n");
+    gtk_menu_popup_at_widget(GTK_MENU(menu), encoding_button, GDK_GRAVITY_NORTH_EAST, GDK_GRAVITY_SOUTH_EAST, nullptr);
 }
 
 // Right-click in a REPL's text.

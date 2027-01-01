@@ -519,7 +519,32 @@ def bookmarks(v, home):
         said(app, "none")
 
 
-TESTS = [folding, fold_kinds, bookmarks, selections, at_many_places, pasting, copied_parts, indented_at_many_places, indented_on_blank_lines, symbols]
+def bookmark_carets(v, home):
+    """A caret on each bookmarked line, and the column after going to a line."""
+    configure(home)
+    f = home / "a.py"
+    f.write_text("".join(f"    line {i}\n" for i in range(1, 101)))
+    with start(v, home, [f], "a.py", fresh=True) as app:
+        sleep(0.4)
+        v.key(ALT, SHIFT, "F2")
+        app.wait("message This file has no bookmarks.")
+        for line in (3, 50, 90):
+            goto(v, line)
+            v.key(CTRL, "F2")
+        v.key(ALT, SHIFT, "F2")
+        app.wait("carets at 3 bookmarks")
+        type_text(v, "x")
+        v.key("Escape")
+        # Down goes on from the start of that line, and not from the column the caret had before.
+        goto(v, 20)
+        v.key("Down")
+        type_text(v, "y")
+        v.key(CTRL, "s")
+        want = "".join("y" * (i == 21) + "    " + "x" * (i in (3, 50, 90)) + f"line {i}\n" for i in range(1, 101))
+        wait_for(lambda: f.read_text() == want, lambda: f.read_text())
+
+
+TESTS = [folding, fold_kinds, bookmarks, bookmark_carets, selections, at_many_places, pasting, copied_parts, indented_at_many_places, indented_on_blank_lines, symbols]
 
 
 def run():

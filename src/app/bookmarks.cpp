@@ -243,4 +243,38 @@ void Window::next_bookmark(bool back) {
     if (trace) std::fprintf(stderr, "bookmark at %ld\n", long(line + 1));
 }
 
+// Sublime Text's Select All Bookmarks. The view goes to the nearest one, unless
+// one is in it already.
+void Window::select_bookmarks() {
+    Group &g = current();
+    Buffer *b = g.shown;
+    if (!b || !b->ready) return;
+    if (!b->bookmarked) return message("This file has no bookmarks.");
+    const Editor &e = g.view->edit;
+    const uint64_t serial = b->serial;
+    const size_t revision = b->revision;
+    if (!many_places(marked_lines(e).size())) return;
+    // The file may have been loaded again, or closed, while STC asked.
+    if (&current() != &g || g.shown != b || b->serial != serial || b->revision != revision) return;
+    const auto lines = marked_lines(e);
+    if (lines.empty()) return;
+    const sptr_t here = e.line_of(e.send(SCI_GETCURRENTPOS));
+    size_t nearest = 0;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const sptr_t at = e.send(SCI_GETLINEINDENTPOSITION, lines[i]);
+        e.send(SCI_ENSUREVISIBLE, lines[i]);
+        e.send(i ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(at), at);
+        if (std::abs(lines[i] - here) < std::abs(lines[nearest] - here)) nearest = i;
+    }
+    e.send(SCI_SETMAINSELECTION, nearest);
+    const sptr_t top = e.send(SCI_GETFIRSTVISIBLELINE), last = top + e.send(SCI_LINESONSCREEN);
+    const bool in_view = std::any_of(lines.begin(), lines.end(), [&](sptr_t line) {
+        const sptr_t row = e.send(SCI_VISIBLEFROMDOCLINE, line);
+        return row >= top && row < last;
+    });
+    if (!in_view) e.send(SCI_VERTICALCENTRECARET);
+    e.send(SCI_CHOOSECARETX);
+    if (trace) std::fprintf(stderr, "carets at %zu bookmarks\n", lines.size());
+}
+
 }  // namespace stc

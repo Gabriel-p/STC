@@ -252,6 +252,7 @@ void Window::register_commands() {
     add_command("toggle_bookmark", "Bookmarks: Toggle Bookmark", [this] { toggle_bookmark(); });
     add_command("next_bookmark", "Bookmarks: Next Bookmark", [this] { next_bookmark(false); });
     add_command("previous_bookmark", "Bookmarks: Previous Bookmark", [this] { next_bookmark(true); });
+    add_command("select_bookmarks", "Bookmarks: Carets at All Bookmarks", [this] { select_bookmarks(); });
     add_command("clear_bookmarks", "Bookmarks: Clear Bookmarks", [this] { clear_bookmarks(); });
 
     // Editing.
@@ -359,6 +360,7 @@ void Window::register_commands() {
         if (editable()) editor().trim_trailing_whitespace();
     });
     add_command("toggle_hard_wrap", "Edit: Toggle Hard Wrap", [this] { toggle_hard_wrap(); });
+    add_command("apply_hard_wrap", "Edit: Apply Hard Wrap to Selection", [this] { apply_hard_wrap(); }, true);
 
     // Find and navigation.
     add_command("find", "Find: Find…", [this] { show_find(false); });
@@ -367,6 +369,7 @@ void Window::register_commands() {
     add_command("find_previous", "Find: Previous", [this] { find_step(false); });
     add_command("find_under", "Find: Find Selected Text", [this] { find_under(); });
     add_command("find_all", "Find: Select All Matches", [this] { find_all(); });
+    add_command("find_in_selection", "Find: Only in Selection", [this] { toggle_scope(); });
     add_command("replace_all", "Find: Replace All", [this] { replace_all(); });
     add_command("goto_line", "Go to Line…", [this] { show_palette(PaletteMode::Line); });
     add_command("goto_anything", "Go to File…", [this] { show_palette(PaletteMode::Goto); });

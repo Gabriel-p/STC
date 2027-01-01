@@ -120,7 +120,7 @@ void Window::build_palette() {
         if (index < 0 || index >= static_cast<int>(w->palette_markup.size())) return true;
         w->palette_selected = index;
         gtk_widget_queue_draw(w->palette_list);
-        w->activate_palette();
+        w->activate_palette(ev->state & GDK_SHIFT_MASK);
         return true;
     }), this);
     g_signal_connect(palette_events, "scroll-event", callback([](GtkWidget *, GdkEventScroll *ev, Window *w) -> gboolean {
@@ -156,6 +156,10 @@ void Window::build_palette() {
     g_signal_connect(palette_entry, "activate", callback([](GtkEntry *, Window *w) { w->activate_palette(); }), this);
     g_signal_connect(palette_entry, "key-press-event", callback([](GtkWidget *, GdkEventKey *ev, Window *w) -> gboolean {
         switch (ev->keyval) {
+        case GDK_KEY_Return: case GDK_KEY_KP_Enter:
+            if ((ev->state & gtk_accelerator_get_default_mod_mask()) != GDK_SHIFT_MASK) return false;
+            w->activate_palette(true);
+            return true;
         case GDK_KEY_Up: case GDK_KEY_KP_Up: w->move_palette(-1); return true;
         case GDK_KEY_Down: case GDK_KEY_KP_Down: w->move_palette(1); return true;
         // With Shift or Ctrl they are about the text that was typed.
@@ -344,6 +348,31 @@ void Window::show_palette(PaletteMode mode, const std::string &initial) {
                      mode == PaletteMode::Goto ? goto_extras.size() : palette_items.size());
 }
 
+// The pane where Go to File opened shows what it had before the first preview.
+void Window::leave_preview(Group &g) {
+    // In this order, as a tab beside it would take the place of a closed one.
+    for (size_t i = 0; i < g.tabs.size(); ++i)
+        if (g.tabs[i].buf.get() == palette_origin && g.active != static_cast<int>(i)) show(g, static_cast<int>(i));
+    if (Buffer *b = std::exchange(palette_preview, nullptr); b && b != palette_origin) close_preview(g, b);
+}
+
+// So does another pane, where the file of a preview was open already.
+void Window::give_pane_back() {
+    const LentPane lent = std::exchange(palette_lent, {});
+    const auto all = every_group();
+    if (!lent.group || std::find(all.begin(), all.end(), lent.group) == all.end()) return;
+    Group &g = *lent.group;
+    const auto here = [&](const Buffer *b) {
+        return std::find_if(g.tabs.begin(), g.tabs.end(), [&](const Tab &t) { return t.buf.get() == b; });
+    };
+    const auto tab = here(lent.shown);
+    if (tab == g.tabs.end()) return;
+    if (const int index = static_cast<int>(tab - g.tabs.begin()); index != g.active) show(g, index);
+    g.recent = lent.recent;
+    std::erase_if(g.recent, [&](const Buffer *b) { return here(b) == g.tabs.end(); });
+    if (trace) std::fprintf(stderr, "pane %d back to %s\n", g.index, lent.shown->name().c_str());
+}
+
 void Window::hide_palette(bool accept) {
     if (!palette || !gtk_widget_get_visible(palette) || palette_hiding) return;
     palette_hiding = true;
@@ -360,17 +389,16 @@ void Window::hide_palette(bool accept) {
     const bool moved_caret = palette_mode == PaletteMode::Line
         || (palette_mode == PaletteMode::Goto && goto_kind != GotoKind::Files);
     const bool showed = palette_mode == PaletteMode::Items && std::exchange(palette_moved, false);
+    give_pane_back();
     if (!accept && palette_mode == PaletteMode::Goto && goto_kind == GotoKind::Files) {
-        // Escape: drop the preview and return to the file that was active.
-        // In this order, as a tab beside it would take the place of a closed one.
-        for (size_t i = 0; i < g.tabs.size(); ++i)
-            if (g.tabs[i].buf.get() == palette_origin && g.active != static_cast<int>(i)) show(g, static_cast<int>(i));
-        if (palette_preview) close_preview(g, palette_preview);
+        leave_preview(g);  // Escape.
     } else if (!accept && (moved_caret || showed) && g.shown && g.shown == palette_origin) {
         g.view->edit.select(palette_saved.caret, palette_saved.anchor);
         g.view->edit.send(SCI_SETFIRSTVISIBLELINE, palette_saved.line);
         g.view->edit.send(SCI_SETXOFFSET, palette_saved.x);
     }
+    // Up and Down start from the column that was asked for, not from an earlier one.
+    if (accept && moved_caret && g.shown) g.view->edit.send(SCI_CHOOSECARETX);
     if (!accept && !std::exchange(theme_tried, "").empty() && apply_theme()) restyle();
     palette_preview = nullptr;
     settle_beside(g);
@@ -718,7 +746,8 @@ void Window::preview_line() {
     g.view->edit.send(SCI_VERTICALCENTRECARET);
 }
 
-void Window::activate_palette() {
+// With `beside`, a file opens next to the one that was shown.
+void Window::activate_palette(bool beside) {
     if (palette_mode == PaletteMode::Line || (palette_mode == PaletteMode::Goto && goto_kind == GotoKind::Line)) {
         preview_line();
         hide_palette(true);
@@ -737,8 +766,20 @@ void Window::activate_palette() {
         const fs::path path = goto_target(static_cast<size_t>(index));
         long line = 0, column = 0;
         split_location(gtk_entry_get_text(GTK_ENTRY(palette_entry)), line, column);
+        Group &g = palette_group && palette_group->index < columns ? *palette_group : current();
+        const BufferPtr known = text_of(path);
+        const bool elsewhere = known && std::none_of(g.tabs.begin(), g.tabs.end(), [&](const Tab &t) { return t.buf == known; });
+        if (elsewhere) leave_preview(g);  // Of another file, if this one had none yet.
+        if (!beside || project_file::named(path)) {
+            hide_palette(true);
+            return open_path(path, line, column);
+        }
+        std::vector<Buffer *> shown = g.beside;
+        if (shown.empty() && palette_origin) shown.push_back(palette_origin);
+        if (shown.size() >= static_cast<size_t>(kMaxGroups) && std::find(shown.begin(), shown.end(), known.get()) == shown.end())
+            return message("STC shows at most " + std::to_string(kMaxGroups) + " tabs side by side.");
         hide_palette(true);
-        open_path(path, line, column);
+        open_beside(path, line, column, shown);
         return;
     }
     if (index < 0 || index >= static_cast<int>(palette_shown.size())) return;

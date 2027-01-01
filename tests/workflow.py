@@ -78,6 +78,19 @@ class App:
             timeout,
         )
 
+    def settle(self, timeout=10):
+        """Waits until it has done what the keys asked for: it takes no processor time for a while."""
+        def used():
+            return sum(map(int, Path(f"/proc/{self.process.pid}/stat").read_text().rsplit(")", 1)[1].split()[11:13]))
+
+        sleep(0.05)
+        end, before = clock() + timeout, used()
+        while clock() < end:
+            sleep(0.1)
+            if (now := used()) == before:
+                return
+            before = now
+
     def save(self, chords=((CTRL, "s"),), timeout=20):
         count = self.saves()
         for chord in chords:

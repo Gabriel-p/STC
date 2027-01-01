@@ -16,6 +16,7 @@ constexpr sptr_t highlight_limit = 64 * 1024 * 1024;
 constexpr size_t kMostMarked = 1000000;  // Matches outlined and counted.
 constexpr size_t kLongestField = 10000;  // Bytes that Ctrl+D puts in the field.
 constexpr guint kTypedMs = 40, kEditedMs = 400;  // Rest before the matches are marked.
+constexpr int kCountChars = 21;  // "1234 of 12345 matches".
 constexpr int64_t kFirstUs = 30000, kSliceUs = 6000, kHardUs = 100000, kRepaintUs = 100000;
 // Beside Scintilla's: a word on one side only of each end, as Editor::parted says.
 constexpr int kParted = 1 << 30;
@@ -53,21 +54,32 @@ void Window::build_find_bar() {
     case_toggle = toggle(row, "Aa", "Match case");
     regex_toggle = toggle(row, ".*", "Regular expression (PCRE)");
     word_toggle = toggle(row, "\\b", "Whole words");
+    scope_toggle = toggle(row, "Selection", "Only in the selected text  ·  Alt+L");
+    gtk_widget_set_can_focus(scope_toggle, false);  // Shift+Tab goes to the others as before.
     find_entry = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(find_entry), "Find");
+    gtk_entry_set_width_chars(GTK_ENTRY(find_entry), 8);  // At least, in a narrow window.
+    add_searched(find_entry, Searched::Find);
     gtk_box_pack_start(GTK_BOX(row), find_entry, true, true, 0);
     find_count = gtk_label_new("");
     gtk_widget_set_name(find_count, "findcount");
+    // Always the same room, so that nothing beside it moves with the text.
+    gtk_label_set_width_chars(GTK_LABEL(find_count), kCountChars);
+    gtk_label_set_max_width_chars(GTK_LABEL(find_count), kCountChars);
+    gtk_label_set_ellipsize(GTK_LABEL(find_count), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign(GTK_LABEL(find_count), 0);
     gtk_box_pack_start(GTK_BOX(row), find_count, false, false, 0);
     button(row, "Previous", "Find previous  ·  Shift+Enter",
            callback([](Window *w) { w->find_step(false); }), this);
     button(row, "Next", "Find next  ·  Enter", callback([](Window *w) { w->find_step(true); }), this);
     button(row, "All", "Select all matches  ·  Alt+Enter", callback([](Window *w) { w->find_all(); }), this);
+    gtk_widget_set_name(button(row, "×", "Close  ·  Escape", callback([](Window *w) { w->hide_find(); }), this), "bar-close");
 
     replace_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
     gtk_box_pack_start(GTK_BOX(find_bar), replace_row, false, false, 0);
     replace_entry = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(replace_entry), "Replace");
+    add_searched(replace_entry, Searched::Replace);
     gtk_box_pack_start(GTK_BOX(replace_row), replace_entry, true, true, 0);
     button(replace_row, "Replace", "Replace and find next  ·  Enter",
            callback([](Window *w) { w->replace_one(); }), this);
@@ -77,6 +89,7 @@ void Window::build_find_bar() {
     auto refind = callback([](GtkWidget *, Window *w) { w->find_incremental(); });
     g_signal_connect(find_entry, "changed", refind, this);
     for (auto *t : {case_toggle, regex_toggle, word_toggle}) g_signal_connect(t, "toggled", refind, this);
+    g_signal_connect(scope_toggle, "toggled", callback([](GtkWidget *, Window *w) { w->toggle_scope(); }), this);
     auto keys = callback([](GtkWidget *entry, GdkEventKey *ev, Window *w) -> gboolean {
         const auto mods = ev->state & gtk_accelerator_get_default_mod_mask();
         if ((ev->keyval == GDK_KEY_Tab || ev->keyval == GDK_KEY_ISO_Left_Tab)
@@ -85,6 +98,11 @@ void Window::build_find_bar() {
             gtk_widget_grab_focus(entry == w->find_entry ? w->replace_entry : w->find_entry);
             return true;
         }
+        if (mods == GDK_MOD1_MASK && gdk_keyval_to_lower(ev->keyval) == GDK_KEY_l) {
+            w->toggle_scope();
+            return true;
+        }
+        if (w->searched_key(entry, ev)) return true;
         if (ev->keyval != GDK_KEY_Return && ev->keyval != GDK_KEY_KP_Enter) return false;
         if (mods == (GDK_CONTROL_MASK | GDK_MOD1_MASK)) w->replace_all();
         else if (mods == GDK_MOD1_MASK) w->find_all();
@@ -96,6 +114,7 @@ void Window::build_find_bar() {
     // Typing searches from where the caret is as the field gets the focus.
     g_signal_connect(find_entry, "focus-in-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
         w->find_origin = w->current().view->edit.send(SCI_GETSELECTIONSTART);
+        w->offer_scope();
         return false;
     }), this);
     g_signal_connect(replace_entry, "key-press-event", keys, this);
@@ -110,6 +129,9 @@ void Window::show_find(bool replace) {
     find_whole = false;
     Group &g = current();
     const std::string selection = g.view->edit.selected();
+    offer_scope();
+    if (g.shown && g.shown->scope_id && selection.find_first_of("\r\n") != std::string::npos)
+        if (Editor::Spans parts = chosen_text(g); !parts.empty()) set_scope(g, std::move(parts));  // Other lines than before.
     if (!selection.empty() && selection.find_first_of("\r\n") == std::string::npos) {
         if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(regex_toggle))) {
             char *escaped = g_regex_escape_string(selection.c_str(), -1);
@@ -121,6 +143,7 @@ void Window::show_find(bool replace) {
     }
     gtk_widget_set_no_show_all(find_bar, false);
     gtk_widget_show_all(find_bar);
+    find_tab = g.shown ? g.shown->serial : 0;
     gtk_widget_set_visible(replace_row, replace);
     gtk_widget_grab_focus(find_entry);
     mark_words(g);
@@ -129,8 +152,10 @@ void Window::show_find(bool replace) {
 
 void Window::hide_find() {
     if (!find_bar) return;
+    if (gtk_widget_get_visible(find_bar)) keep_searched(find_entry);
     gtk_widget_hide(find_bar);
     find_whole = false;
+    clear_scopes();
     stop_scan();
     find_scan = {};
     for (auto &b : buffers)  // Also in tabs left while searching.
@@ -362,27 +387,63 @@ sptr_t search(Editor &e, const std::string &pattern, int flags, sptr_t from, spt
     return e.send(SCI_SEARCHINTARGET, pattern.size(), pattern.c_str());
 }
 
+// The first match from `from` to `to` that lies in this part of the text, or in
+// all of it without one. Letters around the part count, as for ^ and \b. If the
+// match goes on after its end, it is looked for as if the text ended there.
+sptr_t search_part(Editor &e, const std::string &pattern, int flags, const Editor::Span *part, sptr_t from, sptr_t to, int64_t us,
+                   Finder::Empty empty) {
+    const sptr_t found = search(e, pattern, flags, from, to, us, empty);
+    if (!part || found < 0 || !(flags & SCFIND_REGEXP)) return found;
+    sptr_t at = found, end = e.send(SCI_GETTARGETEND);
+    if (end > part->second) {
+        Compiled &c = compiled(pattern, flags);
+        const auto result = c.matcher.first(whole_text(e).substr(0, static_cast<size_t>(part->second)), static_cast<size_t>(at), {us},
+                                            at == from ? empty : Finder::Empty::Allowed, static_cast<size_t>(to));
+        if (result != Finder::Result::Found) return result == Finder::Result::None ? kNone : kTooHard;
+        at = static_cast<sptr_t>(c.matcher.from()), end = static_cast<sptr_t>(c.matcher.to());
+        e.send(SCI_SETTARGETRANGE, at, end);
+    }
+    // Whole lines were selected up to the start of the next one, which is not in it.
+    if (at == end && at == part->second && at > part->first)
+        if (const sptr_t before = e.send(SCI_GETCHARAT, at - 1); before == '\n' || before == '\r') return kNone;
+    return at;
+}
+
 // Goes through the matches one after the other. What is counted, visited,
 // selected and replaced must be the same ones: after an empty match comes the
 // one that starts there and is not empty, if there is any.
 class Matches {
 public:
-    Matches(Editor &editor, const std::string &text, int search_flags) : e(editor), pattern(text), flags(search_flags) {}
+    Matches(Editor &editor, const std::string &text, int search_flags, const Editor::Spans *only = nullptr)
+        : e(editor), pattern(text), flags(search_flags), parts(only && !only->empty() ? only : nullptr), pos(parts ? parts->front().first : 0) {}
     // False at the end, or when the search gave up: see why.
-    bool next(int64_t us = kAsked) {
-        from = pos <= e.send(SCI_GETLENGTH) ? search(e, pattern, flags, pos, e.send(SCI_GETLENGTH), us, empty) : kNone;
-        if (from < 0) return false;
+    // Those that start at `until` or before.
+    bool next(int64_t us = kAsked, sptr_t until = PTRDIFF_MAX) {
+        for (;;) {
+            const Editor::Span *in = parts ? &(*parts)[part] : nullptr;
+            const sptr_t end = std::min(until, in ? in->second : e.send(SCI_GETLENGTH));
+            origin = pos, refused = empty == Finder::Empty::NotAtStart;
+            from = pos <= end ? search_part(e, pattern, flags, in, pos, end, us, empty) : kNone;
+            if (from >= 0) break;
+            if (from != kNone || !in || part + 1 == parts->size()) return false;
+            pos = (*parts)[++part].first;
+            empty = Finder::Empty::Allowed;
+        }
         to = e.send(SCI_GETTARGETEND);
         pos = std::max(pos, to);
         empty = from == to ? Finder::Empty::NotAtStart : Finder::Empty::Allowed;
         return true;
     }
     sptr_t from = 0, to = 0;
+    sptr_t origin = 0;     // Where the search for it began,
+    bool refused = false;  // and whether an empty one there was refused.
 
 private:
     Editor &e;
     const std::string &pattern;
     const int flags;
+    const Editor::Spans *const parts;
+    size_t part = 0;
     sptr_t pos = 0;
     Finder::Empty empty = Finder::Empty::Allowed;
 };
@@ -398,6 +459,10 @@ void show_match(Editor &e, sptr_t from, sptr_t to) {
 }
 
 const std::string kUnable = "Unable to find ";
+
+const Editor::Spans *parts_of(const Buffer *b) { return b->scope_id ? &b->scope : nullptr; }
+
+const char *where_of(const Buffer *b) { return b->scope_id ? " in the selection" : ""; }
 }  // namespace
 
 bool Window::find_step(bool forward, bool from_selection_start, After after) {
@@ -408,7 +473,9 @@ bool Window::find_step(bool forward, bool from_selection_start, After after) {
         if (pattern.empty()) show_find(false);
         return false;
     }
+    if (!from_selection_start) keep_searched(find_entry);  // Not while it is typed.
     Editor &e = g.view->edit;
+    redraw_scope(g);
     const int flags = search_flags();
     const sptr_t length = e.send(SCI_GETLENGTH);
     const sptr_t start = e.send(SCI_GETSELECTIONSTART), end = e.send(SCI_GETSELECTIONEND);
@@ -416,7 +483,41 @@ bool Window::find_step(bool forward, bool from_selection_start, After after) {
     const int64_t us = from_selection_start ? kTyping : kAsked;
     sptr_t found, origin = 0, limit = 0;
     bool after_empty = false;
+    const Editor::Spans *const parts = parts_of(g.shown);
+    // The same in the parts that are selected, one after the other.
+    auto look_in = [&](sptr_t from, sptr_t to, bool refuse) -> sptr_t {
+        const bool ahead = from <= to;
+        for (size_t i = 0; i < parts->size(); ++i) {
+            const Editor::Span &part = (*parts)[ahead ? i : parts->size() - 1 - i];
+            const sptr_t low = std::max(part.first, std::min(from, to)), high = std::min(part.second, std::max(from, to));
+            if (low > high) continue;
+            after_empty = refuse && low == from;
+            origin = ahead ? low : high, limit = ahead ? high : low;
+            sptr_t at = kNone;
+            if (ahead) {
+                at = search_part(e, pattern, flags, &part, low, high, us, after_empty ? Finder::Empty::NotAtStart : Finder::Empty::Allowed);
+            } else if (!regex) {
+                at = search(e, pattern, flags, high, low, us);
+            } else {  // The last one that Replace All would come to.
+                const Editor::Spans only{part};
+                const gint64 deadline = g_get_monotonic_time() + us;
+                sptr_t end = 0;
+                Matches matches(e, pattern, flags, &only);
+                while (matches.next(std::max<int64_t>(1, deadline - g_get_monotonic_time()), high) && matches.to <= high) {
+                    if (g_get_monotonic_time() > deadline) return kTooHard;
+                    if (matches.from < low) continue;
+                    at = matches.from, end = matches.to;
+                    origin = matches.origin, limit = part.second, after_empty = matches.refused;
+                }
+                if (matches.from < kNone) return matches.from;
+                if (at >= 0) e.send(SCI_SETTARGETRANGE, at, end);
+            }
+            if (at != kNone) return at;
+        }
+        return kNone;
+    };
     auto look = [&](sptr_t from, sptr_t to, bool refuse = false) {
+        if (parts) return look_in(from, to, refuse);
         origin = from, limit = to, after_empty = refuse;
         return search(e, pattern, flags, from, to, us, refuse ? Finder::Empty::NotAtStart : Finder::Empty::Allowed);
     };
@@ -441,14 +542,14 @@ bool Window::find_step(bool forward, bool from_selection_start, After after) {
         const FoundIn &last = g.shown->found;
         if (found == kNone && end > start && last.from == start && last.to == end && last.revision == g.shown->revision && e.send(SCI_GETSELECTIONS) == 1)
             e.send(SCI_SETEMPTYSELECTION, static_cast<uptr_t>(start));
-        if (found == kNone) brief_message(kUnable + pattern);
+        if (found == kNone) brief_message(kUnable + pattern + where_of(g.shown));
         else say_found();
         gtk_label_set_text(GTK_LABEL(find_count), why_not(found));
         if (trace) std::fprintf(stderr, "find none: %s\n", why_not(found));
         return false;
     }
     const sptr_t match_end = e.send(SCI_GETTARGETEND);
-    found_match = {g.shown->serial, g.shown->revision, pattern, flags, origin, limit, found, match_end, after_empty};
+    found_match = {g.shown->serial, g.shown->revision, pattern, flags, origin, limit, found, match_end, after_empty, g.shown->scope_id};
     g.shown->found = {found, match_end, g.shown->revision};
     e.send(SCI_SETSELECTION, match_end, found);
     show_match(e, found, match_end);
@@ -480,6 +581,20 @@ void Window::find_incremental() {
     find_step(true, true);
 }
 
+// Another tab or pane is in front: the bar counts and marks the matches there, as
+// in Sublime Text. What it said was about the one before.
+void Window::find_in_shown() {
+    if (!find_showing()) return;
+    const Group &g = current();
+    if (const uint64_t now = g.shown ? g.shown->serial : 0; std::exchange(find_tab, now) == now) return;
+    if (highlight_timer) g_source_remove(std::exchange(highlight_timer, 0));
+    say_found();
+    if (g.shown) find_origin = g.view->edit.send(SCI_GETSELECTIONSTART);
+    // At once, so that the count does not blink. Without a text it is being read.
+    if (g.shown && !entry_text(find_entry).empty()) mark_matches(true);
+    else gtk_label_set_text(GTK_LABEL(find_count), "");
+}
+
 void Window::highlight_matches(guint rest) {
     if (highlight_timer) g_source_remove(highlight_timer);
     highlight_timer = g_timeout_add(rest ? rest : kTypedMs, [](gpointer data) -> gboolean {
@@ -492,7 +607,7 @@ void Window::highlight_matches(guint rest) {
 
 // The text changed while its matches are shown.
 void Window::matches_edited(Group &g) {
-    if (g.index != focus || !g.shown->highlighted || !find_showing() || g.shown->results) return;
+    if (g.index != focus || g.shown->results || !(g.shown->scope_id || (g.shown->highlighted && find_showing()))) return;
     if (find_scan.serial == g.shown->serial && find_scan.gave_up) return;  // It would hold up the typing.
     highlight_matches(kEditedMs);
 }
@@ -503,13 +618,14 @@ void Window::stop_scan() {
 
 // Marks the matches in the whole text: the first ones now, and the others a few
 // milliseconds at a time.
-void Window::mark_matches() {
+void Window::mark_matches(bool quick) {
     if (highlight_timer) g_source_remove(std::exchange(highlight_timer, 0));
     Group &g = current();
     if (!g.shown || !find_bar || !gtk_widget_get_visible(find_bar)) return;
     Editor &e = g.view->edit;
     const std::string pattern = entry_text(find_entry);
     mark_words(g);
+    redraw_scope(g);
     if (pattern.empty()) return clear_highlights(g);
     if (e.send(SCI_GETLENGTH) > highlight_limit) {
         clear_highlights(g);
@@ -518,7 +634,7 @@ void Window::mark_matches() {
     }
     const int flags = search_flags();
     FindScan &s = find_scan;
-    const bool same = s.serial == g.shown->serial && s.pattern == pattern && s.flags == flags;
+    const bool same = s.serial == g.shown->serial && s.pattern == pattern && s.flags == flags && s.scope == g.shown->scope_id;
     const bool edited = same && s.revision != g.shown->revision;
     if (!same || edited) {
         stop_scan();
@@ -531,8 +647,11 @@ void Window::mark_matches() {
         s.revision = g.shown->revision;
         s.pattern = pattern;
         s.flags = flags;
+        s.scope = g.shown->scope_id;
+        s.parts = g.shown->scope;
+        if (s.scope) s.at = s.parts.front().first;
         g.shown->highlighted = true;
-        scan_matches(e, edited ? kSliceUs : kFirstUs);
+        scan_matches(e, edited || quick ? kSliceUs : kFirstUs);
         marks_changed();
         if (!s.done)
             find_idle = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
@@ -589,11 +708,18 @@ void Window::scan_matches(Editor &e, int64_t us) {
         const gint64 left = deadline - g_get_monotonic_time();
         if (left <= 0) return;
         // In parts, as Scintilla does not stop before the end of what it is given.
-        const sptr_t part = regex ? length : std::min(length, s.at + std::max<sptr_t>(fast ? 2 * kFastFrom : 256 << 10, 16 * size));
-        const sptr_t from = s.at > length ? kNone : search(e, s.pattern, s.flags, s.at, part, s.slow ? kHardUs : std::max<int64_t>(5000, left),
+        const Editor::Span *const in = s.scope ? &s.parts[s.part] : nullptr;
+        const sptr_t end = in ? in->second : length;
+        const sptr_t part = regex ? end : std::min(end, s.at + std::max<sptr_t>(fast ? 2 * kFastFrom : 256 << 10, 16 * size));
+        const sptr_t from = s.at > end ? kNone : search_part(e, s.pattern, s.flags, in, s.at, part, s.slow ? kHardUs : std::max<int64_t>(5000, left),
                                                            s.after_empty ? Finder::Empty::NotAtStart : Finder::Empty::Allowed);
-        if (from == kNone && part < length) {
+        if (from == kNone && part < end) {
             s.at = part - 4 * size;  // It may cross the part's end.
+            continue;
+        }
+        if (from == kNone && in && s.part + 1 < s.parts.size()) {
+            s.at = s.parts[++s.part].first;
+            s.after_empty = false;
             continue;
         }
         if (from == kTooHard && !std::exchange(s.slow, true)) return;  // Once more, with time for it.
@@ -653,6 +779,8 @@ void Window::replace_one() {
     Buffer *b = g.shown;
     const std::string pattern = entry_text(find_entry);
     if (!b || b->preview || b->repl || pattern.empty()) return;
+    keep_searched(find_entry);
+    keep_searched(replace_entry);
     Editor &e = g.view->edit;
     const sptr_t start = e.send(SCI_GETSELECTIONSTART), end = e.send(SCI_GETSELECTIONEND);
     const int flags = search_flags();
@@ -669,37 +797,44 @@ void Window::replace_one() {
         };
         const FoundMatch &m = found_match;
         const bool known = m.serial == b->serial && m.revision == b->revision && m.pattern == pattern && m.flags == flags &&
-                           m.from == start && m.to == end;
+                           m.from == start && m.to == end && m.scope == b->scope_id;
         // As Replace All comes to it. Its groups depend on where the search began.
         bool gave_up = false;
         auto in_turn = [&] {
-            auto empty = Finder::Empty::Allowed;
             const gint64 deadline = g_get_monotonic_time() + kTyping;
-            for (size_t pos = 0;;) {
+            for (Matches matches(e, pattern, flags, parts_of(b));;) {
                 const gint64 left = deadline - g_get_monotonic_time();
-                const Result result = left > 0 ? c.matcher.first(text, pos, {left}, empty, static_cast<size_t>(start)) : Result::TooHard;
-                gave_up = result == Result::TooHard;
-                if (result != Result::Found) return false;
-                if (selected(result)) return true;
-                empty = c.matcher.from() == c.matcher.to() ? Finder::Empty::NotAtStart : Finder::Empty::Allowed;
-                pos = std::max(pos, c.matcher.to());
+                if (left <= 0 || !matches.next(left, start)) {
+                    gave_up = left <= 0 || matches.from == kTooHard;
+                    return false;
+                }
+                if (matches.from == start && matches.to == end) return true;
             }
         };
         auto once_more = [&] {
             const auto from = static_cast<size_t>(m.origin);
+            if (b->scope_id)
+                return std::any_of(b->scope.begin(), b->scope.end(), [&](const Editor::Span &part) {
+                    return part.first <= start && end <= part.second &&
+                           search_part(e, pattern, flags, &part, m.origin, m.limit, kAsked,
+                                       m.after_empty ? Finder::Empty::NotAtStart : Finder::Empty::Allowed) == start && e.send(SCI_GETTARGETEND) == end;
+                });
             return selected(m.origin > m.limit ? c.matcher.last(text, from, {kAsked})
                 : c.matcher.first(text, from, {kAsked}, m.after_empty ? Finder::Empty::NotAtStart : Finder::Empty::Allowed, static_cast<size_t>(m.limit)));
         };
         here = (!known || with.uses_groups()) && in_turn();
         if (!here && known) here = once_more();
-        else if (!here && gave_up) here = selected(c.matcher.first(text, static_cast<size_t>(start), {kAsked}, Finder::Empty::Allowed, static_cast<size_t>(start)));
+        else if (!here && gave_up && !b->scope_id) here = selected(c.matcher.first(text, static_cast<size_t>(start), {kAsked}, Finder::Empty::Allowed, static_cast<size_t>(start)));
         if (here) replacement = c.matcher.expand(text, with);
         e.send(SCI_SETTARGETRANGE, start, end);
     } else {
-        here = search(e, pattern, flags, start, end) == start && e.send(SCI_GETTARGETEND) == end;
+        here = (!b->scope_id || std::any_of(b->scope.begin(), b->scope.end(), [&](const auto &part) { return part.first <= start && end <= part.second; })) &&
+               search(e, pattern, flags, start, end) == start && e.send(SCI_GETTARGETEND) == end;
     }
     if (here) {
+        replacing_here = true;
         const sptr_t length = e.send(SCI_REPLACETARGET, replacement.size(), replacement.c_str());
+        replacing_here = false;
         e.send(SCI_SETEMPTYSELECTION, start + length);
     }
     find_step(true, false, !here ? After::Any : start == end ? After::Empty : After::Match);
@@ -713,10 +848,11 @@ struct Change {
 
 // Every match in the text as it is, and what each becomes: looking again after
 // each change would find `^ ` once for every space that a line starts with.
-std::vector<Change> changes_for(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem) {
+std::vector<Change> changes_for(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem,
+                                const Editor::Spans *parts) {
     std::vector<Change> changes;
     if (!(flags & SCFIND_REGEXP)) {
-        for (Matches matches(e, pattern, flags); matches.next();)
+        for (Matches matches(e, pattern, flags, parts); matches.next();)
             changes.push_back({static_cast<size_t>(matches.from), static_cast<size_t>(matches.to), {}});
         return changes;
     }
@@ -732,28 +868,25 @@ std::vector<Change> changes_for(Editor &e, const std::string &pattern, int flags
     }
     const std::string_view text = whole_text(e);
     const gint64 deadline = g_get_monotonic_time() + 5 * kAsked;
-    auto empty = Finder::Empty::Allowed;
-    for (size_t pos = 0;;) {
-        const auto result = c.matcher.first(text, pos, {kAsked}, empty);
-        if (result == Finder::Result::None) return changes;
-        if (result == Finder::Result::TooHard || g_get_monotonic_time() > deadline) {
+    for (Matches matches(e, pattern, flags, parts);;) {
+        const bool found = matches.next();
+        if (!found && matches.from == kNone) return changes;
+        if (!found || g_get_monotonic_time() > deadline) {
             problem = "Nothing was replaced: the pattern is too slow in this text.";
             return changes;
         }
-        const size_t from = c.matcher.from(), to = c.matcher.to();
-        changes.push_back({from, to, c.matcher.expand(text, with)});
-        pos = std::max(pos, to);
-        empty = from == to ? Finder::Empty::NotAtStart : Finder::Empty::Allowed;
+        changes.push_back({static_cast<size_t>(matches.from), static_cast<size_t>(matches.to), c.matcher.expand(text, with)});
     }
 }
 }  // namespace
 
-size_t Window::replace_matches(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem) {
+size_t Window::replace_matches(Editor &e, const std::string &pattern, int flags, const std::string &replacement, std::string &problem,
+                               const Editor::Spans *parts) {
     static const std::string no_memory = "Nothing was replaced: there is not enough memory for it.";
     const bool regex = flags & SCFIND_REGEXP;
     std::vector<Change> changes;
     try {
-        changes = changes_for(e, pattern, flags, replacement, problem);
+        changes = changes_for(e, pattern, flags, replacement, problem, parts);
     } catch (const std::bad_alloc &) {
         problem = no_memory;
     }
@@ -769,11 +902,13 @@ size_t Window::replace_matches(Editor &e, const std::string &pattern, int flags,
     // From the last one, so the places of the others stay as they were.
     e.send(SCI_SETSTATUS, SC_STATUS_OK);
     e.send(SCI_BEGINUNDOACTION);
+    replacing_here = true;
     for (auto change = changes.rbegin(); change != changes.rend() && e.send(SCI_GETSTATUS) == SC_STATUS_OK; ++change) {
         const std::string &text = regex ? change->text : replacement;
         e.send(SCI_SETTARGETRANGE, change->from, static_cast<sptr_t>(change->to));
         e.send(SCI_REPLACETARGET, text.size(), text.c_str());
     }
+    replacing_here = false;
     e.send(SCI_ENDUNDOACTION);
     if (e.send(SCI_GETSTATUS) == SC_STATUS_BADALLOC) {  // All the same: a part of it would be worse than nothing.
         e.send(SCI_SETSTATUS, SC_STATUS_OK);
@@ -790,9 +925,11 @@ void Window::replace_all() {
     Buffer *b = g.shown;
     const std::string pattern = entry_text(find_entry);
     if (!b || b->preview || b->repl || pattern.empty()) return;
+    keep_searched(find_entry);
+    keep_searched(replace_entry);
     std::string problem;
-    const size_t count = replace_matches(g.view->edit, pattern, search_flags(), entry_text(replace_entry), problem);
-    message(!problem.empty() ? problem : "Replaced " + std::to_string(count) + (count == 1 ? " match." : " matches."));
+    const size_t count = replace_matches(g.view->edit, pattern, search_flags(), entry_text(replace_entry), problem, parts_of(b));
+    message(!problem.empty() ? problem : "Replaced " + std::to_string(count) + (count == 1 ? " match" : " matches") + where_of(b) + ".");
     highlight_matches();
 }
 
@@ -815,13 +952,15 @@ void Window::find_all() {
     Group &g = current();
     const std::string pattern = entry_text(find_entry);
     if (!g.shown || pattern.empty()) return;
+    keep_searched(find_entry);
     Editor &e = g.view->edit;
     const int flags = search_flags();
     // Counted first and selected then, so that no list of them is needed.
     size_t count = 0, empty = 0;
     static const std::string slow = "Nothing was selected: the pattern is too slow in this text.";
     const gint64 deadline = g_get_monotonic_time() + 5 * kAsked;
-    Matches all(e, pattern, flags);
+    const Editor::Spans *const parts = parts_of(g.shown);
+    Matches all(e, pattern, flags, parts);
     while (all.next()) {
         if (g_get_monotonic_time() > deadline) return message(slow);
         ++(all.to > all.from ? count : empty);
@@ -830,7 +969,7 @@ void Window::find_all() {
     const std::string left_out = !empty ? "" : grouped(empty) + (empty == 1 ? " empty match" : " empty matches") + " left out";
     if (!count) {
         if (empty) message("Nothing to select: " + left_out + ".");
-        else if (all.from == kNone) brief_message(kUnable + pattern);
+        else if (all.from == kNone) brief_message(kUnable + pattern + where_of(g.shown));
         return;
     }
     const uint64_t serial = g.shown->serial, revision = g.shown->revision;
@@ -840,7 +979,7 @@ void Window::find_all() {
     const sptr_t caret = e.send(SCI_GETCURRENTPOS), anchor = e.send(SCI_GETANCHOR);
     e.send(SCI_SETSTATUS, SC_STATUS_OK);
     size_t done = 0;
-    for (Matches matches(e, pattern, flags); done < count && matches.next() && e.send(SCI_GETSTATUS) == SC_STATUS_OK;)
+    for (Matches matches(e, pattern, flags, parts); done < count && matches.next() && e.send(SCI_GETSTATUS) == SC_STATUS_OK;)
         if (matches.to > matches.from) e.send(done++ ? SCI_ADDSELECTION : SCI_SETSELECTION, static_cast<uptr_t>(matches.to), matches.from);
     const bool memory = e.send(SCI_GETSTATUS) != SC_STATUS_BADALLOC;
     if (!memory || done < count) {

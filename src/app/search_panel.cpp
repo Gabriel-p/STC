@@ -82,10 +82,16 @@ void Window::build_search_bar() {
     search_entry = field(0, "Find:", "");
     where_entry = field(1, "Where:", "The project  ·  ~/a/folder/, src/, *.py, -build/, <open files>");
     search_replace = field(2, "Replace:", "");
+    add_searched(search_entry, Searched::Find);
+    add_searched(where_entry, Searched::Where);
+    add_searched(search_replace, Searched::Replace);
     search_go = press(0, "Find", "Search  ·  Enter", [](Window *w) {
         if (w->file_search) w->cancel_search(true);
         else w->start_search(false);
     });
+    auto *close = press(0, "×", "Close  ·  Escape", [](Window *w) { w->hide_search(); });
+    gtk_widget_set_name(close, "bar-close");
+    gtk_container_child_set(GTK_CONTAINER(grid), close, "left-attach", 4, nullptr);
     press(1, "…", "Add folders and filters to Where", [](Window *w) { w->where_menu(); });
     press(2, "Replace", "Replace in the found files, as unsaved changes  ·  Enter in Replace",
           [](Window *w) { w->replace_in_files(); });
@@ -99,6 +105,7 @@ void Window::build_search_bar() {
             gtk_widget_grab_focus(order[(at + step) % 3]);
             return true;
         }
+        if (w->searched_key(e, ev)) return true;
         if (ev->keyval != GDK_KEY_Return && ev->keyval != GDK_KEY_KP_Enter) return false;
         if (e == w->search_replace) w->replace_in_files();
         else w->start_search(false);
@@ -176,12 +183,7 @@ void Window::where_menu() {
         gtk_widget_grab_focus(where_entry);
     });
     gtk_widget_show_all(menu);
-    g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkWidget *m, gpointer) {
-        g_idle_add([](gpointer data) -> gboolean {
-            gtk_widget_destroy(GTK_WIDGET(data));
-            return G_SOURCE_REMOVE;
-        }, m);
-    }), nullptr);
+    destroy_once_closed(menu);
     if (trace) std::fprintf(stderr, "where menu\n");
     gtk_menu_popup_at_widget(GTK_MENU(menu), where_entry, GDK_GRAVITY_NORTH_EAST, GDK_GRAVITY_SOUTH_EAST, nullptr);
 }
@@ -249,6 +251,8 @@ void Window::start_search(bool then_replace) {
     step_build = false;  // "Next result" follows the new results.
     SearchOptions options;
     options.pattern = gtk_entry_get_text(GTK_ENTRY(search_entry));
+    keep_searched(search_entry);
+    keep_searched(where_entry);
     options.regex = active(search_regex);
     options.case_sensitive = active(search_case);
     options.whole_word = active(search_word);
@@ -673,6 +677,7 @@ void Window::replace_in_files() {
     }
     if (replacing) return message("Wait until the files of the last replacement are open.");
     const std::string replacement = gtk_entry_get_text(GTK_ENTRY(search_replace));
+    keep_searched(search_replace);
     const bool current = search_done && search_options.replace && search_options.replacement == replacement
         && search_options.pattern == gtk_entry_get_text(GTK_ENTRY(search_entry))
         && search_options.regex == active(search_regex) && search_options.case_sensitive == active(search_case)

@@ -154,7 +154,7 @@ bool Window::Terminal::recover_line() {
 
 // Keys on their way to the shell or its program.
 void Window::Terminal::sent(std::string_view more) {
-    if (!win->settings.terminal_suggest || more.empty()) return;
+    if (more.empty()) return;
     win->load_commands();  // The setting may have changed since.
     // Answers of the terminal itself: its place, its kind, and whether it has the focus.
     if (more.starts_with("\x1b[") && more.size() > 2 && std::string_view("RcnIOMmty").find(more.back()) != std::string_view::npos) return;
@@ -208,10 +208,6 @@ void Window::Terminal::sent(std::string_view more) {
 }
 
 void Window::Terminal::changed() {
-    if (!win->settings.terminal_suggest) {
-        line.on = entered = false;
-        return set_ghost("");
-    }
     if (entered) read_entered();
     if (!entered && (line.on || (unsure && recover_line()))) suggest();
 }
@@ -237,7 +233,7 @@ void Window::Terminal::read_entered() {
         else if (command.find(known) != std::string::npos) command = known;
         else if (!line.checked) command.clear();
     }
-    if (!command.empty()) {
+    if (!command.empty() && win->settings.terminal_suggest) {
         const size_t before = win->remembered.size();
         win->remembered.add(command, typed_in);
         if (win->trace) std::fprintf(stderr, "terminal command %s in %s%s\n", command.c_str(), typed_in.c_str(), win->remembered.size() > before ? "" : " not kept");
@@ -265,6 +261,7 @@ void Window::Terminal::suggest() {
     if (!found || now.empty() || now.find('\n') != std::string::npos) return set_ghost("");
     line.checked = settled = true;
     typed = now;
+    if (!win->settings.terminal_suggest) return set_ghost("");  // Where the command starts is of use without it.
     // Only at the end of the line, and not over what the shell shows there.
     const glong width = vte()->columns(view);
     const std::string rest = trimmed(text(row, column, row, width));
@@ -297,7 +294,7 @@ bool Window::Terminal::take(bool word) {
 }
 
 void Window::Terminal::draw_ghost(cairo_t *cr) {
-    if (ghost.empty() || !line.on) return;
+    if (ghost.empty() || !line.on || pick.on) return;
     glong column = 0, row = 0;
     cursor(column, row);
     const glong wide = vte()->cell_width(view), high = vte()->cell_height(view);

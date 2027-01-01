@@ -1230,10 +1230,15 @@ void Window::preview_file(const fs::path &where) {
     Group &g = current();
     const bool palette_open = palette && gtk_widget_get_visible(palette);
     if (trace) std::fprintf(stderr, "preview %s\n", path.filename().c_str());
+    if (palette_open) give_pane_back();
     if (BufferPtr b = text_of(path)) {
         for (auto *grp : shown_groups(&g)) {
             for (size_t i = 0; i < grp->tabs.size(); ++i)
                 if (grp->tabs[i].buf == b) {
+                    if (palette_open && grp != &g) {
+                        leave_preview(g);
+                        if (const Tab *front = tab_of(*grp)) palette_lent = {grp, front->buf.get(), grp->recent};
+                    }
                     if (grp->active != static_cast<int>(i)) show(*grp, static_cast<int>(i));
                     if (!palette_open) settle_beside(*grp);
                     return;
@@ -1469,13 +1474,7 @@ void Window::tree_menu(GtkTreePath *tree_path, const GdkEvent *event) {
     rule(menu);
     action(menu, hidden_files ? "Hide Hidden Files" : "Show Hidden Files", [this] { show_hidden_files(!hidden_files); });
     gtk_widget_show_all(menu);
-    g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkWidget *m, gpointer) {
-        // Activation follows deactivation: destroy the menu after it.
-        g_idle_add([](gpointer data) -> gboolean {
-            gtk_widget_destroy(GTK_WIDGET(data));
-            return G_SOURCE_REMOVE;
-        }, m);
-    }), nullptr);
+    destroy_once_closed(menu);
     if (event) {
         gtk_menu_popup_at_pointer(GTK_MENU(menu), event);
     } else {

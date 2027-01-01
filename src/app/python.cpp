@@ -939,6 +939,7 @@ void Window::python_status() {
     if (!counts.empty()) text += "   " + counts;
     GtkWidget *label = gtk_bin_get_child(GTK_BIN(python_label));
     set_shrinking(label, text, 12);
+    tip += ws.general.empty() ? "\nClick to choose another interpreter." : "\nClick for the problems and the servers.";
     gtk_widget_set_tooltip_text(python_label, tip.c_str());
     gtk_widget_set_visible(python_label, true);
     if (trace) std::fprintf(stderr, "python status %s\n", text.c_str());

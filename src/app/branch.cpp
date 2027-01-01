@@ -36,6 +36,8 @@ gboolean draw_branch(GtkWidget *w, cairo_t *cr, gpointer) {
 void Window::build_branch(GtkWidget *bar) {
     branch_box = gtk_event_box_new();
     gtk_widget_set_name(branch_box, "branch");
+    gtk_event_box_set_visible_window(GTK_EVENT_BOX(branch_box), false);
+    light_up(branch_box);
     auto *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
     auto *icon = gtk_drawing_area_new();  // Drawn, like the gear.
     gtk_widget_set_size_request(icon, 12, 14);
@@ -243,7 +245,8 @@ void Window::show_branch(long took_us) {
     const std::string changes = !now.counted ? "" : now.changes == 1 ? ", 1 file with changes not committed"
                                 : now.changes ? ", " + std::to_string(now.changes) + " files with changes not committed"
                                               : ", everything committed";
-    gtk_widget_set_tooltip_text(branch_box, ((now.detached ? "Commit " : "Branch ") + now.branch + " of " + now.top.filename().string() + changes).c_str());
+    const std::string click = settings.git_click.empty() ? "" : "\nClick to open it in " + settings.git_click.substr(0, settings.git_click.find(' ')) + ".";
+    gtk_widget_set_tooltip_text(branch_box, ((now.detached ? "Commit " : "Branch ") + now.branch + " of " + now.top.filename().string() + changes + click).c_str());
 }
 
 // Any program for git, such as Sublime Merge.

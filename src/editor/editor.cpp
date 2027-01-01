@@ -169,6 +169,11 @@ void Editor::configure(const Look &look, bool paper) {
     send(SCI_INDICSETALPHA, match_indicator, 255);
     send(SCI_INDICSETOUTLINEALPHA, match_indicator, 255);
     send(SCI_INDICSETUNDER, match_indicator, 1);
+    send(SCI_INDICSETSTYLE, scope_indicator, INDIC_FULLBOX);
+    send(SCI_INDICSETFORE, scope_indicator, rgb(page.selected));
+    send(SCI_INDICSETALPHA, scope_indicator, 170);
+    send(SCI_INDICSETOUTLINEALPHA, scope_indicator, 170);
+    send(SCI_INDICSETUNDER, scope_indicator, 1);
     send(SCI_INDICSETSTYLE, match_text_indicator, INDIC_TEXTFORE);
     send(SCI_INDICSETFORE, match_text_indicator, rgb(0x333333));
     send(SCI_INDICSETSTYLE, word_indicator, INDIC_ROUNDBOX);

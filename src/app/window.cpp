@@ -55,10 +55,15 @@ const char *css = R"(
   #close:hover {background:alpha(@white,0.18); color:@white;}
   #tab-active #close {color:@on_accent_soft;}
   #tab-active #close:hover {background:alpha(@on_accent,0.18); color:@on_accent;}
-  #bottom {background:@chrome; color:@soft; padding:5px 12px; border-top:1px solid @line;}
-  #place-rule {color:@dim;}
-  #mode {color:@accent_bright;}
-  #modebox:hover #mode {color:@white;}
+  #bottom {background:@chrome; color:@soft; padding:0; border-top:1px solid @line;}
+  #position, #counts, #status {padding:5px 8px;}
+  #bottom #place-rule {color:@dim; padding:5px 0;}
+  #bar-rule {min-width:1px; background:@dim; margin:7px 6px;}
+  #bottom > .item > label {padding:5px 8px; color:@soft;}
+  #bottom > .item.clickable > label {color:@ink;}
+  #bottom > #syntax.clickable > label {color:@accent_bright;}
+  #bottom > #unkept.clickable > label {color:@orange;}
+  #bottom > .item.clickable:hover > label, #said.clickable:hover > #status {color:@white; background:@hover;}
   #findbar {background:@chrome; color:@ink; padding:6px 10px; border-top:1px solid @line;}
   #findbar entry {background:@field; color:@white; border:1px solid @strip; box-shadow:none;
       min-height:26px; caret-color:@orange;}
@@ -72,6 +77,10 @@ const char *css = R"(
   #findbar entry, #palette entry {text-shadow:none; -gtk-icon-shadow:none;}
   #findbar entry selection, #findbar entry:focus selection, #palette entry selection, #palette entry:focus selection {
       background-color:@accent_low; background-image:none; color:@on_accent; text-shadow:none;}
+  #findbar #bar-close {background:none; color:@grey; padding:0 5px; min-width:0;}
+  #findbar #bar-close:hover {background:@strip; color:@white;}
+  #findbar entry image {color:@grey;}
+  #findbar entry image:hover {color:@white;}
   #findcount {color:@grey; padding:0 6px;}
   #palette {background:@chrome; border:1px solid @strip; border-radius:6px; padding:6px;
       box-shadow:0 8px 24px alpha(@shadow,0.45);}
@@ -85,17 +94,16 @@ const char *css = R"(
   #sidebar scrollbar, #sidebar trough {background:@sidebar; border:none;}
   #sidebar slider {background:@strip; border:2px solid @sidebar; border-radius:5px;}
   label.transient {font-style:italic;}
-  #unkept label {color:@orange;}
-  #pylabel label {color:@grey;}
-  #pylabel:hover label {color:@white;}
   #panel-bar {background:@chrome; color:@soft; padding:3px 12px; border-top:1px solid @line;}
   #panel-hint {color:@faint;}
   #terminal-panel {background:@canvas;}
   #terminal-bar {background:@chrome; color:@soft; min-height:26px; padding:3px 8px; border-top:1px solid @line;}
-  #terminal-tab {border-radius:4px;}
+  #terminal-tab {border-radius:4px; transition:background-color 140ms ease-out, box-shadow 140ms ease-out;}
   #terminal-tab.on {background:@row;}
+  #terminal-tab.held {background:@accent_low; box-shadow:inset 0 0 0 1px @accent, 0 2px 6px alpha(@shadow,0.5);}
   #terminal-name {color:@soft; background:none; border:none; box-shadow:none; text-shadow:none; padding:1px 2px 1px 9px; min-height:22px;}
   #terminal-tab.on #terminal-name, #terminal-name:hover {color:@white;}
+  #terminal-tab.held #terminal-name, #terminal-tab.held #terminal-button {color:@on_accent;}
   #terminal-button {color:@faint; background:none; border:none; box-shadow:none; text-shadow:none; -gtk-icon-shadow:none;
       padding:0 5px; margin:0 1px; min-height:20px; min-width:12px; border-radius:4px;}
   #terminal-button:hover {background:alpha(@white,0.14); color:@white;}
@@ -123,14 +131,17 @@ const char *css = R"(
   menu arrow {color:@faint;}
   menu .accel, menu label.accel, menu menuitem label.accel {color:@faint;}
   menu menuitem:hover > box > label.accel {color:@soft;}
-  #gear, #side-button, #terminal-toggle {color:@grey; background:none; border:none; box-shadow:none; padding:0 4px; margin:-3px 0;
+  #gear, #side-button, #terminal-toggle {color:@ink; background:none; border:none; box-shadow:none; padding:0 5px; margin:0; border-radius:0;
       min-height:20px; min-width:20px; -gtk-icon-shadow:none;}
-  #gear.first, #side-button.first {margin-left:-8px;}
-  #side-button.right {margin-right:-8px;}
+  #gear.first, #side-button.first {padding-left:8px;}
+  #side-button.right {padding:0 8px 0 4px;}
+  #terminal-toggle {padding-right:4px;}
   #gear:hover, #side-button:hover, #terminal-toggle:hover {color:@white; background:@hover;}
-  #branch label, #branch {color:@grey;}
-  #branch:hover label, #branch:hover {color:@white;}
-  #branch #branch-count {border:1px solid @dim; border-radius:4px; padding:0 5px; margin:-3px 0; font-size:90%;}
+  #branch > box {padding:0 8px; color:@soft;}
+  #branch > box > label {padding:5px 0;}
+  #branch.clickable > box {color:@ink;}
+  #branch.clickable:hover > box {color:@white; background:@hover;}
+  #branch > box > #branch-count {border:1px solid @dim; border-radius:4px; padding:0 5px; margin:2px 0; font-size:90%;}
   #minimap {border-left:1px solid @line_soft;}
   #hover {background:@chrome; border:1px solid @strip; border-radius:4px; box-shadow:0 4px 14px alpha(@shadow,0.4);}
   #hover-text {padding:9px 12px;}
@@ -294,6 +305,7 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
             w->schedule_spell(400);
             w->shift_places(w->util_buffer, n);
             w->shift_bookmarks(w->util_buffer, w->util, n);
+            w->shift_scope(w->util_buffer, n);
             if (w->util_buffer->workspace) w->lsp_record(w->util_buffer, w->util, n);
             else w->shift_positions(w->util_buffer, n);
         }
@@ -303,7 +315,10 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     build_layout();
 
     body_box = body;
-    auto *bottom = bottom_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 17);
+    auto *bottom = bottom_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    // Its height comes from its labels, not from a padding around them, where a
+    // click would do nothing. Their rule names the levels: GTK counts the menus
+    // opened from the bar as inside it.
     gtk_widget_set_name(bottom, "bottom");
     gtk_box_pack_start(GTK_BOX(body), bottom, false, false, 0);
     // At the bottom left, the button for the side bar, as in Sublime, and then
@@ -339,6 +354,10 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     gtk_widget_set_focus_on_click(gear, false);
     gtk_button_set_relief(GTK_BUTTON(gear), GTK_RELIEF_NONE);
     g_signal_connect(gear, "clicked", callback([](GtkButton *, Window *w) { w->popup_gear(); }), this);
+    if (trace) g_signal_connect(gear, "state-flags-changed", callback([](GtkWidget *w, GtkStateFlags before, gpointer) {
+        const bool lit = gtk_widget_get_state_flags(w) & GTK_STATE_FLAG_PRELIGHT;
+        if (lit != bool(before & GTK_STATE_FLAG_PRELIGHT)) std::fprintf(stderr, "gear lit=%d\n", lit);
+    }), nullptr);
     sidebar_button = gtk_button_new();
     auto *halves = gtk_drawing_area_new();
     gtk_widget_set_size_request(halves, 16, 16);
@@ -363,7 +382,8 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     gtk_button_set_relief(GTK_BUTTON(sidebar_button), GTK_RELIEF_NONE);
     g_signal_connect(sidebar_button, "clicked", callback([](GtkButton *, Window *w) { w->run_command("toggle_sidebar"); }), this);
     if (kind == WindowKind::Settings) gtk_widget_set_no_show_all(sidebar_button, true);
-    auto *buttons = gear_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    // They fill the bar up to the window's edge, so a click there counts too.
+    auto *buttons = gear_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_pack_start(GTK_BOX(buttons), sidebar_button, false, false, 0);
     gtk_box_pack_start(GTK_BOX(buttons), gear, false, false, 0);
     terminal_button = gtk_button_new();
@@ -407,80 +427,24 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     }), nullptr);
     gtk_box_pack_start(GTK_BOX(buttons), terminal_button, false, false, 0);
     gtk_box_pack_start(GTK_BOX(bottom), buttons, false, false, 0);
-    // Stays while unsaved text cannot be kept, unlike the message about it.
-    unkept_label = gtk_event_box_new();
-    gtk_widget_set_name(unkept_label, "unkept");
-    auto *unkept_text = gtk_label_new("");
-    gtk_widget_show(unkept_text);
-    gtk_label_set_ellipsize(GTK_LABEL(unkept_text), PANGO_ELLIPSIZE_END);
-    set_shrinking(unkept_text, "Unsaved text not kept", 12);
-    gtk_container_add(GTK_CONTAINER(unkept_label), unkept_text);
-    gtk_widget_set_no_show_all(unkept_label, true);
-    gtk_box_pack_start(GTK_BOX(bottom), unkept_label, false, false, 0);
-    g_signal_connect(unkept_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
-        if (ev->type == GDK_BUTTON_PRESS) w->message(w->unkept_said);
-        return true;
-    }), this);
-    // A click on the name of the syntax lists the others.
-    mode_button = gtk_event_box_new();
-    gtk_event_box_set_visible_window(GTK_EVENT_BOX(mode_button), false);  // Else GTK misplaces its menu.
-    gtk_widget_set_name(mode_button, "modebox");
-    gtk_widget_set_tooltip_text(mode_button, "Change the syntax of this file");
-    gtk_box_pack_start(GTK_BOX(bottom), mode_button, false, false, 0);
-    mode = gtk_label_new("Plain text");
-    gtk_widget_set_name(mode, "mode");
-    gtk_container_add(GTK_CONTAINER(mode_button), mode);
-    g_signal_connect(mode_button, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
-        if (ev->type == GDK_BUTTON_PRESS) w->syntax_menu();
-        return true;
-    }), this);
-    python_label = gtk_event_box_new();
-    gtk_widget_set_name(python_label, "pylabel");
-    auto *python_text = gtk_label_new("");
-    gtk_widget_show(python_text);
-    gtk_label_set_ellipsize(GTK_LABEL(python_text), PANGO_ELLIPSIZE_END);
-    gtk_container_add(GTK_CONTAINER(python_label), python_text);
-    gtk_widget_set_no_show_all(python_label, true);
-    gtk_box_pack_start(GTK_BOX(bottom), python_label, false, false, 0);
-    g_signal_connect(python_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
-        if (w->lints(w->current().shown)) w->show_diagnostic_list();
-        else if (general(w->current().shown)) w->server_menu();
-        else w->choose_interpreter();
-        return true;
-    }), this);
-    copilot_label = gtk_event_box_new();
-    gtk_widget_set_name(copilot_label, "pylabel");
-    auto *copilot_text = gtk_label_new("");
-    gtk_widget_show(copilot_text);
-    gtk_label_set_ellipsize(GTK_LABEL(copilot_text), PANGO_ELLIPSIZE_END);
-    gtk_container_add(GTK_CONTAINER(copilot_label), copilot_text);
-    gtk_widget_set_no_show_all(copilot_label, true);
-    gtk_box_pack_start(GTK_BOX(bottom), copilot_label, false, false, 0);
-    g_signal_connect(copilot_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
-        w->copilot_menu();
-        return true;
-    }), this);
-    if (settings.copilot.enabled) copilot_settings();
-    latex_label = gtk_event_box_new();
-    gtk_widget_set_name(latex_label, "pylabel");
-    auto *latex_text = gtk_label_new("");
-    gtk_widget_show(latex_text);
-    gtk_label_set_ellipsize(GTK_LABEL(latex_text), PANGO_ELLIPSIZE_END);
-    gtk_container_add(GTK_CONTAINER(latex_label), latex_text);
-    gtk_widget_set_no_show_all(latex_label, true);
-    gtk_box_pack_start(GTK_BOX(bottom), latex_label, false, false, 0);
-    g_signal_connect(latex_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *, Window *w) -> gboolean {
-        w->toggle_build_panel();
-        return true;
-    }), this);
-    // The caret's place, and a message after it.
-    auto *where = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    // What only informs is at the left, and what a click does something with at
+    // the right: first what goes on, and then how this file is set up.
+    const auto rule = [bottom] {
+        auto *line = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
+        gtk_widget_set_name(line, "bar-rule");
+        gtk_box_pack_start(GTK_BOX(bottom), line, false, false, 0);
+    };
+    rule();
+    auto *where = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_pack_start(GTK_BOX(bottom), where, true, true, 0);
     position = label(where, "position", "");
+    counts = label(where, "counts", "");
+    gtk_label_set_ellipsize(GTK_LABEL(counts), PANGO_ELLIPSIZE_END);
     place_rule = label(where, "place-rule", "|");
     gtk_widget_set_no_show_all(place_rule, true);
     // A click on a message lists those before it.
-    auto *said = gtk_event_box_new();
+    said = gtk_event_box_new();
+    gtk_widget_set_name(said, "said");
     gtk_event_box_set_visible_window(GTK_EVENT_BOX(said), false);
     gtk_box_pack_start(GTK_BOX(where), said, false, false, 0);
     status = gtk_label_new("");
@@ -488,6 +452,9 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     gtk_label_set_xalign(GTK_LABEL(status), 0);
     gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
     gtk_container_add(GTK_CONTAINER(said), status);
+    gtk_widget_show(status);
+    gtk_widget_set_no_show_all(said, true);
+    light_up(said);
     g_signal_connect(said, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
         if (ev->type == GDK_BUTTON_PRESS && ev->button == 1 && w->message_shown) w->show_messages(true);
         return true;
@@ -495,22 +462,33 @@ Window::Window(GtkApplication *application, bool with_files, WindowKind what, co
     if (trace) g_signal_connect(said, "size-allocate", callback([](GtkWidget *, GdkRectangle *a, gpointer) {
         std::fprintf(stderr, "said at x=%d\n", a->x);
     }), nullptr);
+
+    // Stays while unsaved text cannot be kept, unlike the message about it.
+    unkept_label = bar_item("unkept", [](Window *w) { w->message(w->unkept_said); });
+    set_shrinking(gtk_bin_get_child(GTK_BIN(unkept_label)), "Unsaved text not kept", 12);
+    python_label = bar_item("python", [](Window *w) {
+        if (w->lints(w->current().shown)) w->show_diagnostic_list();
+        else if (general(w->current().shown)) w->server_menu();
+        else w->choose_interpreter();
+    });
+    latex_label = bar_item("latex", [](Window *w) { w->toggle_build_panel(); });
+    copilot_label = bar_item("copilot", [](Window *w) { w->copilot_menu(); });
+    if (settings.copilot.enabled) copilot_settings();
+    spell_label = bar_item("spell", [](Window *w) { w->next_misspelled(1); });
+    gtk_widget_set_tooltip_text(spell_label, "Go to the next misspelled word");
     build_branch(bottom);
-    counts = label(bottom, "counts", "");
-    gtk_label_set_ellipsize(GTK_LABEL(counts), PANGO_ELLIPSIZE_END);
-    spell_label = gtk_event_box_new();
-    gtk_widget_set_name(spell_label, "pylabel");
-    auto *spell_text = gtk_label_new("");
-    gtk_widget_show(spell_text);
-    gtk_container_add(GTK_CONTAINER(spell_label), spell_text);
-    gtk_widget_set_no_show_all(spell_label, true);
-    gtk_box_pack_start(GTK_BOX(bottom), spell_label, false, false, 0);
-    g_signal_connect(spell_label, "button-press-event", callback([](GtkWidget *, GdkEventButton *ev, Window *w) -> gboolean {
-        if (ev->type == GDK_BUTTON_PRESS) w->next_misspelled(1);
-        return true;
-    }), this);
-    indent_label = label(bottom, "indent", "");
-    encoding = label(bottom, "encoding", "UTF-8");
+    rule();
+    // While Hard Wrap is on for the tab.
+    wrap_label = bar_item("wrap", [](Window *w) { w->toggle_hard_wrap(); });
+    indent_button = bar_item("indent", [](Window *w) { w->indent_menu(); });
+    gtk_widget_set_tooltip_text(indent_button, "Change the indentation of this file");
+    indent_label = gtk_bin_get_child(GTK_BIN(indent_button));
+    encoding_button = bar_item("encoding", [](Window *w) { w->encoding_menu(); });
+    gtk_widget_set_tooltip_text(encoding_button, "Save this file with another encoding");
+    encoding = gtk_bin_get_child(GTK_BIN(encoding_button));
+    mode_button = bar_item("syntax", [](Window *w) { w->syntax_menu(); });
+    gtk_widget_set_tooltip_text(mode_button, "Change the syntax of this file");
+    mode = gtk_bin_get_child(GTK_BIN(mode_button));
 
     g_signal_connect(window, "delete-event", callback([](GtkWidget *, GdkEvent *, Window *w) -> gboolean {
         w->request_quit(false);
@@ -1265,6 +1243,7 @@ void Window::restore_state(Group &g, Tab &t) {
         if (b->jump_select) g.view->edit.send(SCI_SETSEL, pos, pos + b->jump_select);
         b->jump_select = 0;
         g.view->edit.send(SCI_VERTICALCENTRECARET);
+        g.view->edit.send(SCI_CHOOSECARETX);
         t.placed = true;
         return;
     }
@@ -1623,6 +1602,10 @@ void Window::title() {
 void Window::refresh() {
     Group &g = current();
     Buffer *b = g.shown;
+    sync_scope();
+    find_in_shown();
+    show_hard_wrap();
+    set_clickable(branch_box, !settings.git_click.empty());
     if (b != status_shown) {
         schedule_python_status();
         schedule_spell(60);
@@ -1633,6 +1616,9 @@ void Window::refresh() {
         const Buffer *pending = active_buffer();
         set_text(mode, pending ? language_name(pending->lang) : "");
         set_text(indent_label, "");
+        for (GtkWidget *w : {indent_button, encoding_button}) gtk_widget_hide(w);
+        gtk_widget_set_visible(mode_button, pending != nullptr);
+        set_clickable(mode_button, false);
         set_text(position, "");
         show_counts();
         return;
@@ -1658,7 +1644,62 @@ void Window::refresh() {
         : (field.empty() ? "" : field + "   ") + "Ln " + std::to_string(1 + g.view->edit.send(SCI_LINEFROMPOSITION, pos))
             + ", Col " + std::to_string(1 + g.view->edit.send(SCI_GETCOLUMN, pos)));
     set_text(encoding, charset_label(b->charset, b->bom));
+    const bool file = !b->repl && !b->results;
+    for (GtkWidget *w : {indent_button, encoding_button}) gtk_widget_set_visible(w, file);
+    gtk_widget_show(mode_button);
+    set_clickable(mode_button, file);
+    set_clickable(encoding_button, !b->preview);
     show_counts();
+}
+
+// An item of the bar at the bottom that a click does something with. Without a
+// window of its own, or else GTK misplaces its menu.
+GtkWidget *Window::bar_item(const char *name, void (*click)(Window *)) {
+    auto *item = gtk_event_box_new();
+    gtk_event_box_set_visible_window(GTK_EVENT_BOX(item), false);
+    gtk_widget_set_name(item, name);
+    gtk_style_context_add_class(gtk_widget_get_style_context(item), "item");
+    set_clickable(item, true);
+    auto *text = gtk_label_new("");
+    gtk_label_set_ellipsize(GTK_LABEL(text), PANGO_ELLIPSIZE_END);
+    gtk_widget_show(text);
+    gtk_container_add(GTK_CONTAINER(item), text);
+    gtk_widget_set_no_show_all(item, true);
+    gtk_box_pack_start(GTK_BOX(bottom_bar), item, false, false, 0);
+    g_object_set_data(G_OBJECT(item), "click", reinterpret_cast<gpointer>(click));
+    g_signal_connect(item, "button-press-event", callback([](GtkWidget *w, GdkEventButton *ev, Window *win) -> gboolean {
+        if (ev->type == GDK_BUTTON_PRESS && ev->button == 1 && gtk_style_context_has_class(gtk_widget_get_style_context(w), "clickable"))
+            reinterpret_cast<void (*)(Window *)>(g_object_get_data(G_OBJECT(w), "click"))(win);
+        return true;
+    }), this);
+    light_up(item);
+    return item;
+}
+
+// GTK does this for buttons only.
+void Window::light_up(GtkWidget *item) {
+    gtk_widget_add_events(item, GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
+    for (const char *event : {"enter-notify-event", "leave-notify-event"})
+        g_signal_connect(item, event, callback([](GtkWidget *w, GdkEventCrossing *ev, gpointer) -> gboolean {
+            if (ev->type == GDK_ENTER_NOTIFY) gtk_widget_set_state_flags(w, GTK_STATE_FLAG_PRELIGHT, false);
+            else gtk_widget_unset_state_flags(w, GTK_STATE_FLAG_PRELIGHT);
+            return false;
+        }), nullptr);
+    if (!trace) return;
+    g_signal_connect(item, "state-flags-changed", callback([](GtkWidget *w, GtkStateFlags before, gpointer) {
+        const bool lit = gtk_widget_get_state_flags(w) & GTK_STATE_FLAG_PRELIGHT;
+        if (lit != bool(before & GTK_STATE_FLAG_PRELIGHT)) std::fprintf(stderr, "bar item %s lit=%d\n", gtk_widget_get_name(w), lit);
+    }), nullptr);
+    g_signal_connect(item, "size-allocate", callback([](GtkWidget *w, GdkRectangle *a, gpointer) {
+        std::fprintf(stderr, "bar item %s at x=%d\n", gtk_widget_get_name(w), a->x + a->width / 2);
+    }), nullptr);
+}
+
+// Whether an item looks like one to click, and lights up under the pointer.
+void Window::set_clickable(GtkWidget *item, bool on) {
+    auto *style = gtk_widget_get_style_context(item);
+    if (on) gtk_style_context_add_class(style, "clickable");
+    else gtk_style_context_remove_class(style, "clickable");
 }
 
 void set_shrinking(GtkWidget *label, const std::string &text, int least) {
@@ -1677,11 +1718,13 @@ void Window::brief_message(const std::string &text) {
     set_shrinking(status, text, 16);
     gtk_widget_set_tooltip_text(status, (text + "\nClick to list the messages before it.").c_str());
     message_shown = true;
+    set_clickable(said, true);
+    gtk_widget_show(said);
     show_counts();
     // Without room for both, the counts wait until the message is gone.
     gtk_widget_show(counts);
     int least = 0, wanted = 0, width = 0;
-    gtk_widget_get_preferred_width(gtk_widget_get_parent(counts), &least, &wanted);
+    gtk_widget_get_preferred_width(bottom_bar, &least, &wanted);
     gtk_window_get_size(GTK_WINDOW(window), &width, nullptr);
     gtk_widget_set_visible(counts, wanted <= width);
     if (trace && wanted > width) std::fputs("counts wait\n", stderr);
@@ -1697,6 +1740,8 @@ void Window::clear_message() {
     if (message_timer) g_source_remove(std::exchange(message_timer, 0));
     message_ms = 0;
     if (!std::exchange(message_shown, false)) return;
+    set_clickable(said, false);
+    gtk_widget_hide(said);
     gtk_widget_set_tooltip_text(status, nullptr);
     set_shrinking(status, "", 16);
     gtk_widget_show(counts);
@@ -1853,6 +1898,7 @@ void Window::notify(Group &g, View &view, SCNotification *n) {
             note_step(b, view.edit, n->modificationType);
             shift_places(b, n);
             shift_bookmarks(b, view.edit, n);
+            shift_scope(b, n);
             if (Repl *r = b->repl.get()) {
                 if (r->writing) break;
                 // Text dropped or pasted into the output moves the input along.

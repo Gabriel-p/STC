@@ -9,6 +9,7 @@ import sys
 from editor import CTRL, clock, desktop, put, selected, sleep, wait_for
 from project import command
 from workflow import ALT, SHIFT, configure, start, type_text
+from window import bar_item, geometry
 
 WORDS = "aaaa bbbb cccc dddd eeee ffff gggg hhhh"
 WRAPPED = "aaaa bbbb cccc dddd\neeee ffff gggg hhhh"
@@ -143,6 +144,73 @@ def selection(v, home):
     print("selection: the whole text, one paragraph, and undone at once")
 
 
+def applied(v, home):
+    """To the selected lines only, from the key and from the menu of a right click, without turning it on."""
+    configure(home, "ruler=20\n")
+    f, code = home / "a.txt", home / "b.py"
+    text = f"{WORDS}\n{WORDS}\n{WORDS}\n"
+    f.write_text(text)
+    code.write_text("aaaa = bbbb + cccc + dddd + eeee\n")
+
+    def becomes(want):
+        app.save()
+        assert f.read_text() == want, f.read_text()
+
+    with start(v, home, [code, f], "a.txt", fresh=True) as app:
+        v.key(ALT, "q")
+        app.wait("message Select the text whose long lines")
+        v.key(SHIFT, "Down")
+        v.key(ALT, "q")
+        app.wait("message Hard wrap applied at column 20 · 1 line more\n")
+        becomes(text.replace(WORDS, WRAPPED, 1))
+        v.key(CTRL, "z")
+        becomes(text)
+        # It is not on, so what is typed stays in its line.
+        v.key(CTRL, "End")
+        type_text(v, WORDS)
+        becomes(text + WORDS)
+        assert "hard wrap shown" not in app.text()
+        # Below the text: the selection stays. Select All is above the item, and nothing else between.
+        v.key(CTRL, "a")
+        v.click(500, 330, 3)
+        app.wait("editor menu")
+        sleep(0.3)
+        for _ in range(7):
+            v.key("Down")
+        v.key("Return")
+        app.wait("message Hard wrap applied at column 20 · 4 lines more\n")
+        becomes(text.replace(WORDS, WRAPPED) + WRAPPED)
+        v.key(CTRL, "a")
+        v.key(ALT, "q")
+        app.wait("message No selected line goes past column 20\n")
+        v.key(ALT, "1")
+        sleep(0.2)
+        v.key(CTRL, "a")
+        v.key(ALT, "q")
+        app.wait("message No line broken at column 20: in Python only comments")
+    print("applied: to the selected lines, once")
+
+
+def shown(v, home):
+    """The bar at the bottom says so while it is on for the tab in front, and a click there turns it off."""
+    configure(home, "ruler=20\n")
+    for name in ("a.txt", "b.txt"):
+        (home / name).write_text("x\n")
+    with start(v, home, [home / "a.txt", home / "b.txt"], "b.txt", fresh=True) as app:
+        toggle(v, app, "Hard wrap on at column 20\n")
+        app.wait("hard wrap shown Hard Wrap: 20\n")
+        v.key(ALT, "1")
+        app.wait("hard wrap shown none\n")
+        v.key(ALT, "2")
+        app.wait("hard wrap shown Hard Wrap: 20\n", count=2)
+        sleep(0.3)
+        _, height = geometry(v, "b.txt")
+        v.click(bar_item(app, "wrap"), height - 13)
+        app.wait("message Hard wrap off\n")
+        app.wait("hard wrap shown none\n", count=2)
+    print("shown: in the bar at the bottom")
+
+
 def pasted(v, home):
     """What is pasted while it is on, into a tab without a file and at two carets, undone at once."""
     configure(home, "ruler=20\n")
@@ -260,7 +328,7 @@ def large(v, home):
     print(f"large: {len(lines)} lines in {took:.2f} s with the palette")
 
 
-TESTS = [typing, selection, pasted, pasted_code, python, refused, large]
+TESTS = [typing, selection, applied, shown, pasted, pasted_code, python, refused, large]
 
 
 def run():

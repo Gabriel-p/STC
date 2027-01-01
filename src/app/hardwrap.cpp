@@ -1,5 +1,5 @@
 // Hard Wrap: breaking lines at the ruler, those selected when it is turned on
-// for a tab and then the one being typed.
+// for a tab and then the one being typed. Or only those selected, once.
 #include "app/window.hpp"
 #include "editor/highlight.hpp"
 #include "tools/hardwrap.hpp"
@@ -107,7 +107,76 @@ std::vector<std::pair<sptr_t, sptr_t>> lines_of(const Editor &e, const std::vect
         else out.push_back(line);
     return out;
 }
+
+std::vector<std::pair<sptr_t, sptr_t>> selected_lines(const Editor &e) {
+    std::vector<std::pair<sptr_t, sptr_t>> chosen;
+    for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i)
+        chosen.emplace_back(e.send(SCI_GETSELECTIONNSTART, i), e.send(SCI_GETSELECTIONNEND, i));
+    return lines_of(e, chosen);
+}
+
+// Which lines past the ruler Hard Wrap leaves as they are.
+const char *left_whole(Language lang) {
+    switch (kind_of(lang)) {
+    case hardwrap::Kind::Python: return "in Python only comments and docstrings are";
+    case hardwrap::Kind::Ini:
+    case hardwrap::Kind::Code: return "in this kind of file only comments are";
+    case hardwrap::Kind::Markdown:
+    case hardwrap::Kind::Rst: return "titles, tables and code stay whole";
+    default: return "there is no space to break them at";
+    }
+}
 }  // namespace
+
+int Window::wrap_column(const Buffer &b) const {
+    if (b.repl || b.results || b.preview || b.reduced || b.lang == Language::Csv) return 0;
+    return std::max(0, settings.get(b.lang).look.ruler);
+}
+
+bool Window::can_hard_wrap(const Buffer &b, const Editor &e) {
+    if (b.repl || b.results || b.preview || e.send(SCI_GETREADONLY)) message("Hard wrap is for files that can be edited.");
+    else if (b.reduced) message("Hard wrap is off for large files.");
+    else if (b.lang == Language::Csv) message("The lines of a table cannot be broken.");
+    else if (wrap_column(b) <= 0) message("Hard wrap breaks lines at the ruler, which is off for this file. The setting ruler gives its column.");
+    else return true;
+    return false;
+}
+
+void Window::show_hard_wrap() {
+    const Buffer *b = current().shown;
+    const int column = b && b->hard_wrap ? wrap_column(*b) : 0;
+    const std::string text = column ? "Hard Wrap: " + std::to_string(column) : "";
+    auto *label = GTK_LABEL(gtk_bin_get_child(GTK_BIN(wrap_label)));
+    if (text == gtk_label_get_text(label)) return;
+    gtk_label_set_text(label, text.c_str());
+    if (column)
+        gtk_widget_set_tooltip_text(wrap_label, ("Lines that you type past column " + std::to_string(column) +
+                                                 " go on in the next one. Click to turn this off.").c_str());
+    gtk_widget_set_visible(wrap_label, column > 0);
+    if (trace) std::fprintf(stderr, "hard wrap shown %s\n", column ? text.c_str() : "none");
+}
+
+void Window::apply_hard_wrap() {
+    Group &g = current();
+    Buffer *b = g.shown;
+    if (!b || !b->ready) return;
+    Editor &e = g.view->edit;
+    if (!can_hard_wrap(*b, e)) return;
+    const auto lines = selected_lines(e);
+    if (lines.empty()) return message("Select the text whose long lines are to be broken first.");
+    const int limit = wrap_column(*b), tab = static_cast<int>(e.send(SCI_GETTABWIDTH));
+    b->hard_line = -1;
+    b->hard_rest.clear();
+    const std::string at = "column " + std::to_string(limit);
+    if (const size_t more = break_lines(e, b->lang, limit, lines).size())
+        return message("Hard wrap applied at " + at + " · " + std::to_string(more) + (more == 1 ? " line more" : " lines more"));
+    const bool any = std::ranges::any_of(lines, [&](const auto &piece) {
+        for (sptr_t line = piece.first; line <= piece.second; ++line)
+            if (hardwrap::columns(line_text(e, line), tab) > static_cast<size_t>(limit)) return true;
+        return false;
+    });
+    message(any ? "No line broken at " + at + ": " + left_whole(b->lang) : "No selected line goes past " + at);
+}
 
 void Window::toggle_hard_wrap() {
     Group &g = current();
@@ -115,22 +184,18 @@ void Window::toggle_hard_wrap() {
     if (!b || !b->ready) return;
     if (b->hard_wrap) {
         b->hard_wrap = false;
+        show_hard_wrap();
         schedule_session();
         return message("Hard wrap off");
     }
     Editor &e = g.view->edit;
-    const int limit = settings.get(b->lang).look.ruler;
-    if (b->repl || b->results || b->preview || e.send(SCI_GETREADONLY)) return message("Hard wrap is for files that can be edited.");
-    if (b->reduced) return message("Hard wrap is off for large files.");
-    if (b->lang == Language::Csv) return message("The lines of a table cannot be broken.");
-    if (limit <= 0) return message("Hard wrap breaks lines at the ruler, which is off for this file. The setting ruler gives its column.");
+    if (!can_hard_wrap(*b, e)) return;
+    const int limit = wrap_column(*b);
     b->hard_wrap = true;
+    show_hard_wrap();
     schedule_session();
 
-    std::vector<std::pair<sptr_t, sptr_t>> chosen;
-    for (sptr_t i = 0, n = e.send(SCI_GETSELECTIONS); i < n; ++i)
-        chosen.emplace_back(e.send(SCI_GETSELECTIONNSTART, i), e.send(SCI_GETSELECTIONNEND, i));
-    const auto lines = lines_of(e, chosen);
+    const auto lines = selected_lines(e);
     const size_t more = lines.empty() ? 0 : break_lines(e, b->lang, limit, lines).size();
     const std::string on = "Hard wrap on at column " + std::to_string(limit);
     if (lines.empty()) message(on);

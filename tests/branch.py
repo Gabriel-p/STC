@@ -16,6 +16,7 @@ from latex import fake_tool
 from project import command, latencies, p95
 from display import wait_window
 from projects import focus, make, run_stc
+from window import bar_item
 from workflow import ALT, configure, start, type_text
 
 
@@ -43,7 +44,7 @@ def expect(app, *want):
 
 def outline(v):
     """The bottom bar where the branch goes, in a file without misspelled words."""
-    return v.pixels((395, 578, 105, 18))
+    return v.pixels((480, 578, 130, 18))
 
 
 def shows(v, home):
@@ -222,7 +223,7 @@ def click(v, home):
     with start(v, home, [repo / "a.txt"], "a.txt", fresh=True) as app:
         expect(app, "develop", 0)
         sleep(0.3)
-        v.click(610, 587)
+        v.click(bar_item(app, "branch"), 587)
         sleep(0.4)
         assert "program " not in app.text() and app.process.poll() is None
         command(v, "git open repository")
@@ -232,7 +233,7 @@ def click(v, home):
         app.wait("message settings-user.ini changed on disk; its settings are in force.")
         sleep(0.3)
         assert not (home / "ran").exists()
-        v.click(610, 587)
+        v.click(bar_item(app, "branch"), 587)
         app.wait("program click_command ok=1")
         wait_for(lambda: (home / "ran").exists() and "develop|" in (home / "ran").read_text(), "not run")
         assert (home / "ran").read_text() == f"{repo}\n--new|{repo}|{repo}/a.txt|develop|", (home / "ran").read_text()

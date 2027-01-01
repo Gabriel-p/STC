@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from editor import CTRL, desktop, sleep, wait_for
+from editor import CTRL, desktop, selected, sleep, wait_for
 from project import command, latencies, p95
 from window import geometry
 from workflow import ALT, SHIFT, configure, start, type_text
@@ -463,6 +463,285 @@ def suggest_zsh(v, home):
         print("suggest_zsh: skipped, no zsh")
         return
     suggest(v, home, "zsh")
+
+
+def select_keys(v, home, sh="bash"):
+    """Shift with the arrows, Home and End selects from the cursor; what is selected is copied, or replaced while it is typed."""
+    configure(home)
+    shell(home)
+    if sh == "zsh":
+        (home / ".zshrc").write_text("PROMPT='%F{cyan}\u2601  %c%f $ '; RPROMPT='%F{red}right%f'; bindkey -e\n")
+    v.env["SHELL"] = f"/bin/{sh}"
+    long = "".join(f"word{i:03d}-" for i in range(40))
+    (home / "a.txt").write_text("sí日本no " + long)
+    log = home / "keys"
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        sleep(0.6)
+
+        def press(*keys, times=1):
+            sleep(0.15)  # The shell has moved its cursor.
+            for _ in range(times):
+                v.key(*keys)
+
+        def has(text):
+            seen = lambda: (re.findall(r"terminal selected (.*)\n", app.text()) or [""])[-1]
+            wait_for(lambda: seen() == (f"[{text}]" if text else "nothing"), lambda: f"selected {seen()!r}, not {text!r}")
+
+        def runs(text):
+            """Enter runs the line, which writes this."""
+            log.unlink(missing_ok=True)
+            v.key("Home")
+            type_text(v, "echo ")
+            v.key("End")
+            type_text(v, f" > {log}\n")
+            wait_for(lambda: log.exists() and log.read_text().endswith("\n"), "the line did not run")
+            assert log.read_text() == text + "\n", log.read_text()
+            sleep(0.3)
+
+        # Letters, words and the whole line, not further than the command.
+        type_text(v, "alpha beta gamma")
+        sleep(0.2)
+        press(SHIFT, "Left", times=3)
+        has("mma")
+        v.key(SHIFT, "Right")
+        has("ma")
+        v.key(CTRL, SHIFT, "Left")
+        has("gamma")
+        v.key(CTRL, SHIFT, "Left")
+        has("beta gamma")
+        v.key(SHIFT, "Home")
+        has("alpha beta gamma")
+        press(SHIFT, "Left", times=2)
+        has("alpha beta gamma")
+        # Copied as it is, and it is still selected.
+        v.key(CTRL, SHIFT, "c")
+        sleep(0.2)
+        assert selected(v, "clipboard") == b"alpha beta gamma", selected(v, "clipboard")
+        v.key(SHIFT, "End")
+        has("")
+        # Replaced by what is typed, before and after the cursor; deleted; pasted over.
+        press(SHIFT, "Left", times=5)
+        has("gamma")
+        type_text(v, "delta")
+        v.key("Home")
+        press(CTRL, SHIFT, "Right")
+        has("alpha")
+        type_text(v, "omega")
+        press(SHIFT, "End")
+        has(" beta delta")
+        v.key("BackSpace")
+        press(SHIFT, "Home")
+        has("omega")
+        v.key(CTRL, SHIFT, "v")
+        sleep(0.2)
+        runs("alpha beta gamma")
+        # Left and Right go to an end of it, and Escape leaves it.
+        type_text(v, "one two")
+        press(SHIFT, "Left", times=3)
+        has("two")
+        v.key("Left")
+        type_text(v, "x")
+        press(SHIFT, "End")
+        has("two")
+        v.key("Right")
+        type_text(v, "y")
+        press(SHIFT, "Left", times=2)
+        has("oy")
+        v.key("Escape")
+        has("")
+        type_text(v, "z")
+        runs("one xtwoyz")
+        # Letters of two cells and of several bytes, and a line that is longer than a row.
+        v.key(CTRL, "1")
+        v.key(CTRL, "a")
+        v.key(CTRL, "c")
+        to_terminal(v)
+        v.key(CTRL, SHIFT, "v")
+        sleep(0.4)
+        v.key(SHIFT, "Home")
+        sleep(0.2)
+        v.key(CTRL, SHIFT, "c")
+        sleep(0.2)
+        assert selected(v, "clipboard").decode() == "sí日本no " + long, selected(v, "clipboard")
+        v.key("Left")
+        press(SHIFT, "Right", times=4)
+        has("sí日本")
+        v.key("Delete")
+        v.key("End")
+        press(SHIFT, "Left", times=300)
+        v.key("BackSpace")
+        sleep(0.3)
+        runs("no " + long[:20])
+        # Above the command is what was printed: it is copied, and typing goes on in the command.
+        type_text(v, "seq 3\n")
+        sleep(0.4)
+        type_text(v, "ab")
+        sleep(0.2)
+        v.key(SHIFT, "Up")
+        v.key(SHIFT, "Home")
+        sleep(0.2)
+        v.key(CTRL, SHIFT, "c")
+        sleep(0.2)
+        assert selected(v, "clipboard").decode().startswith("3\n"), selected(v, "clipboard")
+        type_text(v, "c")
+        has("")
+        runs("abc")
+        # A selection of the mouse is not one of the keys: Backspace deletes one letter.
+        type_text(v, "abcdef")
+        press(SHIFT, "Left", times=2)
+        has("ef")
+        v.click(300, geometry(v, "a.txt")[1] - 80)
+        sleep(0.2)
+        v.key("BackSpace")
+        runs("abcde")
+        # Programs that take each key have these too.
+        (home / "raw.py").write_text("import os, tty, sys\ntty.setraw(0)\nprint('ready', flush=True)\nopen('got', 'wb').write(os.read(0, 20))\n")
+        type_text(v, "python3 raw.py\n")
+        app.wait("· python3")
+        sleep(0.5)
+        v.key(SHIFT, "Left")
+        wait_for(lambda: (home / "got").exists() and (home / "got").read_bytes() == b"\x1b[1;2D", "a program did not get Shift+Left")
+        assert "CRITICAL" not in app.text(), app.text()[-1500:]
+    print(f"select_keys: {sh}: by letters, words and rows; copied, replaced, deleted, pasted over; programs get the keys")
+
+
+def select_keys_zsh(v, home):
+    if not Path("/bin/zsh").exists():
+        print("select_keys_zsh: skipped, no zsh")
+        return
+    select_keys(v, home, "zsh")
+
+
+def middle_click(v, home):
+    """A middle click pastes what is selected in the file, shows that line and takes the keyboard to the terminal."""
+    configure(home)
+    shell(home)
+    (home / "a.txt").write_text("echo pasted\nrest\n")
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        assert run_line(v, home, "echo ready") == "ready"
+        type_text(v, "seq 80\n")
+        sleep(0.4)
+        v.key(CTRL, "1")
+        v.key(SHIFT, "End")
+        sleep(0.2)
+        x, y = 500, geometry(v, "a.txt")[1] - 80
+        for _ in range(5):
+            v.click(x, y, 4)  # Up in what was printed.
+        sleep(0.2)
+        v.click(x, y, 2)
+        sleep(0.3)
+        out = home / "out"
+        out.unlink()
+        type_text(v, f" > {out}\n")
+        wait_for(lambda: out.exists() and out.read_text() == "pasted\n", "the keyboard did not go to the terminal")
+        assert "edit us=" not in app.text(), "the file was changed"
+    print("middle_click: pastes at the prompt, and the keyboard goes there")
+
+
+def move_tabs(v, home):
+    """A terminal's tab is dragged to another place, in the bar and in the column, and the order is kept."""
+    configure(home)
+    shell(home)
+    for name in ("one", "second-folder", "three"):
+        (home / name).mkdir()
+    (home / "a.txt").write_text("text\n")
+
+    def places(text):
+        return [tuple(map(int, p)) for p in re.findall(r"terminal tab at x=(\d+) y=(\d+)", text)]
+
+    def hold(x, y):
+        v.move(x, y)
+        display.button(v.d, 1, 1, 0)
+        display.sync(v.d, 0)
+        sleep(0.1)
+
+    def go(x0, y0, x1, y1, steps=12):
+        for i in range(1, steps + 1):
+            v.move(x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps)
+            sleep(0.02)
+
+    def release():
+        display.button(v.d, 1, 0, 0)
+        display.sync(v.d, 0)
+        sleep(0.2)
+
+    def moves(app):
+        return re.findall(r"terminal moved from=(\d) to=(\d)", app.text())
+
+    with start(v, home, [home / "a.txt"], "a.txt", fresh=True) as app:
+        v.key(CTRL, "grave")
+        app.wait("terminal started")
+        for i, name in enumerate(("one", "second-folder", "three")):
+            if i:
+                command(v, "new terminal")
+                app.wait("terminal started", count=i + 1)
+            sleep(0.4)
+            type_text(v, f"cd {home}/{name}\n")
+            app.wait(f"terminal name {name}\n")
+        sleep(0.4)
+        seen = places(app.text())  # The first one stays where it is, and the others come after it.
+        (x1, y), (x2, _), (x3, _) = min(seen), *sorted(set(seen[-4:]))[-2:]
+        # The last one to the front, past both: one by one, and never back.
+        hold(x3, y)
+        go(x3, y, x1, y)
+        release()
+        assert moves(app) == [("2", "1"), ("1", "0")], moves(app)
+        assert run_line(v, home, "pwd") == str(home / "three")  # It is in front, with the keyboard.
+        # A click that trembles does not move it, and a short one shows nothing.
+        sleep(0.3)
+        held, plain = app.text().count("terminal tab held"), v.pixels((x1 - 8, y - 9, 4, 18))
+        v.click(x1, y)
+        sleep(0.3)
+        assert app.text().count("terminal tab held") == held
+        hold(x1, y)
+        v.move(x1 + 3, y)
+        # Held, it lights up, until it is let go.
+        app.wait("terminal tab held", count=held + 1)
+        wait_for(lambda: v.pixels((x1 - 8, y - 9, 4, 18)) != plain, "a tab that is held looks as before")
+        release()
+        v.move(x1, y - 200)
+        wait_for(lambda: v.pixels((x1 - 8, y - 9, 4, 18)) == plain, "the tab stays lit")
+        assert len(moves(app)) == 2
+        # Far beyond the end at once: it is the last.
+        hold(x1, y)
+        v.move(x1 + 20, y)
+        v.move(780, y)
+        v.move(781, y)
+        release()
+        assert moves(app)[-1][1] == "2", moves(app)
+        hold(x1, y)
+        go(x1, y, x2 + 90, y)
+        release()
+        assert moves(app)[-1] == ("0", "1"), moves(app)  # second-folder, one, three
+        # In the column as well.
+        command(v, "stack tabs vertically")
+        app.wait("terminal tabs vertical")
+        sleep(0.4)
+        column = places(app.text().split("terminal tabs vertical")[-1])
+        x, top, low = column[-1][0], min(p[1] for p in column), max(p[1] for p in column)
+        hold(x, low)
+        go(x, low, x, top - 6)
+        release()
+        assert moves(app)[-2:] == [("2", "1"), ("1", "0")], moves(app)  # three, second-folder, one
+        assert run_line(v, home, "pwd") == str(home / "three")
+        # Closing counts from the new places: the one after it comes to the front.
+        sleep(0.2)
+        v.key(CTRL, "d")
+        app.wait("terminal closed count=2")
+        sleep(0.3)
+        assert run_line(v, home, "pwd") == str(home / "second-folder")
+        sleep(1.5)
+        v.key(CTRL, "1")  # There Ctrl+Q is not for the shell.
+        v.key(CTRL, "q")
+        app.process.wait(timeout=10)
+    kept = (home / ".local/state/stc/session.ini").read_text()
+    order = [Path(p).name for p in re.findall(r"=(.*)", kept) for p in p.split(";") if Path(p).name in ("one", "second-folder", "three")]
+    assert order[:2] == ["second-folder", "one"], kept
+    print("move_tabs: in the bar and in the column, one place after the other; the order is kept")
 
 
 def button(v, home):
@@ -967,7 +1246,7 @@ def messages(v, home):
 
 
 def run():
-    tests = [folders, keys, closing, flood, build, counts, changes_a_file, new_tab, suggest, suggest_zsh, button, stacked, names, beside, sizes, steady, late_size, first_frame, messages]
+    tests = [folders, keys, closing, flood, build, counts, changes_a_file, new_tab, suggest, suggest_zsh, select_keys, select_keys_zsh, middle_click, move_tabs, button, stacked, names, beside, sizes, steady, late_size, first_frame, messages]
     wanted = sys.argv[1:]
     for test in tests:
         if wanted and test.__name__ not in wanted:

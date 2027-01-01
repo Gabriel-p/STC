@@ -6,7 +6,7 @@
 
 **A fast, native Linux editor for Python and LaTeX, with the feel of Sublime Text.**
 
-![Version 0.9.15-alpha](https://img.shields.io/badge/version-0.9.15--alpha-3f9c8f)
+![Version 0.9.16-alpha](https://img.shields.io/badge/version-0.9.16--alpha-3f9c8f)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-f9ae58)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-6699cc)
 ![C++20 and GTK 3](https://img.shields.io/badge/C%2B%2B20-GTK%203-c695c6)
@@ -52,7 +52,7 @@ STC starts almost three times as fast as Sublime Text 4, opens a 10 MiB Python f
 - **Multiple cursors, Go to File and a command palette**, on the keys Sublime Text users know.
 - **Go to any function, class, section or label** of the project, and fold those you are not working on.
 - **Brackets and quotes close as you type**, and the pair around the cursor is underlined.
-- **Hard Wrap** breaks long lines at the ruler as you type, in Python only comments and docstrings.
+- **Hard Wrap** breaks long lines at the ruler as you type, or only those you select (Alt+Q); in Python only comments and docstrings.
 - **Projects in a file of their own**, saved where you like, that bring back folders, tabs and panes. The last one opens with STC, and several can be open at once, each in its window.
 - **Up to eight panes**, split as in the Origami package, with tabs you can drag between them. Ctrl+click on tabs shows them side by side for a while.
 - **A minimap** that marks the selection, search matches and problems.

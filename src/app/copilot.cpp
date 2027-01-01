@@ -884,6 +884,7 @@ void Window::copilot_status() {
         tip = thinking ? "It is thinking." : c.user.empty() ? "Ready." : "Signed in as " + c.user + ".";
     }
     if (thinking) text += "…";
+    if (tip.find("Click") == std::string::npos) tip += "\nClick for its options.";
     if (text != copilot_said) {
         // The room for the dots is always there, so that nothing beside it moves.
         const bool idle = text == "Copilot";
